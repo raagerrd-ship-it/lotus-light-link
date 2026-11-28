@@ -5,17 +5,16 @@ import { sysEnv, stabilise, makeFack, off, stenarAv, type Fack, BODY_CEIL_DB_S, 
 export { BASS_SPAN_DB, BODY_CEIL_DB_S };
 export type { BeatGrid, AnalyserDetection, Cfg, Role };
 import {
-  REC_LEN, RING_N, R_SEQ, R_PERF, R_WALL, R_FLAGS, R_HINT_MS, R_VCLOCK, R_TS, R_FLAGCNT, RING_MARGIN, FLAG_BITS, B, BS, S, R,
-  packFlagCounts, lostFlags, seqLow, seqDelta, C_WAITING, C_STATE_SEQ, S_LOST_FLAGS,
-  F_SIL350, F_SIL10, F_RESET_TEMPO, F_HINT, F_RESET_BAR, F_VCLOCK_SET, F_VCLOCK_NULL,
-  C_WRITE, C_READ, S_REC_SEQ, S_BPM, S_CONF, S_PROCESSED, S_LAG_MS, S_LAG_MAX, S_BUSY_US, S_BUSY_MAX_US, S_SKIPPED, STATE_LEN,
-  SECTIONS, sectionCode, viewsOf, stateWrite, stateRead, createSplitBuffers, type SplitBuffers, type WorkerData,
-  C_WAKE, syncWait, HopLaneFast, HopLaneSlow, StateReader, type HopFeed,
-  R_BIGSEQ, BIG_REC_LEN, BIG_RING_N, BIG_HOP_MAX, B_SEQ, B_N,
-  B_ENVF, C_WAITING_B, C_BIG_WRITE, C_BIG_READ, C_BIG_SEQ, BS_SEQ,
+  POST_N, POST_PCM, POST_LEN, P_SEQ, P_N, P_ENVF, P_NOW, P_REC, P_PERF, P_FLAGS, P_HINT_MS, P_VCLOCK, P_FLAGCNT, RING_MARGIN, FLAG_BITS, B, BS, S,
+  packFlagCounts, lostFlags, seqLow, seqDelta, C_WAITING, C_FORM_SEQ, S_LOST_FLAGS,
+  F_HINT, F_VCLOCK_SET, F_VCLOCK_NULL,
+  C_WRITE, C_READ, S_REC_SEQ, S_PROCESSED, S_LAG_MS, S_LAG_MAX, S_BUSY_US, S_BUSY_MAX_US, S_SKIPPED, STATE_LEN,
+  stateWrite, stateRead, createSplitBuffers, type SplitBuffers, type WorkerData,
+  C_WAKE, syncWait, HopLaneFast, HopLaneSlow, StateReader,
+  C_WAITING_B, C_BIG_READ, BS_SEQ, svarDelar,
   BS_SPEC_N, BS_SKIPPED, BIG_STATE_LEN, SPEC_SLOTS, SPEC_MAX,
 } from './split.js';
-const Bh = B.hop, Bf = B.fft, Bl = B.level, Bk = B.kick, Rc = R.clock, BSs = BS.spectrum, Sc = S.clock;   // kärnans platser ur taggarna
+const Bh = B.hop, Bf = B.fft, Bl = B.level, Bk = B.kick, BSs = BS.spectrum, Sc = S.clock;   // kärnans platser ur taggarna
 import FFT from "fft.js";
 import { BeatFeed, publishPhase, type ClockCfg } from "./analyserClock.js";   // ANALYSATORNS KLOCKA
 import { DropDetector } from "./analyserDrop.js";
@@ -123,16 +122,6 @@ export interface Frame {
   stenarAv: number;   // en bit per avstängd sten (analyserFack.ts stenarAv)
 }
 
-const DOUBLE_FROM_START = [
-  'lastT', 'tickT',
-  'lvlVU',
-] as const;   // Instansfalt som MATT
-/** TYPSTABILA TALFALT. */
-function stabiliseNumbers(o: object): void {
-  const r = o as Record<string, unknown>;
-  for (const k of Object.keys(r)) { const v = r[k]; if (typeof v === 'number') { r[k] = 0.5; r[k] = v; } }
-}
-
 export class Analyser {
   readonly f: Fack = makeFack(() => this.wallNow());   // FACKEN
   get role(): Role { return this.f.hop.role; }   get bigOn(): boolean { return this.f.hop.bigOn; }   get cfg(): Cfg { return this.f.hop.cfg; }
@@ -156,24 +145,23 @@ export class Analyser {
   private static readonly GRID_PHASE_OFFSET_MS = Number(sysEnv('GRID_PHASE_OFFSET_MS')) || 0;   // Fasval
 
   private tickT = 0;   // 100 Hz-steget
-  private splitCtrl: Int32Array | null = null; private splitRing: Float64Array | null = null; private splitState: Float64Array | null = null;
+  private splitCtrl: Int32Array | null = null; private splitState: Float64Array | null = null;
   private stateCopy = new Float64Array(STATE_LEN); private stateRd = new StateReader();   // a7: kopian bara när blocket ändrats
   private recSeq = 0;   // fast: senast skrivna record
   private barrierSeq = 0;   // fast: tillstand aldre an detta record ignoreras
-  private pendFlags = 0; private pendHintMs = 0; private pendVclock = 0;
+  private pendFlags = 0; private pendHintMs = 0; private pendVclock = 0; private recPost = 0; private recPerf = 0;   // fast: recordet som åker med i hoppets post (kedjan steg 11N)
   private flagCnt = new Int32Array(FLAG_BITS);   // fast: antal ganger varje flagga rests
-  private slowLastCnt = -1;   // slow: R_FLAGCNT i senast behandlade record
-  private slowGap = false;   // slow: records tappade sedan senast behandlade
+  private slowLastCnt = -1;   // slow: P_FLAGCNT i senast behandlade record
+  private slowGap = false;   // slow: poster tappade sedan senast behandlade
   private slowLostFlags = 0;   // slow: antal flaggor som aterskapats ur raknarna efter tapp
   splitRestarts = 0;   // fast: antal omstarter av workern
   hopLane: HopLaneFast | null = null;   // TAKTVÄGEN
-  hopSelf = false;   // EN KLOCKA
   private syncWorker = false;   // fast: vänta på workern efter varje record
   private inlinePeer: Analyser | null = null;
-  private bigRing: Float64Array | null = null; private bigPcm: Float32Array | null = null; private bigState: Float64Array | null = null;   private bigSeq = 0; private bigCopy = new Float64Array(BIG_STATE_LEN); private bigRd = new StateReader();  private specDelivered = 0;  private bigSkipped = 0;
+  private postRing: Float64Array | null = null; private postPcm: Float32Array | null = null; private bigState: Float64Array | null = null;   private postSeq = 0; private bigCopy = new Float64Array(BIG_STATE_LEN); private bigRd = new StateReader();  private specDelivered = 0;  private postSkipped = 0;
   private bigEnvFlag = 0;
   bigYield: (() => void) | null = null;   // PI:NS VERKLIGHET
-  private slowBusyEmaUs = 0; private slowBusyMaxUs = 0; private slowLagMaxMs = 0; private slowSkipped = 0; private slowProcessed = 0;
+  private slowBusyEmaUs = 0; private slowBusyMaxUs = 0; private slowLagMaxMs = 0; private slowProcessed = 0;
 
   private aVU = 0;
   private dKick = 0;
@@ -203,101 +191,124 @@ export class Analyser {
     this.pendFlags |= f; this.barrierSeq = this.recSeq + 1;
     for (let k = 0; k < FLAG_BITS; k++) if (f & (1 << k)) this.flagCnt[k]++;
   }
-  /** Ett record per 100 Hz-steg. */
-  private pushSlowRecord(): void {
-    const r = this.splitRing!, ctrl = this.splitCtrl!;
-    const seq = ++this.recSeq; const o = (seq % RING_N) * REC_LEN;
-    r[o + R_PERF] = this.perfNow(); r[o + R_WALL] = this.wallNow(); r[o + R_TS] = Date.now();
-    r[o + R_FLAGS] = this.pendFlags; r[o + R_HINT_MS] = this.pendHintMs; r[o + R_VCLOCK] = this.pendVclock;
-    r[o + R_FLAGCNT] = packFlagCounts(this.flagCnt);
-    r[o + Rc.bpm] = this.f.clock.bpm; r[o + Rc.conf] = this.f.clock.conf;
-    r[o + R_BIGSEQ] = this.bigSeq;
-    r[o + R_SEQ] = seq;
-    this.pendFlags = 0;
-    Atomics.store(ctrl, C_WRITE, seqLow(seq));
-    Atomics.add(ctrl, C_WAKE, 1);
-    if ((this.syncWorker || !this.hopLane) && (Atomics.load(ctrl, C_WAITING) || Atomics.load(ctrl, C_WAITING_B))) Atomics.notify(ctrl, C_WAKE);
-    if (this.inlinePeer) { this.inlinePeer.drainRecords(); this.pullSlowState(); }
-    else if (this.syncWorker) { syncWait(ctrl, C_STATE_SEQ, () => this.stateRd.read(ctrl, this.splitState!, this.stateCopy) && this.stateCopy[S_REC_SEQ] >= seq); this.pullSlowState(); }
-  }
-  /** Hamta tempo/gridfas/sektion ur tillstandsblocket. */
+  /** Ett record per 100 Hz-steg: det åker med i hoppets post (kedjan steg 11N), med tiden från steget. */
+  private pushSlowRecord(): void { this.recPost = ++this.recSeq; this.recPerf = this.perfNow(); }
+  /** Sektionen ur svarets formdel (sektionsbiten). */
   private pullSlowState(): void {
     if (!this.stateRd.read(this.splitCtrl!, this.splitState!, this.stateCopy)) return;
     const s = this.stateCopy; if (s[S_REC_SEQ] < this.barrierSeq) return;
     this.sections?.unpack(s);
   }
-  setInlinePeer(slow: Analyser | null): void { this.inlinePeer = slow; }
-  /** Halsa for /api/live. */
+  setInlinePeer(slow: Analyser | null): void { this.inlinePeer = slow; this.hopLane?.peer?.connect(slow); }   // EN TEMPOKÄLLA: taktvägen skriver tempot i den långsamma sidan
+  /** Halsa for /api/live. Posterna: skrivna, lästa av högerspalten och efter (kedjan steg 11N); lagMs = 100 Hz-delens eftersläp. */
   getSplitStats(): { role: string; written: number; processed: number; behind: number; lagMs: number; lagMaxMs: number; busyUs: number; busyMaxUs: number; skipped: number; lostFlags: number; restarts: number } | null {
     if (this.f.hop.role !== 'fast') return null;
     const s = this.stateCopy;
-    return { role: this.f.hop.role, written: this.recSeq, processed: s[S_PROCESSED], behind: this.recSeq - s[S_REC_SEQ], lagMs: +s[S_LAG_MS].toFixed(1), lagMaxMs: +s[S_LAG_MAX].toFixed(1),
+    return { role: this.f.hop.role, written: this.postSeq, processed: s[S_PROCESSED], behind: this.postSeq - this.bigCopy[BS_SEQ], lagMs: +s[S_LAG_MS].toFixed(1), lagMaxMs: +s[S_LAG_MAX].toFixed(1),
       busyUs: Math.round(s[S_BUSY_US]), busyMaxUs: Math.round(s[S_BUSY_MAX_US]), skipped: s[S_SKIPPED], lostFlags: s[S_LOST_FLAGS], restarts: this.splitRestarts };
   }
   /** fast: senast skrivna record. */
   fastWriteSeq(): number { return this.recSeq; }
   fastReadSeq(): number { const d = seqDelta(Atomics.load(this.splitCtrl!, C_READ), this.recSeq); return d > 0 ? this.recSeq : this.recSeq + d; }
 
-  /** DELAD ANALYSATOR. */
-  slowReadSeq(): number { return this.recSeq; }
-  /** Behandla alla records som skrivits sedan sist, publicera tillstandet. */
+  /** Workern, HÖGERSPALTEN (kedjan steg 11N): posterna en i taget. Klockan först: före varje post tar den alla nya poster (bigYield).
+   *  Per post: 100 Hz-delen (kommandona, sektionens steg, tillståndsblocket) och sedan stenarna; storblocket efter de nya posterna. */
   drainRecords(): number {
-    const ctrl = this.splitCtrl!, r = this.splitRing!;
-    const w = this.recSeq + seqDelta(Atomics.load(ctrl, C_WRITE), this.recSeq); let n = 0;
-    if (w - this.recSeq > RING_N - RING_MARGIN) { this.slowSkipped += (w - this.recSeq) - (RING_N - RING_MARGIN); this.recSeq = w - (RING_N - RING_MARGIN); this.slowGap = true; }
-    let lagMs = 0;
-    while (this.recSeq < w) {
-      const seq = ++this.recSeq; const o = (seq % RING_N) * REC_LEN;
-      if (r[o + R_SEQ] !== seq) { this.slowSkipped++; this.slowGap = true; continue; }
+    const h = this.f.hop;
+    const lv = this.f.level, kk = this.f.kick, ff = this.f.fft;
+    const ctrl = this.splitCtrl!, r = this.postRing!, pcm = this.postPcm!;
+    const w = this.postSeq + seqDelta(Atomics.load(ctrl, C_WRITE), this.postSeq);
+    if (w - this.postSeq > POST_N - RING_MARGIN) { this.postSkipped += (w - this.postSeq) - (POST_N - RING_MARGIN); this.postSeq = w - (POST_N - RING_MARGIN); this.slowGap = true; }
+    let n = 0;
+    while (this.postSeq < w) {
+      if (this.bigYield) this.bigYield();   // klockan först
+      const seq = ++this.postSeq, slot = seq % POST_N, o = slot * POST_LEN;
+      if (r[o + P_SEQ] !== seq) { this.postSkipped++; this.slowGap = true; continue; }
       const t0 = performance.now();
-      if (this.slowGap) {
-        if (this.slowLastCnt >= 0) {
-          const lost = lostFlags(this.slowLastCnt, r[o + R_FLAGCNT], r[o + R_FLAGS]);
-          if (lost) { this.slowLostFlags++; this.applyFlags(lost, 5000, r[o + R_PERF]); }
-        }
-        this.slowGap = false;
-      }
-      this.drainBig(r[o + R_BIGSEQ]);
-      this.slowStep(o); this.slowLastCnt = r[o + R_FLAGCNT];
-      if (this.bigYield) this.bigYield();
+      if (r[o + P_REC] > 0) this.slowRecord(o);
+      const hn = r[o + P_N];
+      this.bass?.accumulate();
+      ff.rms = r[o + Bf.rms]; h.nowWall = r[o + Bh.nowWall]; ff.centSmooth = r[o + Bf.centSmooth]; h.breaking = r[o + Bh.breaking] === 1;
+      h.kickHit = r[o + Bh.kickHit];
+      lv.lvlSmooth = r[o + Bl.lvlSmooth]; lv.activeMs = r[o + Bl.activeMs]; lv.intensity = r[o + Bl.intensity]; lv.levelCeil = r[o + Bl.levelCeil]; kk.kick = r[o + Bk.kick] === 1;
+      if (r[o + P_ENVF] === 1) this.bass?.stepBassline();
+      { const po = slot * POST_PCM; this.bands.bigRingPush(pcm.subarray(po, po + hn)); }
+      this.bands.bigTick();
+      this.slowPart();
+      this.sections?.bigAgg();
       const us = (performance.now() - t0) * 1000;
       this.slowBusyEmaUs = this.slowBusyEmaUs === 0 ? us : this.slowBusyEmaUs + 0.02 * (us - this.slowBusyEmaUs);
       if (us > this.slowBusyMaxUs) this.slowBusyMaxUs = us;
-      lagMs = Date.now() - r[o + R_TS]; if (lagMs > this.slowLagMaxMs) this.slowLagMaxMs = lagMs;
-      n++;
+      this.slowProcessed++; n++;
     }
     if (n > 0) {
-      this.slowProcessed += n;
-      Atomics.store(ctrl, C_READ, seqLow(this.recSeq));
-      stateWrite(ctrl, this.splitState!, (s) => {
-        s[S_REC_SEQ] = this.recSeq; s[S_BPM] = this.f.clock.bpm; s[S_CONF] = this.f.clock.conf;
-        this.sections?.pack(s);
-        s[S_PROCESSED] = this.slowProcessed; s[S_LAG_MS] = lagMs; s[S_LAG_MAX] = this.slowLagMaxMs; s[S_BUSY_US] = this.slowBusyEmaUs; s[S_BUSY_MAX_US] = this.slowBusyMaxUs; s[S_SKIPPED] = this.slowSkipped; s[S_LOST_FLAGS] = this.slowLostFlags;
-      });
-      if (this.syncWorker) Atomics.notify(ctrl, C_STATE_SEQ);
+      Atomics.store(ctrl, C_BIG_READ, seqLow(this.postSeq));
+      stateWrite(ctrl, this.bigState!, (s) => {
+        s[BS_SEQ] = this.postSeq; s[BSs.bodyDb] = this.f.spectrum.bodyDb; this.drop?.pack(s); this.riser?.pack(s); this.character?.pack(s); s[BS_SPEC_N] = this.bands.specN; s[BS_SKIPPED] = this.postSkipped;
+      }, C_FORM_SEQ);
+      if (this.syncWorker) Atomics.notify(ctrl, C_FORM_SEQ);
     }
-    this.drainBig(Infinity);
     return n;
   }
+  /** 100 Hz-delen av en post (förr recordet): tappade kommandon ur räknarna, kommandona, sektionens steg och tillståndsblocket, före postens stenar som förr. */
+  private slowRecord(o: number): void {
+    const ctrl = this.splitCtrl!, r = this.postRing!;
+    if (this.slowGap) {
+      if (this.slowLastCnt >= 0) {
+        const lost = lostFlags(this.slowLastCnt, r[o + P_FLAGCNT], r[o + P_FLAGS]);
+        if (lost) { this.slowLostFlags++; this.applyFlags(lost, 5000, r[o + P_PERF]); }
+      }
+      this.slowGap = false;
+    }
+    this.recSeq = r[o + P_REC];
+    this.slowStep(o); this.slowLastCnt = r[o + P_FLAGCNT];
+    const lagMs = Date.now() - r[o + P_NOW]; if (lagMs > this.slowLagMaxMs) this.slowLagMaxMs = lagMs;
+    Atomics.store(ctrl, C_READ, seqLow(this.recSeq));
+    stateWrite(ctrl, this.splitState!, (s) => {
+      s[S_REC_SEQ] = this.recSeq;
+      this.sections?.pack(s);
+      s[S_PROCESSED] = this.slowProcessed; s[S_LAG_MS] = lagMs; s[S_LAG_MAX] = this.slowLagMaxMs; s[S_BUSY_US] = this.slowBusyEmaUs; s[S_BUSY_MAX_US] = this.slowBusyMaxUs; s[S_SKIPPED] = this.postSkipped; s[S_LOST_FLAGS] = this.slowLostFlags;
+    });
+    if (this.syncWorker) Atomics.notify(ctrl, C_FORM_SEQ);
+  }
 
-  /** STORA VÄGEN. */
-  private pushBig(samples: Float32Array): void {
+  /** POSTEN (kedjan steg 11N): EN väg in. En post per hopp, direkt efter de snabba banden: ljudet, stammens IN-fält, klockans del och
+   *  100 Hz-delen när tickStep slagit. Inline tar klockan och sedan högerspalten posten här. Svaret läses direkt efter (svar, kedjan steg 13). */
+  private post(samples: Float32Array): void {
     const h = this.f.hop;
-    const lv = this.f.level, sp = this.f.spectrum, kk = this.f.kick, ff = this.f.fft;
-    const r = this.bigRing!, ctrl = this.splitCtrl!, seq = ++this.bigSeq, slot = seq % BIG_RING_N, o = slot * BIG_REC_LEN, n = samples.length;
-    this.bigPcm!.set(samples, slot * BIG_HOP_MAX);
-    r[o + B_N] = n; r[o + Bf.rms] = ff.rms; r[o + Bh.nowWall] = h.nowWall; r[o + Bf.centSmooth] = ff.centSmooth; r[o + Bh.breaking] = h.breaking ? 1 : 0;
-    r[o + Bh.kickHit] = h.kickHit; r[o + Bh.sec] = sectionCode(h.sec); r[o + Bh.lvh] = h.lvh; r[o + Bh.conf] = h.conf; r[o + Bh.bpm] = h.bpm;
-    r[o + Bh.gridMs] = h.gridMs; r[o + Bh.trust] = h.trust; r[o + Bh.barKnown] = h.barKnown ? 1 : 0;
+    const lv = this.f.level, kk = this.f.kick, ff = this.f.fft;
+    const r = this.postRing!, ctrl = this.splitCtrl!, seq = ++this.postSeq, slot = seq % POST_N, o = slot * POST_LEN, n = samples.length;
+    if (n > POST_PCM) throw new Error(`Analyser: hoppet har ${n} sampel, posten rymmer ${POST_PCM}`);
+    this.postPcm!.set(samples, slot * POST_PCM);
+    r[o + P_N] = n; r[o + P_NOW] = Date.now(); r[o + Bf.rms] = ff.rms; r[o + Bh.nowWall] = h.nowWall; r[o + Bf.centSmooth] = ff.centSmooth; r[o + Bh.breaking] = h.breaking ? 1 : 0;
+    r[o + Bh.kickHit] = h.kickHit;
     r[o + Bl.lvlSmooth] = lv.lvlSmooth; r[o + Bl.activeMs] = lv.activeMs; r[o + Bl.intensity] = lv.intensity; r[o + Bl.levelCeil] = lv.levelCeil; r[o + Bk.kick] = kk.kick ? 1 : 0;
-    r[o + B_ENVF] = this.bigEnvFlag; this.bigEnvFlag = 0;
-    r[o + B_SEQ] = seq;
-    Atomics.store(ctrl, C_BIG_WRITE, seqLow(seq)); Atomics.add(ctrl, C_WAKE, 1);
-    if ((this.syncWorker || !this.hopLane) && (Atomics.load(ctrl, C_WAITING) || Atomics.load(ctrl, C_WAITING_B))) Atomics.notify(ctrl, C_WAKE);
-    if (this.inlinePeer) this.inlinePeer.drainBig(Infinity);
-    else if (this.syncWorker) syncWait(ctrl, C_BIG_SEQ, () => this.bigRd.read(ctrl, this.bigState!, this.bigCopy, C_BIG_SEQ) && this.bigCopy[BS_SEQ] >= seq);
+    r[o + P_ENVF] = this.bigEnvFlag; this.bigEnvFlag = 0;
+    const rec = this.recPost; r[o + P_REC] = rec;
+    if (rec > 0) {
+      r[o + P_PERF] = this.recPerf; r[o + P_FLAGS] = this.pendFlags; r[o + P_HINT_MS] = this.pendHintMs; r[o + P_VCLOCK] = this.pendVclock;
+      r[o + P_FLAGCNT] = packFlagCounts(this.flagCnt); this.pendFlags = 0; this.recPost = 0;
+    }
+    if (this.hopLane) this.hopLane.write(r, o, seq, kk.beatAnchorMs, kk.kickAt, this.f.spectrum.fbOn, this.bands.fbAbs, this);   // klockans del (förr taktringen)
+    r[o + P_SEQ] = seq;
+    Atomics.store(ctrl, C_WRITE, seqLow(seq)); Atomics.add(ctrl, C_WAKE, 1);
+    if (Atomics.load(ctrl, C_WAITING) || Atomics.load(ctrl, C_WAITING_B)) Atomics.notify(ctrl, C_WAKE);
+    if (this.inlinePeer) { this.hopLane?.peer?.drain(); this.inlinePeer.drainRecords(); }
+  }
+  /** V1 SVARET (kedjan steg 13): ETT läsställe, direkt efter posten. I lås-läget väntar det på båda delarna för hoppets post (formdelen här, klockdelen i feed).
+   *  Klockdelen (tempot, rutnätet och tilliten, i ramen och i huvudtrådens klocka), sedan formdelen: sektionsbiten och storbiten. */
+  private svar(): void {
+    const ctrl = this.splitCtrl!, seq = this.postSeq;
+    if (this.syncWorker) syncWait(ctrl, C_FORM_SEQ, () => this.bigRd.read(ctrl, this.bigState!, this.bigCopy, C_FORM_SEQ) && this.bigCopy[BS_SEQ] >= seq);
+    if (this.hopLane) { this.hopLane.feed(this.outFrame, this.clockOut, this); this.setClock(this.hopLane.clockBpm, this.hopLane.clockConf); }
+    this.pullSlowState();
+    this.pullBig();
+  }
+  /** Svarets formdel, storbiten (droppet, uppbyggnaden, karaktären, baskroppen, spektrumet). */
+  private pullBig(): void {
+    const h = this.f.hop, sp = this.f.spectrum, ctrl = this.splitCtrl!;
     const s = this.bigCopy;
-    if (!this.bigRd.read(ctrl, this.bigState!, s, C_BIG_SEQ) || s[BS_SEQ] === 0) return;
+    if (!this.bigRd.read(ctrl, this.bigState!, s, C_FORM_SEQ) || s[BS_SEQ] === 0) return;
     sp.bodyDb = s[BSs.bodyDb]; this.drop?.unpack(s); this.riser?.unpack(s); this.character?.unpack(s);
     const sn = s[BS_SPEC_N];
     if (sn > this.specDelivered) {
@@ -309,67 +320,23 @@ export class Analyser {
     }
   }
 
-  /** slow: behandla hop-recorden t.o.m. */
-  drainBig(limit: number): number {
-    const h = this.f.hop;
-    const lv = this.f.level, kk = this.f.kick, ff = this.f.fft;
-    const ctrl = this.splitCtrl!, r = this.bigRing!, pcm = this.bigPcm!;
-    let w = this.bigSeq + seqDelta(Atomics.load(ctrl, C_BIG_WRITE), this.bigSeq); if (limit < w) w = limit;
-    if (w - this.bigSeq > BIG_RING_N - RING_MARGIN) { this.bigSkipped += (w - this.bigSeq) - (BIG_RING_N - RING_MARGIN); this.bigSeq = w - (BIG_RING_N - RING_MARGIN); }
-    let n = 0;
-    while (this.bigSeq < w) {
-      const seq = ++this.bigSeq, slot = seq % BIG_RING_N, o = slot * BIG_REC_LEN;
-      if (r[o + B_SEQ] !== seq) { this.bigSkipped++; continue; }
-      const hn = r[o + B_N];
-      this.bass?.accumulate();
-      ff.rms = r[o + Bf.rms]; h.nowWall = r[o + Bh.nowWall]; ff.centSmooth = r[o + Bf.centSmooth]; h.breaking = r[o + Bh.breaking] === 1;
-      h.kickHit = r[o + Bh.kickHit]; h.sec = SECTIONS[r[o + Bh.sec]]; h.lvh = r[o + Bh.lvh]; h.conf = r[o + Bh.conf]; h.bpm = r[o + Bh.bpm];
-      h.gridMs = r[o + Bh.gridMs]; h.trust = r[o + Bh.trust]; h.barKnown = r[o + Bh.barKnown] === 1;
-      lv.lvlSmooth = r[o + Bl.lvlSmooth]; lv.activeMs = r[o + Bl.activeMs]; lv.intensity = r[o + Bl.intensity]; lv.levelCeil = r[o + Bl.levelCeil]; kk.kick = r[o + Bk.kick] === 1;
-      if (r[o + B_ENVF] === 1) this.bass?.stepBassline();
-      { const po = slot * BIG_HOP_MAX; this.bands.bigRingPush(pcm.subarray(po, po + hn)); }
-      this.bands.bigTick();
-      this.slowPart();
-      this.sections?.bigAgg();
-      n++;
-      if (this.bigYield) this.bigYield();
-    }
-    if (n > 0) {
-      Atomics.store(ctrl, C_BIG_READ, seqLow(this.bigSeq));
-      stateWrite(ctrl, this.bigState!, (s) => {
-        s[BS_SEQ] = this.bigSeq; s[BSs.bodyDb] = this.f.spectrum.bodyDb; this.drop?.pack(s); this.riser?.pack(s); this.character?.pack(s); s[BS_SPEC_N] = this.bands.specN; s[BS_SKIPPED] = this.bigSkipped;
-      }, C_BIG_SEQ);
-      if (this.syncWorker) Atomics.notify(ctrl, C_BIG_SEQ);
-    }
-    return n;
-  }
-  /** slow: alla hop-record lästa?. */
-  bigIdle(): boolean { return seqLow(this.bigSeq) === Atomics.load(this.splitCtrl!, C_BIG_WRITE); }
+  /** slow: alla poster lästa av högerspalten? */
+  bigIdle(): boolean { return seqLow(this.postSeq) === Atomics.load(this.splitCtrl!, C_WRITE); }
   /** Snabba sidans kommandon i exakt den ordning de restes. */
   private applyFlags(flags: number, hintMs: number, vclock: number): void {
     if (flags & F_VCLOCK_NULL) this.setVirtualClock(null); else if (flags & F_VCLOCK_SET) this.setVirtualClock(vclock);
-    if (flags & F_RESET_TEMPO) this.resetTempo();
     if (flags & F_HINT) this.hintTrackChange(hintMs);
-    if (flags & F_RESET_BAR) this.resetBar();
-    if (flags & F_SIL10) this.f.clock.zeroBpm();
   }
-  /** Ett record. */
+  /** 100 Hz-delen av en post: kommandona, workerns tid och sektionens steg. */
   private slowStep(o: number): void {
-    const r = this.splitRing!;
-    this.applyFlags(r[o + R_FLAGS], r[o + R_HINT_MS], r[o + R_VCLOCK]);
-    this.virtualMs = r[o + R_PERF]; this.virtualOn = true;
-    this.f.clock.bpm = r[o + Rc.bpm], this.f.clock.conf = r[o + Rc.conf];
+    const r = this.postRing!;
+    this.applyFlags(r[o + P_FLAGS], r[o + P_HINT_MS], r[o + P_VCLOCK]);
+    this.virtualMs = r[o + P_PERF]; this.virtualOn = true;
     this.sections?.fromRecord();
   }
 
   /** Sparets tid. */
   private traceT(): number { return (this.wallNow() - 1700000000000) / 1000; }
-  /** Nollställ analysatorns kopia av klockans tempo. */
-  resetTempo(): void {
-    if (BPM_TRACE) console.log(`[bpmrst] t=${this.traceT().toFixed(1)} RESET bpm=${this.f.clock.bpm}`);
-    this.flagSlow(F_RESET_TEMPO);
-    this.f.clock.bpm = 0; this.f.clock.conf = 0;
-  }
 
   trackBoundaries = 0;   // LÅTGRÄNSEN
   boundSure = false;   // LÅTGRÄNSEN ÄR SÄKER
@@ -381,11 +348,8 @@ export class Analyser {
     if (this.f.hop.role !== 'slow') this.trackBoundaries++;
     if (BPM_TRACE) console.log(`[bpmrst] t=${this.traceT().toFixed(1)} HINT bpm=${this.f.clock.bpm} conf=${this.f.clock.conf.toFixed(2)}`);
     if (this.f.hop.role === 'fast') { this.pendHintMs = windowMs; this.flagSlow(F_HINT); }
-    if (sections) this.sections?.carry();
+    if (sections && this.f.hop.role !== 'fast') this.sections?.carry();   // huvudtråden bär ingen egen kopia (kedjan steg 13): sektionen kommer ur svaret
   }
-
-  /** Taktfasen är applicerad av motorn. */
-  resetBar(): void { this.flagSlow(F_RESET_BAR); }
 
   private lastT = 0;   // 0 = "ej satt"
 
@@ -434,20 +398,19 @@ export class Analyser {
     const splitBuf = splitIn?.split ?? cfgIn.split;
     if (h.role !== 'all') {
       if (!splitBuf) throw new Error('Analyser: roll ' + h.role + ' kraver split-buffertar');
-      const v = viewsOf(splitBuf); this.splitCtrl = v.ctrl; this.splitRing = v.ring; this.splitState = v.state;
+      const v = { ctrl: new Int32Array(splitBuf.ctrl), state: svarDelar(splitBuf).sektion }; this.splitCtrl = v.ctrl; this.splitState = v.state;
       this.recSeq = splitIn?.resumeSeq ?? cfgIn.resumeSeq ?? 0;
       this.syncWorker = splitIn?.sync === true;
       if (h.role === 'slow') {
         this.slowGap = true;
-        const sq = Atomics.load(v.ctrl, C_STATE_SEQ); if (sq & 1) Atomics.store(v.ctrl, C_STATE_SEQ, sq + 1);
+        const sq = Atomics.load(v.ctrl, C_FORM_SEQ); if (sq & 1) Atomics.store(v.ctrl, C_FORM_SEQ, sq + 1);
       }
-      if (!splitBuf.big || !splitBuf.bigPcm || !splitBuf.bigState || !splitBuf.spec) throw new Error('Analyser: delat läge kräver stora vägens buffertar (createSplitBuffers)');
+      if (!splitBuf.post || !splitBuf.postPcm || !splitBuf.svar || !splitBuf.spec) throw new Error('Analyser: delat läge kräver postringen och svarsblocket (createSplitBuffers)');
       {
         h.bigOn = true;
-        this.bigRing = new Float64Array(splitBuf.big); this.bigPcm = new Float32Array(splitBuf.bigPcm); this.bigState = new Float64Array(splitBuf.bigState); this.bands.specRing = new Float32Array(splitBuf.spec);
+        this.postRing = new Float64Array(splitBuf.post); this.postPcm = new Float32Array(splitBuf.postPcm); this.bigState = svarDelar(splitBuf).stor; this.bands.specRing = new Float32Array(splitBuf.spec);
         if (h.role === 'slow') {
-          const sq = Atomics.load(v.ctrl, C_BIG_SEQ); if (sq & 1) Atomics.store(v.ctrl, C_BIG_SEQ, sq + 1);
-          const st = this.bigState; this.bigSeq = st[BS_SEQ]; this.bands.resume(st); this.drop?.resume(st); this.sections?.resume(st);
+          const st = this.bigState; this.postSeq = st[BS_SEQ]; this.bands.resume(st); this.drop?.resume(st);
         }
       }
     }
@@ -518,17 +481,13 @@ export class Analyser {
       kickAtMs: 0, barShift: -1, beatPhaseMs: 0, beatPhaseConf: 0, beatTrust: 0, section: 'intro', sectionAgeMs: 0, sectionIndex: 0, sectionTier: 1, repeatSim: 0, repeatAgoMs: 0, expectHighInMs: -1, prevSection: '', sectionLevelVsHighDb: 0, sectionBars: 0,
       spec: this.outSpec, specAbs: this.outSpecAbs, onset: this.outOnset, drum: this.outDrum, stenarAv: stenarAv(this.f),
     };
-    for (const o of [this.outFrame, this.f.character.profile, this.outSpec, this.outSpecAbs, this.outOnset, this.outDrum]) stabiliseNumbers(o);
-    stabilise(this, DOUBLE_FROM_START);
+    for (const o of [this.outFrame, this.outSpec, this.outSpecAbs, this.outOnset, this.outDrum, this]) stabilise(o);
   }
 
   /** Feed a hop-sized chunk of mono samples, get a frame back. */
   process(samples: Float32Array): Frame {
     const h = this.f.hop;
-    const sc = this.f.section;
-    const lv = this.f.level, kk = this.f.kick, ck = this.f.clock, ff = this.f.fft;
-    if (this.hopLane) this.setClock(this.hopLane.clockBpm, this.hopLane.clockConf);
-    if (h.role === 'fast') this.pullSlowState();
+    const lv = this.f.level, kk = this.f.kick, ff = this.f.fft;
     this.fft.hopStep(samples);
 
     const now = this.perfNow();
@@ -560,33 +519,26 @@ export class Analyser {
     const nowWallA = this.wallNow();
     const breaking = lv.lvlSmooth < lv.levelCeil * 0.65;
 
-    h.nowWall = nowWallA; h.sec = sc.section; h.lvh = sc.levelVsHighDb; h.conf = ck.conf;   // IN: färdiga före pushBig
-    this.bass?.bassEnergyStep(this.bands.fbAbs[0], this.bands.fbAbs[1]);   // basen före pushBig: workern kan få värdet samma hopp
-    if (big) {
-      h.breaking = breaking;
-      this.pushBig(samples);
-    } else {
-      this.slowPart();
-    }
+    h.nowWall = nowWallA;   // IN: färdig före posten
+    if (big) { h.breaking = breaking; this.post(samples); this.svar(); }   // S5 POSTEN (kedjan steg 11N) och V1 SVARET (kedjan steg 13), direkt efter de snabba banden
+    this.bass?.bassEnergyStep(this.bands.fbAbs[0], this.bands.fbAbs[1]);   // V2 (kedjan steg 13): basen läser klockan och sektionen ur hoppets svar
+    if (!big) this.slowPart();
     h.breaking = breaking;
     return this.fillFrame();
   }
 
-  /** DEN LÅNGSAMMA DELEN: stenarna efter stor-FFT:n, i workern (drainBig) eller odelat (process). En ny sten här. */
+  /** DEN LÅNGSAMMA DELEN: stenarna efter stor-FFT:n, i workern (drainRecords) eller odelat (process). En ny sten här. */
   private slowPart(): void {
     this.drop?.dropStep();
     this.riser?.riserStep();
     this.character?.profileStep();
   }
 
-  /** 100 Hz-steget: tempot sett vid hoppet, basgångens steg, recordet till workern. */
+  /** 100 Hz-steget: basgångens steg, recordet till workern. */
   private tickStep(): void {
-    const h = this.f.hop, ck = this.f.clock;
+    const h = this.f.hop;
     this.tickT -= 1000 / Analyser.ENV_HZ;
-    h.bpm = ck.bpm; if (h.bigOn) this.bigEnvFlag = 1; else this.bass?.stepBassline();
-    { const ln = this.hopLane, b = this.clockOut.beat, a = ln ? ln.clockAnchor : b ? b.anchorMs : 0;   // TAKTPOSITIONEN: klockans utfall efter förra hoppet, samma rutnät som effekterna
-      h.gridMs = a > 0 ? a + this.wallNow() - Date.now() : 0;   // ankaret i analysatorns väggklocka (klockan går i Date.now)
-      h.barKnown = ln ? ln.barKnown : !!this.clock?.barKnown(); h.trust = this.outFrame.beatTrust; }
+    if (h.bigOn) this.bigEnvFlag = 1; else this.bass?.stepBassline();
     if (h.role === 'fast') this.pushSlowRecord();
   }
 
@@ -610,7 +562,8 @@ export class Analyser {
     f.silent = lv.lvlSmooth <= this.silenceLevel; f.level = lv.lvlSmooth; f.levelVU = this.lvlVU;
     f.energy = ff.engSmooth;
     f.centroid = ff.centSmooth; f.flux = fluxNorm; f.kick = kick; f.gain = lv.gain;
-    f.bpm = ck.bpm; f.bpmConfidence = ck.conf; f.intensity = intensity; f.kickAnchorMs = kk.beatAnchorMs;
+    if (!this.hopLane) { f.bpm = ck.bpm; f.bpmConfidence = ck.conf; }   // delat: svaret har skrivit tempot i ramen (kedjan steg 13)
+    f.intensity = intensity; f.kickAnchorMs = kk.beatAnchorMs;
     f.bodyDb = bodyNow; f.bassEnergy = f.silent ? 0 : bo.energy; f.bassEnergyShort = f.silent ? 0 : bo.beShort; f.bassLevel = Math.pow(10, (bo.beHi - bo.beRef) / 20);
     { let s2 = 1e-12; for (let b = 3; b < 8; b++) { const lin = Math.pow(10, this.bands.fbDbRaw[b] / 20); s2 += lin * lin; } f.midHiDb = 20 * Math.log10(Math.sqrt(s2)); }
     f.dropCount = dp.dropCount; f.miniDropCount = dp.miniDropCount; f.dropBuildCount = dp.buildStartCount; f.dropDemoted = dp.dropDemoted; f.dropSpaced = dp.dropSpaced;
@@ -624,11 +577,8 @@ export class Analyser {
     f.expectHighInMs = sc.section === 'high' ? 0 : sc.expectHighMs > 0 ? Math.max(0, sc.expectHighMs - nowS) : -1;
     f.prevSection = sc.prevSection; f.sectionLevelVsHighDb = sc.levelVsHighDb;
     f.sectionBars = ck.bpm > 0 && sc.sectionStartMs > 0 ? (nowS - sc.sectionStartMs) / (240000 / ck.bpm) : 0;
-    if (this.clock || this.hopSelf) {
-      if (this.clock) this.clock.update(f, this.clockOut, this, Date.now());
-      else this.hopLane!.feed(f, this.clockOut, this);
-      publishPhase(f, this.clockOut.beat, this.clock ? this.clock.barKnown() : this.hopLane!.barKnown, this.extGrid, Date.now(), Analyser.GRID_PHASE_OFFSET_MS);
-    }
+    if (this.clock) this.clock.update(f, this.clockOut, this, Date.now());   // EN KLOCKA: odelat räknar klockan här; delat läser klockdelen i svaret (V1, kedjan steg 13)
+    if (this.clock || this.hopLane) publishPhase(f, this.clockOut.beat, this.clock ? this.clock.barKnown() : this.hopLane!.barKnown, this.extGrid, Date.now(), Analyser.GRID_PHASE_OFFSET_MS);
     return f;
   }
   clock: BeatFeed | null = null;   // ANALYSATORNS KLOCKA utan taktväg
@@ -642,8 +592,7 @@ export class Analyser {
   readonly character: CharacterProfile | null = new CharacterProfile(this.f, this.f.character);   // KARAKTÄR
   readonly kicks: KickDetector | null = new KickDetector(this.f, this.f.kick);   // KICK: anslag i snabba vägen
   readonly bass: BassTracker | null = new BassTracker(this.f, this.f.bass);   // BAS: basenergin per slag och basgången
-  private readonly cmd = { flagSlow: (fl: number) => this.flagSlow(fl) };   // bunden en gång: nivån flaggar tystnad till workern
-  readonly levels = new LevelTracker(this.f, this.f.level, this.cmd);   // NIVÅ: förstärkning/AGC, tystnad, intensitet, nivåtak och topp-zon
+  readonly levels = new LevelTracker(this.f, this.f.level);   // NIVÅ: förstärkning/AGC, tystnad, intensitet, nivåtak och topp-zon
   readonly bands = new SpectrumBands(this.f, this.f.spectrum);   // SPEKTRUM
   readonly fft = new SmallFft(this.f, this.f.fft);   // LILLA FFT:N: fönstrets rms, energi, flöde, kickflöde, centroid
 }
@@ -654,17 +603,14 @@ export const WORKER_RESTART_WINDOW_MS = 10 * 60_000;
 
 export function createAnalyser(cfg: AnalyserConfig, modeIn?: 'worker' | 'inline' | 'sync'): Analyser {
   const mode = modeIn ?? sysEnv('ANALYSER_SPLIT');
-  const cm = clockMode();
   if (mode !== 'worker' && mode !== 'inline' && mode !== 'sync') { const a = new Analyser(cfg); a.clock = new BeatFeed(); return a; }
   const sync = mode === 'sync';
-  const feedMk = cm === 'slow' ? hopFeedFactory() : undefined;
-  const buffers = createSplitBuffers(!!feedMk);
+  const buffers = createSplitBuffers();
   const fast = new Analyser(cfg, { role: 'fast', split: buffers, sync });
-  if (cm === 'inline') fast.clock = new BeatFeed();
-  if (feedMk) { fast.hopLane = new HopLaneFast(buffers, sync); fast.hopSelf = sysEnv('BEAT_FEED') === undefined; }
+  fast.hopLane = new HopLaneFast(buffers, sync);
   if (mode === 'inline') {
-    fast.setInlinePeer(new Analyser(cfg, { role: 'slow', split: buffers }));
-    if (feedMk) fast.hopLane!.peer = new HopLaneSlow(buffers, feedMk());
+    fast.hopLane.peer = new HopLaneSlow(buffers, new BeatFeed());
+    fast.setInlinePeer(new Analyser(cfg, { role: 'slow', split: buffers }));   // efter taktvägen: kopplar klockan till den långsamma sidan
     return fast;
   }
   const withWorker = ({ Worker }: typeof import('node:worker_threads')) => {
@@ -705,10 +651,3 @@ export function createAnalyser(cfg: AnalyserConfig, modeIn?: 'worker' | 'inline'
   else import('node:worker_threads').then(withWorker).catch((e) => console.error('[analyser-split] kunde inte starta worker:', e?.message ?? e));
   return fast;
 }
-
-/** TAKTVÄGEN. */
-export function hopFeedFactory(): (() => HopFeed) | undefined {
-  return clockMode() === 'slow' ? () => new BeatFeed() : undefined;
-}
-/** VAR KLOCKAN KÖRS. */
-function clockMode(): 'slow' | 'inline' { return sysEnv('BEAT_FEED') === 'inline' ? 'inline' : 'slow'; }

@@ -6,12 +6,13 @@
  * (rattarna lases vid modulladdning), sa en korning per env-variant.
  *
  *   node tools/analyserParity.mjs --old <gammal modul> --new <ny modul> --style lotus|dmx [--cfg <config.js>]
- *        [--secs 120] [--from 0] [--grid] [--hint-every 0] [--reset-every 0] [--split inline] [--max-report 5] <wav> ...
+ *        [--secs 120] [--from 0] [--grid] [--hint-every 0] [--split inline] [--max-report 5] <wav> ...
  *
  * --style lotus: platt konfig som alsaMic, setVirtualClock(0) + advanceVirtualClock, ljudklocka (som bench.mjs).
  * --style dmx:   motorns defaultConfig (--cfg), setGainLock(true, 1), setVirtualClock per hop (som dropBench.mjs).
  * --grid:        taktrastret matas tillbaka fran ramen (lotus: setBeatGrid; dmx: cfg.beat som index.ts).
- * --hint-every/--reset-every N: hintTrackChange()/resetTempo() var N:e sekund (latbyten).
+ * --hint-every N: hintTrackChange() var N:e sekund (latbyten). (resetTempo finns inte sedan DMX-kedjan steg 2.)
+ * Date.now/performance.now = 1,7e12 + ljudtiden per hop (klockan laser vaggen; utan detta ar tempot i delat lage inte reproducerbart).
  * --split inline: bada skapas via createAnalyser med <prefix>ANALYSER_SPLIT=inline (delad analysator i samma trad).
  * Utskrift: per fil antal hop, avvikande hop/falt, forsta avvikelser; sist en summering. Exit 1 vid avvikelse.
  */
@@ -24,9 +25,9 @@ const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] :
 const flag = (k) => argv.includes(k);
 const OLD = opt('--old'), NEW = opt('--new'), STYLE = opt('--style', 'lotus'), CFG = opt('--cfg');
 const SECS = Number(opt('--secs', 120)), FROM = Number(opt('--from', 0)), GRID = flag('--grid');
-const HINT_EVERY = Number(opt('--hint-every', 0)), RESET_EVERY = Number(opt('--reset-every', 0)), SPLIT = opt('--split', '');
-const MAXREP = Number(opt('--max-report', 5));
-const valued = new Set(['--old', '--new', '--style', '--cfg', '--secs', '--from', '--hint-every', '--reset-every', '--split', '--max-report']);
+const HINT_EVERY = Number(opt('--hint-every', 0)), SPLIT = opt('--split', '');
+const MAXREP = Number(opt('--max-report', 5)), VEPOCH = 1700000000000;
+const valued = new Set(['--old', '--new', '--style', '--cfg', '--secs', '--from', '--hint-every', '--split', '--max-report']);
 const wavs = argv.filter((a, i) => a.endsWith('.wav') && !valued.has(argv[i - 1]));
 if (!OLD || !NEW || !wavs.length) { console.error('ange --old, --new och minst en wav'); process.exit(2); }
 
@@ -92,13 +93,13 @@ for (const w of wavs) {
     buf.set(y.subarray(i, i + HOP));
     const ms = hops * HOP / rate * 1000;
     const tS = ms / 1000;
+    Date.now = () => VEPOCH + ms; performance.now = () => ms;   // klockan (analyserClock) laser Date.now: virtuell vagg, annars ar inline/worker-tempot slumpat mellan korningar (som lotusbank.py benchEntry)
     const frames = [];
     for (const [name, X] of [['old', A], ['new', B]]) {
       side = name;
       if (STYLE === 'dmx') X.an.setVirtualClock(ms);
       else { X.an.setAudioClockMs(ms); if (hops === 0) X.an.setVirtualClock(0); else X.an.advanceVirtualClock(ms); }
       if (HINT_EVERY > 0 && hops > 0 && hops % Math.round(HINT_EVERY * rate / HOP) === 0) X.an.hintTrackChange(5000);
-      if (RESET_EVERY > 0 && hops > 0 && hops % Math.round(RESET_EVERY * rate / HOP) === 0) X.an.resetTempo();
       const f = X.an.process(buf);
       if (GRID && f.bpm > 0) {
         if (STYLE === 'dmx') X.cfg.beat = { anchorMs: (f.kickAnchorMs ?? f.beatAnchorMs) || ms, bpm: f.bpm, confidence: f.bpmConfidence };

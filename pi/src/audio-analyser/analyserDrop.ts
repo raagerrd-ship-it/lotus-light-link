@@ -24,12 +24,15 @@ const DROP_CALM_RISE_DB = 8;
 const DROP_CALM_LAND_MS = 0;
 const MINI_RISE_DB = 10;
 const MINI_PEAK_DB = 10;
+const MINI_GAP_DB = 8;   // LUCKA_MINI: minidropens kick-lucka = flankens topp >= 8 dB under taket i >= MINI_TOPGONE_MS (dropens LUCKA: FLANK_GONE_DB)
 const MINI_TOPGONE_MS = 250;   // en minidrop per kick-lucka: flankens topp >= FLANK_GONE_DB under taket så länge
 const HI_VETO_DB = 0;   // diskanten (band 6, 2 s) minst så här mot sitt 30 s-medel när flanken landar, annars minidrop
 const DROP_SHORT_MS = 4000;   // minsta drop-avstand nar dropen ESKALERAR
 const DROP_LONG_MS = 20000;   // annars maste sa har lang tid ga
 const DROP_ESCALATE_DB = 3;   // tatare drops maste vara TYDLIGT starkare for att fyra
-const FLANK_GONE_DB = 10, FLANK_LAND_DB = 1.5, FLANK_RISE_DB = 12, FLANK_HOLD_S = 0.6;   // FLANKENS FILTER
+const FLANK_GONE_DB = 10, FLANK_RISE_DB = 12, FLANK_HOLD_S = 0.6;   // FLANKENS FILTER
+const LAND_RAW_DB = 0.5, LAND_RAW_MS = 20;   // LANDNING på anslaget: råa baskroppen (stor-FFT:n, utan 60 ms-enveloppen) inom 0,5 dB från taket i 20 ms
+const LJUD_MAX_S = 8;   // LJUD: tystnaden räknas bara de sista 8 s av breaket (en låtlucka längre bak = nya låtens intro är breaket)
 const FLANK_SILENT_LV = 0.005, SVACKA_DB = 6, SVACKA_S = 2;   // SVACKAN: toppen >= SVACKA_DB under taket i >= SVACKA_S
 const BUILD_SPACING_MS = 3000;   // UPPBYGGNADEN börjar när basen dras ur (kick-luckan), högst en gång per 3 s
 const TOPP_DB = 5;   // taket (0,15 dB/s) högst så här under sega toppen (0,04 dB/s)
@@ -38,9 +41,10 @@ const UPPB_BUILD = 0.25;   // UPPBYGGNAD-nyckeln: uppbyggnadens förlopp (buildU
 const UPPB_HI_DB = 5, UPPB_RISE_DB = 2, UPPB_MID_S = 6, UPPB_GROOVE_MS = 5000;   // UPPBYGGNADEN: diskanten >= 5 dB över 30 s-medlet OCH stiger (2 s >= 2 dB över 6 s), basen obruten >= 5 s
 const MINI_BACK_MIN_MS = 250, MINI_BACK_MAX_MS = 2000;   // MINIDROP EFTER ENERGIN: tidigast/senast efter lyftet
 const NEAR_RISE_DB = 10, NEAR_DIP_DB = 8, LIFT_DB = 10, STOP_MINI_S = 0.6;   // LYFT/NÄSTAN-DROP/STOPP
+const NEAR_HOLD_N = 20;   // NÄSTAN-DROPEN ÄR EN HÄNDELSE (11-28): dippen ska hålla ~1 slag (20 prov à ~25 ms): golvet = lägsta av toppen över 500 ms, inte dalen mellan två kickar
 
 // NYCKLARNA: en rad per nyckel = bit, villkoret (i keysStep) och hålltiden i ms (nyckeln hålls så länge efter att villkoret senast gällde).
-export const K = { LUCKA: 0, LYFT: 1, HOGT: 2, AKTIV: 3, UNDER: 4, SVACKA: 5, LANDNING: 6, STIGNING: 7, LJUD: 8, DISKANT: 9, SPARR: 10, TOPP: 11, UPPBYGGNAD: 12 } as const;
+export const K = { LUCKA: 0, LYFT: 1, HOGT: 2, AKTIV: 3, UNDER: 4, SVACKA: 5, LANDNING: 6, STIGNING: 7, LJUD: 8, DISKANT: 9, SPARR: 10, TOPP: 11, UPPBYGGNAD: 12, LUCKA_MINI: 13 } as const;
 const HOLD_MS = [
   4000,                  // LUCKA     kick-luckan: flankens topp >= FLANK_GONE_DB under taket i >= MINI_TOPGONE_MS
   0,                     // LYFT      baskroppen >= MINI_RISE_DB över sitt 0,5 s-minimum
@@ -48,36 +52,37 @@ const HOLD_MS = [
   30000,                 // AKTIV     musik i > 2 s (hålls över breaket: tystnaden i breaket nollar activeMs)
   0,                     // UNDER     inte i taket: >= DROP_UNDERPEAK_MIN under sega toppen
   3000,                  // SVACKA    breaket: toppen >= SVACKA_DB under taket i >= SVACKA_S, ELLER uppbyggnaden (diskanten stiger över obruten bas) (hålls 3 s: fillet/luckan före landningen)
-  0,                     // LANDNING  baskroppen inom FLANK_LAND_DB från taket
+  0,                     // LANDNING  anslaget: råa baskroppen inom LAND_RAW_DB från taket i LAND_RAW_MS (en sen landning blir minidrop)
   0,                     // STIGNING  >= FLANK_RISE_DB över 0,5 s-minimum (i ramen, inte i knippan)
-  0,                     // LJUD      breaket inte helt tyst (låtlucka)
+  0,                     // LJUD      breaket inte helt tyst (låtlucka) de sista LJUD_MAX_S
   0,                     // DISKANT   diskanten (2 s) >= HI_VETO_DB mot sitt 30 s-medel
   0,                     // SPARR     >= SHOW_DROP_GAP_MS sedan förra drop
   0,                     // TOPP      taket högst TOPP_DB under sega toppen (basen har nyss varit full, inte ett lugnt parti)
   3000,                  // UPPBYGGNAD uppbyggnadens förlopp >= UPPB_BUILD (~0,9 s i knippan; hålls 3 s som SVACKA: luckan före landningen)
+  4000,                  // LUCKA_MINI minidropens kick-lucka: flankens topp >= MINI_GAP_DB under taket i >= MINI_TOPGONE_MS
 ];
 const B = (...k: number[]): number => k.reduce((m, i) => m | (1 << i), 0);
-export const MINI_KEYS = B(K.LUCKA, K.LYFT, K.HOGT, K.AKTIV, K.UNDER);   // minidrop-knippan
-export const DROP_KEYS = MINI_KEYS | B(K.SVACKA, K.LANDNING, K.LJUD, K.DISKANT, K.SPARR, K.TOPP);   // drop-knippan = minidropens + de stränga
+export const MINI_KEYS = B(K.LUCKA_MINI, K.LYFT, K.HOGT, K.AKTIV, K.UNDER);   // minidrop-knippan
+export const DROP_KEYS = MINI_KEYS | B(K.LUCKA, K.SVACKA, K.LANDNING, K.LJUD, K.DISKANT, K.SPARR, K.TOPP);   // drop-knippan = minidropens + de stränga
 export const DROP_UPP_KEYS = (DROP_KEYS & ~B(K.SVACKA)) | B(K.UPPBYGGNAD);   // drop efter uppbyggnad = drop-knippan med UPPBYGGNAD i stället för SVACKA
 const VETO = B(K.LJUD, K.DISKANT, K.SPARR);   // hålls allt utom en veto-nyckel är händelsen avgjord (svackan förbrukad)
-export const MINI_NEAR = B(K.LUCKA, K.AKTIV), DROP_NEAR = MINI_NEAR | B(K.SVACKA, K.LJUD, K.DISKANT, K.SPARR, K.TOPP), DROP_UPP_NEAR = (DROP_NEAR & ~B(K.SVACKA)) | B(K.UPPBYGGNAD);   // förutsättningarna: knippan väntar bara på landningen
+export const MINI_NEAR = B(K.LUCKA_MINI, K.AKTIV), DROP_NEAR = MINI_NEAR | B(K.LUCKA, K.SVACKA, K.LJUD, K.DISKANT, K.SPARR, K.TOPP), DROP_UPP_NEAR = (DROP_NEAR & ~B(K.SVACKA)) | B(K.UPPBYGGNAD);   // förutsättningarna: knippan väntar bara på landningen
 
-const DOUBLE_FROM_START = ['bodyEnv', 'bodyFast', 'bodyCeil', 'bodyPeak', 'lastGoneSpanMs', 'lastMiniGoneMs', 'lastMiniMs', 'miniGoneMs', 'bodyGoneMs', 'lastBodyGoneMs', 'dropArmUntil', 'dropArmAt', 'fdGone', 'fdSpan', 'fdQuietAt', 'lastShowDropMs', 'nearB', 'nearNorm', 'nearFloor', 'liftCalm', 'liftLift', 'liftHistAt', 'stopRunS', 'hiFast', 'hiNorm', 'hiMid'] as const;   // Talfält som ska vara flyttal från start
 
 /** DET DROP LÄSER (workern). Inget annat går att nå. */
 export interface DropReads {
-  hop:      Ser<'L', 'hop', 'dtHop' | 'nowWall' | 'sec' | 'lvh' | 'wallNow'>;
+  hop:      Ser<'L', 'hop', 'dtHop' | 'nowWall' | 'wallNow'>;
+  section:  Ser<'L', 'section', 'section' | 'levelVsHighDb'>;   // sektionen direkt i workern (kedjan steg 6, knut 1)
   spectrum: Ser<'L', 'spectrum', 'bandDbRaw' | 'bodyDb'>;
   level:    Ser<'L', 'level', 'activeMs' | 'lvlSmooth'>;
   riser:    Ser<'L', 'riser', 'buildUp'>;
 }
 
 export class DropDetector {
-  private readonly h: DropReads['hop']; private readonly sp: DropReads['spectrum']; private readonly lv: DropReads['level']; private readonly ri: DropReads['riser'];
+  private readonly h: DropReads['hop']; private readonly sp: DropReads['spectrum']; private readonly lv: DropReads['level']; private readonly ri: DropReads['riser']; private readonly sc: DropReads['section'];
   constructor(r: DropReads, private readonly o: DropOut) {   // läser: r, lämnar ut: o
-    this.h = r.hop; this.sp = r.spectrum; this.lv = r.level; this.ri = r.riser;
-    stabilise(this, DOUBLE_FROM_START);
+    this.h = r.hop; this.sp = r.spectrum; this.lv = r.level; this.ri = r.riser; this.sc = r.section;
+    stabilise(this);
   }
   private secBodyArmMs = 0;
   private bodyEnv = -120;   // BASKROPPEN
@@ -92,7 +97,7 @@ export class DropDetector {
   private bodyHistLen = 1;
   private bodyGoneMs = 0;   // Ihållande bas-FRÅNVARO
   private lastBodyGoneMs = -1e9;
-  private lastMiniMs = -1e9; private miniGoneMs = 0; private lastMiniGoneMs = -1e9;
+  private lastMiniMs = -1e9; private miniGoneMs = 0; private lastMiniGoneMs = -1e9; private miniGapMs = 0;
   private dropArmUntil = 0; private dropArmAt = 0; private dropArmGoneMs = -1.5;   // armerat drop-fonster
   private calmHoldStart = -0; private calmHoldRise = -0;   // DROP_CALM_LAND_MS
 
@@ -100,9 +105,9 @@ export class DropDetector {
   private fdGone = -0; private fdSpan = -0; private fdQuietAt = -1e12; private lastShowDropMs = -1e12; private fdLow = -0;
   private fdT = new Float64Array(1024); private fdV = new Float64Array(1024); private fdS0 = 0; private fdN = 0;
   private nearOn = false; private nearB = -0; private nearNorm = -0; private nearFloor = 1e9; private liftCalm = -0; private liftLift = -0;
-  private liftHist = new Float64Array(240); private liftW = 0; private liftN = 0; private liftHistAt = -1e12; private stopRunS = -0;
+  private liftHist = new Float64Array(240); private liftHeld = new Float64Array(240); private liftW = 0; private liftN = 0; private liftHistAt = -1e12; private stopRunS = -0;
   private fdTop = -0; private miniEp = -1.5; private miniEpUsed = -2.5; private hiFast = -120.5; private hiNorm = -120.5; private hiMid = -120.5;
-  private lastEpAt = -1.5e12;
+  private lastEpAt = -1.5e12; private landRunMs = -0;
   private keyAt = new Float64Array(HOLD_MS.length).fill(-1e12);   // när nyckelns villkor senast gällde
   private mbFast = -90.5; private mbSlow = -90.5; private mbPre = -90.5; private mbPeak = -200.5; private mbAt = -1e12;
   private mbDem = 0; private mbSpaced = 0; private mbStop = 0; private mbLift = false; private mbSec = '';
@@ -157,8 +162,9 @@ export class DropDetector {
     this.wasBodyOnset = bodyOnset;
     if (bodyOnsetEdge && this.goneEpisodeMs !== this.dropArmGoneMs) { this.dropArmUntil = nowWallA + DROP_ARM_MS; this.dropArmAt = nowWallA; this.dropArmGoneMs = this.goneEpisodeMs; }
     const armed = bodyOnsetEdge || nowWallA < this.dropArmUntil;
-    if (this.fdTop < this.bodyCeil - FLANK_GONE_DB) { this.miniGoneMs += dtHop * 1000; if (this.miniGoneMs >= MINI_TOPGONE_MS) { if (this.miniGoneMs - dtHop * 1000 < MINI_TOPGONE_MS) { this.miniEp = nowWallA; if (nowWallA - this.lastEpAt >= BUILD_SPACING_MS) this.o.buildStartCount++; this.lastEpAt = nowWallA; } this.lastMiniGoneMs = nowWallA; } }
+    if (this.fdTop < this.bodyCeil - FLANK_GONE_DB) { this.miniGoneMs += dtHop * 1000; if (this.miniGoneMs >= MINI_TOPGONE_MS) { if (this.miniGoneMs - dtHop * 1000 < MINI_TOPGONE_MS) { if (nowWallA - this.lastEpAt >= BUILD_SPACING_MS) this.o.buildStartCount++; this.lastEpAt = nowWallA; } this.lastMiniGoneMs = nowWallA; } }
     else this.miniGoneMs = 0;
+    if (this.fdTop < this.bodyCeil - MINI_GAP_DB) { this.miniGapMs += dtHop * 1000; if (this.miniGapMs >= MINI_TOPGONE_MS && this.miniGapMs - dtHop * 1000 < MINI_TOPGONE_MS) this.miniEp = nowWallA; } else this.miniGapMs = 0;   // minidropens kick-lucka (händelsen)
     this.o.gap = this.miniGoneMs >= MINI_TOPGONE_MS;   // kick-luckan just nu (uppbyggnaden läser)
     const nv = hist[(this.bodyHistPos + HL - 1) % HL]; const mnRef = nv < riseRef ? nv : riseRef;
     this.keysStep(nowWallA, bodyPeek, mnRef);
@@ -169,13 +175,13 @@ export class DropDetector {
     let fireTag = '';
     const underNow = this.bodyPeak - bodyPeek;
     if (fireNow) {
-      const calm = (this.h.sec === 'low' || this.h.sec === 'intro') || this.h.lvh <= -DROP_CALM_DB;
+      const calm = (this.sc.section === 'low' || this.sc.section === 'intro') || this.sc.levelVsHighDb <= -DROP_CALM_DB;
       let strong = this.ri.buildUp >= DROP_CALM_BUILD || underNow < DROP_CALM_Q || bodyRise >= BODY_RISE_DB + DROP_CALM_RISE_DB;
-      if (this.h.sec === 'intro') strong = this.ri.buildUp >= DROP_CALM_BUILD;
+      if (this.sc.section === 'intro') strong = this.ri.buildUp >= DROP_CALM_BUILD;
       if (calm && !strong) {
         fireNow = false;
         if (DROP_CALM_LAND_MS > 0 && this.calmHoldStart === 0) { this.calmHoldStart = nowWallA; this.calmHoldRise = bodyRise; }
-        if (DROP_TRACE && bodyOnsetEdge) console.log(`[dropcalm] wall ${this.h.wallNow()} ${DROP_CALM_LAND_MS > 0 ? 'HALLS' : 'NEKAD'} sect ${this.h.sec} lvh ${this.h.lvh.toFixed(1)} build ${this.ri.buildUp.toFixed(2)} underPeak ${underNow.toFixed(1)} rise ${bodyRise.toFixed(1)}`);
+        if (DROP_TRACE && bodyOnsetEdge) console.log(`[dropcalm] wall ${this.h.wallNow()} ${DROP_CALM_LAND_MS > 0 ? 'HALLS' : 'NEKAD'} sect ${this.sc.section} lvh ${this.sc.levelVsHighDb.toFixed(1)} build ${this.ri.buildUp.toFixed(2)} underPeak ${underNow.toFixed(1)} rise ${bodyRise.toFixed(1)}`);
       }
     }
     if (this.calmHoldStart > 0) {
@@ -199,19 +205,21 @@ export class DropDetector {
   /** NYCKLARNA OCH DÖRRARNA: varje hopp hålls nycklarna; en dörr öppnas när alla dess nycklar hålls, högst en gång per händelse. Drop vinner. */
   private keysStep(now: number, fast: number, mnRef: number): void {
     const o = this.o, f = this.bodyFast, ceil = this.bodyCeil, peak = this.bodyPeak, span = this.fdGone > 0 ? this.fdGone : this.fdSpan;
+    this.landRunMs = Math.max(f, this.sp.bodyDb) > ceil - LAND_RAW_DB ? this.landRunMs + this.h.dtHop * 1000 : 0;
     const held = this.key(K.LUCKA, this.miniGoneMs >= MINI_TOPGONE_MS, now)
       | this.key(K.LYFT, fast - mnRef > MINI_RISE_DB, now)
       | this.key(K.HOGT, fast > peak - MINI_PEAK_DB, now)
       | this.key(K.AKTIV, this.lv.activeMs > 2000, now)
       | this.key(K.UNDER, DROP_UNDERPEAK_MIN <= 0 || peak - fast >= DROP_UNDERPEAK_MIN, now)
       | this.key(K.SVACKA, this.fdGone >= SVACKA_S || (this.hiFast - this.hiNorm >= UPPB_HI_DB && this.hiFast - this.hiMid >= UPPB_RISE_DB && now - this.lastMiniGoneMs >= UPPB_GROOVE_MS), now)
-      | this.key(K.LANDNING, f > ceil - FLANK_LAND_DB, now)
+      | this.key(K.LANDNING, this.landRunMs >= LAND_RAW_MS, now)
       | this.key(K.STIGNING, f - this.fdLow >= FLANK_RISE_DB, now)
-      | this.key(K.LJUD, now - this.fdQuietAt >= span * 1000 + 500, now)
+      | this.key(K.LJUD, now - this.fdQuietAt >= Math.min(span, LJUD_MAX_S) * 1000 + 500, now)
       | this.key(K.DISKANT, this.hiFast - this.hiNorm >= HI_VETO_DB, now)
       | this.key(K.SPARR, now - this.lastShowDropMs >= SHOW_DROP_GAP_MS, now)
       | this.key(K.TOPP, peak - ceil <= TOPP_DB, now)
-      | this.key(K.UPPBYGGNAD, this.ri.buildUp >= UPPB_BUILD, now);
+      | this.key(K.UPPBYGGNAD, this.ri.buildUp >= UPPB_BUILD, now)
+      | this.key(K.LUCKA_MINI, this.miniGapMs >= MINI_TOPGONE_MS, now);
     o.dropKeys = held;
     o.dropNear = ((held & MINI_NEAR) === MINI_NEAR ? 1 : 0) | ((held & DROP_NEAR) === DROP_NEAR || (held & DROP_UPP_NEAR) === DROP_UPP_NEAR ? 2 : 0);
     const missS = DROP_KEYS & ~held, missU = DROP_UPP_KEYS & ~held, miss = (missS & ~VETO) === 0 ? missS : missU;   // två dörrar till drop: svackan eller uppbyggnaden
@@ -223,7 +231,7 @@ export class DropDetector {
       else o.dropSpaced++;
       this.keyAt[K.SVACKA] = -1e12; this.keyAt[K.UPPBYGGNAD] = -1e12; this.fdGone = 0; this.fdSpan = 0;
     }
-    if (this.miniEp === this.miniEpUsed) return;   // MINIDROP-DÖRREN (händelsen = kick-luckan)
+    if (this.miniEp === this.miniEpUsed) return;   // MINIDROP-DÖRREN (händelsen = minidropens kick-lucka, MINI_GAP_DB)
     if (drop) this.miniEpUsed = this.miniEp;
     else if (MINI_SPACING_MS > 0 && (held & MINI_KEYS) === MINI_KEYS && now - o.lastDropMs > MINI_SPACING_MS && now - this.lastMiniMs > MINI_SPACING_MS) {
       o.miniDropCount++; this.lastMiniMs = now; this.miniEpUsed = this.miniEp;
@@ -234,7 +242,7 @@ export class DropDetector {
   /** MINIDROP EFTER ENERGIN: ett lyft (spärrad/nedgraderad drop, stopp, energilyft, sektion -> high) öppnar ett fönster; dropMiniBack++ när
    *  baskroppen (30 ms) fallit under halva lyftet från nivån före (1 s-medel, fryst i fönstret). */
   private miniBackStep(now: number, dt: number, body: number): void {
-    const o = this.o, x = Math.max(-90, body), sec = this.h.sec, lift = o.liftDb > 0;
+    const o = this.o, x = Math.max(-90, body), sec = this.sc.section, lift = o.liftDb > 0;
     this.mbFast += (x - this.mbFast) * Math.min(1, dt / 0.03);
     const ev = o.dropDemoted !== this.mbDem || o.dropSpaced !== this.mbSpaced || o.stopCount !== this.mbStop || (lift && !this.mbLift) || (sec === 'high' && this.mbSec !== '' && this.mbSec !== 'high');
     this.mbDem = o.dropDemoted; this.mbSpaced = o.dropSpaced; this.mbStop = o.stopCount; this.mbLift = lift; if (sec !== '') this.mbSec = sec;
@@ -264,9 +272,11 @@ export class DropDetector {
     this.nearNorm += (this.nearB - this.nearNorm) * Math.min(1, dt / 8);
     const h = this.liftHist;
     if (now - this.liftHistAt >= 25) {
-      this.liftHistAt = now; h[this.liftW] = this.nearB; this.liftW = (this.liftW + 1) % 240; if (this.liftN < 240) this.liftN++;
+      this.liftHistAt = now; h[this.liftW] = this.nearB;
+      { let g = -1e9; for (let q = 0, j = this.liftW; q < NEAR_HOLD_N && q <= this.liftN; q++) { if (h[j] > g) g = h[j]; if (--j < 0) j = 239; } this.liftHeld[this.liftW] = g; }
+      this.liftW = (this.liftW + 1) % 240; if (this.liftN < 240) this.liftN++;
       const n = this.liftN, o0 = this.liftW - n + 240;
-      let fl = 1e9; for (let q = Math.max(0, n - 60), j = (o0 + q) % 240; q < n; q++) { const v = h[j]; if (v < fl) fl = v; if (++j === 240) j = 0; }
+      let fl = 1e9; for (let q = Math.max(0, n - 60), j = (o0 + q) % 240; q < n; q++) { const v = this.liftHeld[j]; if (v < fl) fl = v; if (++j === 240) j = 0; }
       this.nearFloor = fl;
       if (n >= 240) {
         let sum = 0; for (let q = 0, j = o0 % 240; q < 160; q++) { sum += h[j]; if (++j === 240) j = 0; }

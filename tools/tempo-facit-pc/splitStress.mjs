@@ -3,8 +3,8 @@
 // A) worker-laget i realtidstakt STRESS_S s med GC-press pa huvudtraden (50 MB var 2:a s) och en avsiktlig worker-
 //    krasch vid CRASH_AT_S (postMessage {type:'crash'}, bara med LOTUS_SPLIT_TEST_CRASH=1): inga tappade records fore
 //    kraschen, snabba sidan levererar tempo ur senaste tillstandet under gluggen, tempot ar tillbaka inom 5 s.
-// B) flaggforlust vid tapp (in-process, ingen worker): workern ligger > RING_N-8 records efter, F_SIL10 lag i ett
-//    overskrivet record -> tempot maste vara 0 efteråt (gamla koden aterstallde det ur tillstandsblocket).
+// (B, flaggforlust av F_SIL10 vid tapp, ar borttagen vid lotus-porten av DMX-kedjan 11-28: flaggan och tempots nollning
+//    via den finns inte langre - klockan slapper tempot sjalv i tystnad, kedjan steg 2-3.)
 // C) seq-wrap: bada sidor startar vid 2^31-300 records, 1 000 records till -> alla behandlade (gamla koden stannade).
 // D) 'stop' till workern: loopen ar synkron, receiveMessageOnPort kravs (gamla koden: workern levde vidare).
 // DIST=<katalog> pekar pa en annan dist/audio-analyser (t.ex. baslinjen) for fore/efter-bevis.
@@ -80,30 +80,12 @@ async function testRealtime() {
   await sleep(300);
 }
 
-// ── B) flaggforlust vid tapp ────────────────────────────────────────────────────────────────────
 function pair(resumeSeq) {
   const buffers = split.createSplitBuffers();
   const fast = new Analyser({ ...CFG, role: 'fast', split: buffers, resumeSeq }); const slow = new Analyser({ ...CFG, role: 'slow', split: buffers, resumeSeq });
   if (resumeSeq) { fast.recSeq = resumeSeq; slow.recSeq = resumeSeq; }   // aven gamla koden (privat falt = vanlig egenskap)
   fast.setGainLock(false); fast.setInlinePeer(slow); return { fast, slow, buffers };
 }
-function testFlagLoss() {
-  const { fast, slow, buffers } = pair(0);
-  let h = 0, f = null;
-  for (; h < 20 * RATE / HOP; h++) f = feedHop(fast, h, true);
-  const locked = f.bpm; if (!(locked > 0)) { ok('B0 las fore tapp', false, 'inget tempo pa 20 s'); return; }
-  fast.setInlinePeer(null);                                   // workern "hanger"
-  const zero = new Float32Array(HOP); const hEnd = h + Math.round(22 * RATE / HOP);   // 22 s tystnad: F_SIL10 vid 10,35 s, overskrivet efter +10,24 s
-  for (; h < hEnd; h++) { fast.setAudioClockMs(h * HOP / RATE * 1000); fast.advanceVirtualClock(h * HOP / RATE * 1000); f = fast.process(zero); }
-  const bpmFastLocal = f.bpm;                                 // snabba sidan har nollat lokalt (barrieren haller)
-  slow.drainRecords();                                        // workern vaknar: ringen overskriven, F_SIL10-recordet borta
-  const stateBpm = new Float64Array(buffers.state)[split.S_BPM];   // vad workern publicerar = vad snabba sidan far nar musiken kommer igen
-  fast.setAudioClockMs(h * HOP / RATE * 1000); fast.advanceVirtualClock(h * HOP / RATE * 1000); f = fast.process(zero);   // pullSlowState
-  const st = fast.getSplitStats();
-  ok('B1 flaggan F_SIL10 lag i ett overskrivet record', st.skipped > 0 && bpmFastLocal === 0, `skipped ${st.skipped}, snabba sidan lokalt ${bpmFastLocal}, last ${locked}`);
-  ok('B2 workern slappte tempot efter tappet (flaggan aterskapad ur raknarna)', stateBpm === 0, `S_BPM ${stateBpm} (lostFlags ${st.lostFlags ?? 'n/a'}); snabba sidan efter pull ${f.bpm} (i tystnad nollar den om sjalv varje hop — masken som dolde felet)`);
-}
-
 // ── C) seq-wrap ─────────────────────────────────────────────────────────────────────────────────
 function testWrap() {
   const start = 2 ** 31 - 300;
@@ -111,21 +93,22 @@ function testWrap() {
   let f = null; const hops = Math.round(10 * RATE / HOP);
   for (let h = 0; h < hops; h++) f = feedHop(fast, h, true);
   const st = fast.getSplitStats(); const written = fast.recSeq - start;
-  ok('C1 alla records behandlade over 2^31-gransen', st.processed === written && st.skipped === 0 && written >= 990, `skrivna ${written}, behandlade ${st.processed}, skipped ${st.skipped}, bpm ${f.bpm}`);
+  // Sedan postringen (DMX-kedjan steg 11N) raknar processed POSTER (en per hopp, stats.written); recordnumret (100 Hz) aker i posten.
+  ok('C1 alla poster behandlade, recordnumret over 2^31-gransen', st.written - st.processed >= 0 && st.written - st.processed <= split.RING_MARGIN && st.skipped === 0 && written >= 990, `records ${written} (fran 2^31-300), poster skrivna ${st.written}, behandlade ${st.processed} (svarsblockets siffra ligger hogst RING_MARGIN efter), skipped ${st.skipped}, bpm ${f.bpm}`);
   if (split.seqDelta) {
     const a = split.seqDelta((2 ** 31 + 5) | 0, 2 ** 31 - 3), b = split.seqDelta((2 ** 32 + 7) | 0, 2 ** 32 - 1);
     ok('C2 seqDelta wrap-sakert', a === 8 && b === 8, `${a} ${b}`);
   }
   if (split.packFlagCounts) {
     const before = split.packFlagCounts([1, 0, 3, 0, 127, 0, 0]), after = split.packFlagCounts([1, 2, 3, 1, 128, 1, 0]);
-    const lost = split.lostFlags(before, after, split.F_HINT | split.F_VCLOCK_SET);
-    ok('C3 lostFlags ur packade raknare', lost === (split.F_SIL10 | split.F_RESET_BAR), `lost ${lost} (vantat ${split.F_SIL10 | split.F_RESET_BAR}; hint/vclock ar recordets egna, sil10 ×2, resetBar 127→0 mod 128)`);
+    const lost = split.lostFlags(before, after, split.F_HINT | split.F_VCLOCK_SET), want = (1 << 1) | (1 << 4);   // bit 1 och 4 = lediga platser (forr sil10/resetBar)
+    ok('C3 lostFlags ur packade raknare', lost === want, `lost ${lost} (vantat ${want}; hint/vclock ar recordets egna, bit 1 ×2, bit 4 127→0 mod 128)`);
   }
 }
 
 // ── E) seqlock-paritet efter krasch mitt i stateWrite ───────────────────────────────────────────
 function testSeqlockParity() {
-  const buffers = split.createSplitBuffers(); new Int32Array(buffers.ctrl)[split.C_STATE_SEQ] = 7;   // forra workern dog mitt i en skrivning
+  const buffers = split.createSplitBuffers(); new Int32Array(buffers.ctrl)[split.C_FORM_SEQ] = 7;   // forra workern dog mitt i en skrivning
   const fast = new Analyser({ ...CFG, role: 'fast', split: buffers }); const slow = new Analyser({ ...CFG, role: 'slow', split: buffers });
   fast.setGainLock(false); fast.setInlinePeer(slow);
   for (let h = 0; h < 5 * RATE / HOP; h++) feedHop(fast, h, true);
@@ -145,7 +128,7 @@ async function testStop() {
   if (exited === null) await an.__worker?.terminate();
 }
 
-if (process.env.ONLY_RT !== '1') { testFlagLoss(); testWrap(); testSeqlockParity(); await testStop(); }
+if (process.env.ONLY_RT !== '1') { testWrap(); testSeqlockParity(); await testStop(); }
 if (process.env.SKIP_RT !== '1') await testRealtime();
 const fails = results.filter((r) => !r.pass).length;
 console.log(`\nSUMMA ${results.length - fails}/${results.length} godkanda`);

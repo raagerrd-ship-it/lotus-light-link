@@ -18,22 +18,20 @@ export interface AnalyserProfile {
 export const PROFILE: AnalyserProfile = {
   envPrefix: 'LOTUS_',
   // DMX:S PROFIL (agaren 11-10 i kallaren: 'kor analysatorn med DMX:s profil'; backup-tagg backup/fore-dmxprofil-20261110):
-  // sys/bare = dmx-control pi-dmx/engine/src/analyserProfile.ts rad for rad (kommentarerna dar). Enda undantaget ar BEAT_FEED:
-  // lotus motor matar inte taktvagen (hopLane.feed) - utan BEAT_FEED matar analysatorn klockan sjalv (analyser.ts clockMode/hopSelf).
+  // sys/bare = dmx-control pi-dmx/engine/src/analyserProfile.ts rad for rad (kommentarerna dar). Analysatorn matar klockan sjalv
+  // sist i process() i bada systemen (DMX kedjan steg 10N: BEAT_FEED/clockMode borta). Rader utan lasare i analysatorn
+  // (SECTION_AGG, SIL_CLEAR_PENDING, FAST_BANDS) ar borttagna har (porten av kedjan 11-28).
   // Lotus-Pi:ns analysator-drop-ins (SECTION_REPEAT, DROP_*, TEMPO_*, KICK_*, GRID_PHASE_OFFSET_MS) togs bort samtidigt.
   sys: {
     KICK_COOLDOWN: '0',
     KICK_EFLOOR: '0.006',
-    SECTION_AGG: 'hop',
     SECTION_SCORE_F32: '1',
-    SIL_CLEAR_PENDING: '1',   // SAKNAR LÄSARE (städningen 11-12): flaggans enda läsare låg i en onåbar gren och är borttagen
     ANALYSER_SPLIT: 'worker',
     SECTION_RUN: '5',
     SECTION_RUN_IN: '3',
     SECTION_CARRY: '40',
     SECTION_BODY_HIGH: '2000',
     SECTION_BODY_HIGH_DB: '2',
-    FAST_BANDS: '1',
     SECTION_WIN: '2',
     SECTION_EARLY_DB: '1.5',
   },
