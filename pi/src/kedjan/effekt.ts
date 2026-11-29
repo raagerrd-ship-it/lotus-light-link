@@ -13,31 +13,34 @@
  *               ritningens heartbeat som ligger efter effekten i heartbeat.ts).
  *   5. TAKET    ceilingFrom: nivåformen × uppbyggnad, ettan, sektionsdynamik; låtminnets energikurva, sektioner och drops (bara
  *               med useRecording och ett känt låtminne).
- *   6. EFFEKTERNA NIVA / ANDNING / REFRANG viktade med dirigentens w och r. Ut: ljuset (0..1) och heartbeat (andel på).
+ *   6. EFFEKTERNA NIVA / ANDNING, övergången w glider mot dirigentens val. Ut: ljuset (0..1) och heartbeat (andel på).
  *
- * HEARTBEAT PÅ/AV PER EFFEKT (ägaren: "effekten får stänga av den"): cal.heartbeatAndning / heartbeatRefrang / heartbeatNiva
+ * HEARTBEAT PÅ/AV PER EFFEKT (ägaren: "effekten får stänga av den"): cal.heartbeatAndning / heartbeatNiva
  * (standard på). Ut-värdet heartbeat = 1 − (summan av vikterna för effekter med heartbeat av), alltså exakt 1 när alla är på.
  */
 import { ceilingFrom, composeEnergy, pulseSplit, PULSE_NOMINAL, type PulseSplitOut } from '../heartbeat/heartbeat.js';
 import type { EffektBlock, EffektUt } from './motor.js';
 import type { LotusInfo } from './input.js';
-import type { DirigentVal, EffektVal } from './dirigent.js';
+import type { DirigentVal, EffektVal, Nyckel } from './dirigent.js';
 
 /** Ljuset genom lotus-kedjan: formen 0..1, effektens tystnad (output låter färg-tilten vila i tystnad) och hur stor del av ljuset
  *  som kommer från takteffekterna (heartbeatets fall väljs ur den). */
 export interface LotusLjus { form: number; tyst: boolean; takt: number }
 
 /**
- * LOTUS EFFEKTER (ägaren 11-11: 'varför inte köra dirigent på lotus också? och två effekter bara?', steg två samma dag) - listan
- * dirigenten väljer ur, i prioritetsordning. Reglerna (förr hårdkodade i dirigenten): takt + sektion 'high' (refräng/drop) ->
- * REFRANG, takt -> ANDNING, annars NIVA. Takt = analysatorns klocka har tempo (hasBeat, det API:t kallar locked), inte konfidensen:
- * den dippade till 0,2 i källaren och växlade effekten 4 ggr / 3 min (11-10).
+ * LOTUS EFFEKTER - listan dirigenten väljer ur, med nycklar (ägaren 11-29: "nivå och andning kan ju finnas kvar, och det kan ju
+ * dirigenten enkelt köra med nycklar. att andning är fallback, nivå låses upp"). REFRANG är borttagen (11-29).
+ *   NIVA     låses upp av nyckeln 'ingen takt': analysatorns klocka har inget tempo (hasBeat falskt, det API:t kallar locked) -
+ *            samma villkor som förut. Takt = hasBeat, inte konfidensen: den dippade till 0,2 i källaren och växlade effekten 4 ggr / 3 min (11-10).
+ *   ANDNING  reserven (tom knippa): gäller när ingen annan effekt är upplåst, alltså när takten finns - samma som förut.
+ * Andning utan takt: klockans puls klingar ut (inga nya slag utan tempo) och andningen står på taket × (1 − djup); det händer bara
+ * under glidningen (dirigentUtMs 1,5 s) när nivå tar över, precis som förut.
  */
-export type LotusEffektNamn = 'niva' | 'andning' | 'refrang';
+export type LotusEffektNamn = 'niva' | 'andning';
+export const NYCKEL_INGEN_TAKT: Nyckel<LotusInfo> = { namn: 'ingen takt', villkor: (i: LotusInfo): boolean => !i.takt, hallMs: 0 };
 export const LOTUS_EFFEKTER: ReadonlyArray<EffektVal<LotusInfo> & { namn: LotusEffektNamn }> = [
-  { namn: 'refrang', passar: (i: LotusInfo): boolean => i.takt && (i.frame?.section ?? '') === 'high' },
-  { namn: 'andning', passar: (i: LotusInfo): boolean => i.takt },
-  { namn: 'niva', passar: (): boolean => true },
+  { namn: 'niva', knippa: [NYCKEL_INGEN_TAKT] },
+  { namn: 'andning', knippa: [] },
 ];
 
 /** Övergångens glidning per tick mot målet över ms (ms <= ticket eller ogiltigt = direkt). */
@@ -62,12 +65,6 @@ export const effektNiva = (ceil: number, secScale: number, build: number, dropBo
  *  över slowMs. Mätt live: fönstret (shape) tillbaka på 0,5 s efter tystnad, ljuset på 90 % först efter 4,3-5,7 s. */
 export const ANDNING = { uppMs: 200, slowMs: 2500 };
 export const effektAndning = (tak: number, djup: number, pn: number): number => tak * ((1 - djup) + djup * pn);
-/** Effekt REFRANG: samma klockpuls, men slaget går fullt ut - fullt djup (inget golv under pulsen) och toppen lyft till frasens tak
- *  (lyft: klockpulsen toppar mätt på ~0,87 av nominell). Taket är FRASENS (samma som andningen), inte 1: analysatorn håller kvar
- *  'high' genom tysta partier (mätt 11-11: 12 s med fönstret på 0 och ljuset på 31-34 %), där ska refrängen inte pulsa på 100 %.
- *  In över cal.refrangInMs (första refrängslaget tar), ut över cal.refrangUtMs (standard = andningens tak faller, 2500). */
-export const REFRANG = { lyft: 1.15 };
-export const effektRefrang = (tak: number, pn: number): number => tak * Math.min(1, pn * REFRANG.lyft);
 /** Sektionsminnets konsumenter (2026-09-21): förvarning före refräng och dynamik mot låtens egen refräng. */
 const EXPECT_LIFT_MS = Math.max(0, Number(process.env.LOTUS_EXPECT_LIFT_MS ?? 3000) || 0);
 const SECTION_DYN_DB = Math.max(0, Number(process.env.LOTUS_SECTION_DYN_DB ?? 12) || 0);
@@ -114,10 +111,8 @@ export interface EffektDiag { wlevel?: number; wdb?: number; wdbSlow?: number; a
 export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLjus> {
   private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 0, tyst: false, takt: 0 }, heartbeat: 1 };
   // ── övergången mellan effekterna (glider, så sista pulsen klingar ut i stället för att klippas) ──
-  /** Vikten mot takteffekterna (niva 0 .. andning/refrang 1) över cal.dirigentInMs/UtMs, oklippt. */
+  /** Vikten mot andningen (niva 0 .. andning 1) över cal.dirigentInMs/UtMs, oklippt. */
   effW = 0;
-  /** Vikten mot refrängen inom taktsidan (andning 0 .. refrang 1) över cal.refrangInMs/UtMs, oklippt. */
-  effR = 0;
   // ── formen ──
   private _bassSm?: number;     // BASEN UR ANALYSATORN, utjämnad (lightRiseMs/lightSmoothMs)
   private _wlevelSm?: number;   // TV: asymmetrisk EMA av frekvensviktad nivå före dB-mappning
@@ -400,22 +395,19 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
       if (this.dropBoost < 0.01) this.dropBoost = 0;
     }
 
-    // ── 6. EFFEKTERNA. Övergången: dirigentens val glider in - w (niva 0 .. takt 1) över cal.dirigentInMs/UtMs (0,3 s / 1,5 s),
-    // r (andning 0 .. refräng 1) över cal.refrangInMs/UtMs. ──
+    // ── 6. EFFEKTERNA. Övergången: dirigentens val glider in - w (niva 0 .. andning 1): andningen in över cal.dirigentInMs (0,3 s),
+    // nivå in över cal.dirigentUtMs (1,5 s), som förut. ──
     const _mot = val.effekt === 'niva' ? 0 : 1;
     this.effW += (_mot - this.effW) * glid(tickMs, _mot ? cal.dirigentInMs : cal.dirigentUtMs);
     const w = this.effW < 0.001 ? 0 : this.effW;
-    const _motR = val.effekt === 'refrang' ? 1 : 0;
-    this.effR += (_motR - this.effR) * glid(tickMs, _motR ? cal.refrangInMs : cal.refrangUtMs);
-    const r = this.effR < 0.001 ? 0 : this.effR;
     // Pulsen läses ur båda vägarna (utan LOTUS_PULSE_PREDICT går rastret via onsetBoost).
     const pnEff = Math.min(1, Math.max(puls.pred, puls.boost) / PULSE_NOMINAL);
     { const _c = ceil * this.secScale; this._effCeil = this._effCeil <= 0 ? _c : this._effCeil + (_c - this._effCeil) * Math.min(1, tickMs / (_c > this._effCeil ? ANDNING.uppMs : ANDNING.slowMs)); }
-    const energyForm = w * ((1 - r) * effektAndning(this._effCeil, info.tc.beatDepth * this._secPulse, pnEff) + r * effektRefrang(this._effCeil, pnEff))
+    const energyForm = w * effektAndning(this._effCeil, info.tc.beatDepth * this._secPulse, pnEff)
       + (1 - w) * effektNiva(ceil, this.secScale, _build, this.dropBoost);
 
     // HEARTBEAT PÅ/AV: andelen av ljuset som kommer från effekter med heartbeat av (0 när alla är på -> heartbeat exakt 1).
-    const av = (cal.heartbeatAndning === false ? w * (1 - r) : 0) + (cal.heartbeatRefrang === false ? w * r : 0) + (cal.heartbeatNiva === false ? 1 - w : 0);
+    const av = (cal.heartbeatAndning === false ? w : 0) + (cal.heartbeatNiva === false ? 1 - w : 0);
     const ut = this.ut;
     ut.ljus.form = energyForm; ut.ljus.tyst = tyst; ut.ljus.takt = w;
     ut.heartbeat = 1 - av;

@@ -380,8 +380,8 @@ export interface LightCalibration {
   fadeIntervalK: number;
   fadeTauMin: number;
   fadeTauMax: number;
-  /** DIRIGENTENS OVERGANGAR i ms (fade-planen 11-12): niva <-> takt (dirigentIn/Ut) och andning <-> refrang (refrangIn/Ut). Live via PUT /api/calibration. */
-  dirigentInMs: number; dirigentUtMs: number; refrangInMs: number; refrangUtMs: number;
+  /** DIRIGENTENS OVERGANGAR i ms (fade-planen 11-12): andningen in över dirigentInMs, nivån in över dirigentUtMs. Live via PUT /api/calibration. */
+  dirigentInMs: number; dirigentUtMs: number;
   /** EFFEKTENS FALL (hjartslaget, 11-12): effektens niva faller aldrig snabbare an denna tidskonstant (ms) vid hogst 80 BPM; dirigenten
    *  kortar den linjart till 0 vid fallTopBpm, niva-effekten (utan takt) far halften. 0 = av.
    *  OUTPUTS SKYDD MOT STROBE: fallMinMs / riseMinMs = snabbaste tillatna fall / stigning pa slutnivan (ms, konstanter, 0 = av). */
@@ -389,7 +389,7 @@ export interface LightCalibration {
   fallMinMs: number; fallTopBpm: number; riseMinMs: number;
   /** HEARTBEAT PÅ/AV PER EFFEKT (ritningen 11-29, "effekten får stänga av den"): false = effektens ljus går förbi heartbeat
    *  ("Nej"-vägen, effektFallMs verkar inte). Standard på. */
-  heartbeatAndning: boolean; heartbeatRefrang: boolean; heartbeatNiva: boolean;
+  heartbeatAndning: boolean; heartbeatNiva: boolean;
   /** Långsam automatisk centrering av dB-ankaret. */
   autoAnchor: number;
   autoAnchorSec: number;
@@ -476,11 +476,11 @@ const DEFAULT_CAL: LightCalibration = {
   fadeIntervalK: 0.35,
   fadeTauMin: 0.12,
   fadeTauMax: 1.2,
-  dirigentInMs: 300, dirigentUtMs: 1500, refrangInMs: 300, refrangUtMs: 2500,   // dirigentens overgangar (forr konstanterna DIRIGENT/REFRANG)
+  dirigentInMs: 300, dirigentUtMs: 1500,   // dirigentens overgangar (forr konstanten DIRIGENT)
   effektFallMs: 0,           // effektens fall vid hogst 80 BPM (hjartslaget); av tills det trimmats in
   fallTopBpm: 120,           // tempot dar effektens fall natt 0 (= effekternas egna fall)
   fallMinMs: 0, riseMinMs: 0,   // outputs skydd mot strobe (konstanter); av
-  heartbeatAndning: true, heartbeatRefrang: true, heartbeatNiva: true,   // heartbeat efter effekten, på för alla (ritningen 11-29)
+  heartbeatAndning: true, heartbeatNiva: true,   // heartbeat efter effekten, på för alla (ritningen 11-29)
   autoAnchor: 1,
   autoAnchorSec: 60,
   anchorOffsetDb: 4.5,       // (p95−p50) + 0.08×windowDb, korrigerat mot uppmätt p50
@@ -504,6 +504,7 @@ const DROPPED_CAL_KEYS = [
   'lightScale', 'centerAdaptSeconds',
   'maxRisePerSec', 'maxFallPerSec', 'saturation',
   'peakBoost',
+  'refrangInMs', 'refrangUtMs', 'heartbeatRefrang',   // effekten REFRANG borttagen 11-29 (ägaren: nivå och andning, nycklar)
 ];
 
 
@@ -684,7 +685,7 @@ export class PiLightEngine {
 
   // ── KEDJAN (ritningen 11-29): blocken och motorn som kör dem. Samma info-objekt varje tick (inget skräp per tick). ──
   private readonly _eff = new LotusEffekt(TICK_PERIOD_MS, _diag);
-  private readonly _dir = new Dirigent<LotusInfo>(LOTUS_EFFEKTER);
+  private readonly _dir = new Dirigent<LotusInfo>(LOTUS_EFFEKTER, (i: LotusInfo): number => i.tickStart);
   private readonly _hb = new Heartbeat<LotusInfo, DirigentVal, LotusLjus>(heartbeatFallMs, (i: LotusInfo): number => i.tickMs || 18);
   private readonly _out = new LotusOutput();
   /** Pulsen (Snabb) som effekten kör när den vet om det är tyst: nedtoning i tystnad + prediktiva pulsens tick (se KVAR I LOTUS-RAMEN). */
@@ -1531,7 +1532,7 @@ export class PiLightEngine {
     locked: boolean; bpm: number; confidence: number; phase: number;
     nextBeatMs: number; beatErr: number; gridPulses: number; leadMs: number; chainMs: number;
     subdivLevel: number; octave: { on: boolean; hint: number; ringMs: number; perBeat: number; reg: number }; energySm: number; trust: number; shapeSm?: number; shapeSlow?: number; shapeRel: number;
-    dropSrc: 'analyser' | 'bass'; coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; effektR: number;} {
+    dropSrc: 'analyser' | 'bass'; coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; nycklar: Record<string, boolean>;} {
     const now = Date.now();
     const lead = this._leadDyn;
     return {
@@ -1545,7 +1546,7 @@ export class PiLightEngine {
       subdivLevel: this._subdivLevel,
       octave: { on: this._octOn, hint: this._octHint, ringMs: Math.round(this._octRingMs), perBeat: Math.round(this._octPerBeat * 100) / 100, reg: Math.round(this._octReg * 100) / 100 },
       trust: getLatestFrame()?.beatTrust ?? 0,   // analysatorns tillit (frame.beatTrust), samma tal som DMX-dirigenten laser
-      effekt: this._dir.val.effekt as LotusEffektNamn, effektW: this._eff.effW, effektR: this._eff.effR,
+      effekt: this._dir.val.effekt as LotusEffektNamn, effektW: this._eff.effW, nycklar: this._dir.val.nycklar,
       energySm: this._eff.smoothed,
       shapeSm: this._eff.shapeSm,
       shapeSlow: this._shapeSlow,
