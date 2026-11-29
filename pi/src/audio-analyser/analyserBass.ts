@@ -32,6 +32,12 @@ export class BassTracker {
     e = 1 - (o.beHi - x) / BASS_SPAN_DB;
     o.energy = e > 0 ? e : 0;
   }
+  /** BASNOTERNA (förr i DMX-motorn effects.ts, 11-29): flank på basbandets anslag (per-band 0..1, adaptiv baslinje) med 90 ms spärr -> ett steg per basnot. */
+  noteStep(onset: number, nowMs: number): void {
+    const o = this.o;
+    if (onset >= 0.30 && onset - o.notePrev >= 0.10 && nowMs - o.noteAtMs >= 90) { o.noteIdx++; o.noteAtMs = nowMs; }
+    o.notePrev = onset;
+  }
   private blAccum = 0; private blKickSeq = -100; private envSeq = 0;   // TYDLIG BASGANG
   private blPrev1 = 0; private blPrev2 = 0; private blRef = 0.1; private blLastOnset = -100;
   private blOnsets = new Int32Array(32); private blOnsetPos = 0; private blTrough = 1;

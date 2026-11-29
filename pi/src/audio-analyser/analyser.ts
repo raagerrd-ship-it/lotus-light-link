@@ -116,6 +116,7 @@ export interface Frame {
   specAbs: Spectrum;   // Absolut per-band magnitud före AGC, för Lotus ljusväg och bandandelar
   bodyDb: number;   // BASKROPPEN I RA dB
   bassEnergy: number; bassEnergyShort: number; bassLevel: number;   // BASENERGIN 0..1
+  bassNoteIdx: number; bassNoteAtMs: number;   // BASNOTERNA: antal basnoter sedan start, och när den senaste kom (performance.now-ms)
   midHiDb: number;   // ABSOLUT mid+diskant-niva i dB
   onset: Spectrum;   // per-band ONSET/anslag
   drum: { kick: number; snare: number; hat: number; bass: number };   // TRUM-KIT-envelopes
@@ -477,7 +478,7 @@ export class Analyser {
     this.outFrame = {
       silent: true, level: 0, levelVU: 0, energy: 0, centroid: 0, flux: 0,
       kick: false, gain: 1, bpm: 0, bpmConfidence: 0, intensity: 0.5,
-      dropCount: 0, miniDropCount: 0, dropBuildCount: 0, dropDemoted: 0, dropSpaced: 0, nearDropDb: 0, nearDipDb: 0, liftDb: 0, stopCount: 0, stopS: 0, dropMiniBack: 0, dropKeys: 0, dropNear: 0, bodyDb: 0, bassEnergy: 0, bassEnergyShort: 0, bassLevel: 1, midHiDb: -120, levelInZone: false, levelBreaking: false, buildUp: 0, sectionBuildProg: 0, inRiser: false, profile: this.f.character.profile, kickAnchorMs: 0,
+      dropCount: 0, miniDropCount: 0, dropBuildCount: 0, dropDemoted: 0, dropSpaced: 0, nearDropDb: 0, nearDipDb: 0, liftDb: 0, stopCount: 0, stopS: 0, dropMiniBack: 0, dropKeys: 0, dropNear: 0, bodyDb: 0, bassEnergy: 0, bassEnergyShort: 0, bassLevel: 1, bassNoteIdx: 0, bassNoteAtMs: -1e9, midHiDb: -120, levelInZone: false, levelBreaking: false, buildUp: 0, sectionBuildProg: 0, inRiser: false, profile: this.f.character.profile, kickAnchorMs: 0,
       kickAtMs: 0, barShift: -1, beatPhaseMs: 0, beatPhaseConf: 0, beatTrust: 0, section: 'intro', sectionAgeMs: 0, sectionIndex: 0, sectionTier: 1, repeatSim: 0, repeatAgoMs: 0, expectHighInMs: -1, prevSection: '', sectionLevelVsHighDb: 0, sectionBars: 0,
       spec: this.outSpec, specAbs: this.outSpecAbs, onset: this.outOnset, drum: this.outDrum, stenarAv: stenarAv(this.f),
     };
@@ -522,6 +523,7 @@ export class Analyser {
     h.nowWall = nowWallA;   // IN: färdig före posten
     if (big) { h.breaking = breaking; this.post(samples); this.svar(); }   // S5 POSTEN (kedjan steg 11N) och V1 SVARET (kedjan steg 13), direkt efter de snabba banden
     this.bass?.bassEnergyStep(this.bands.fbAbs[0], this.bands.fbAbs[1]);   // V2 (kedjan steg 13): basen läser klockan och sektionen ur hoppets svar
+    this.bass?.noteStep(this.f.spectrum.fbOn[2], now);   // BASNOTERNA (11-29, förr i DMX-motorn)
     if (!big) this.slowPart();
     h.breaking = breaking;
     return this.fillFrame();
@@ -565,6 +567,7 @@ export class Analyser {
     if (!this.hopLane) { f.bpm = ck.bpm; f.bpmConfidence = ck.conf; }   // delat: svaret har skrivit tempot i ramen (kedjan steg 13)
     f.intensity = intensity; f.kickAnchorMs = kk.beatAnchorMs;
     f.bodyDb = bodyNow; f.bassEnergy = f.silent ? 0 : bo.energy; f.bassEnergyShort = f.silent ? 0 : bo.beShort; f.bassLevel = Math.pow(10, (bo.beHi - bo.beRef) / 20);
+    f.bassNoteIdx = bo.noteIdx; f.bassNoteAtMs = bo.noteAtMs;
     { let s2 = 1e-12; for (let b = 3; b < 8; b++) { const lin = Math.pow(10, this.bands.fbDbRaw[b] / 20); s2 += lin * lin; } f.midHiDb = 20 * Math.log10(Math.sqrt(s2)); }
     f.dropCount = dp.dropCount; f.miniDropCount = dp.miniDropCount; f.dropBuildCount = dp.buildStartCount; f.dropDemoted = dp.dropDemoted; f.dropSpaced = dp.dropSpaced;
     f.nearDropDb = dp.nearDropDb; f.nearDipDb = dp.nearDipDb; f.liftDb = dp.liftDb; f.stopCount = dp.stopCount; f.stopS = dp.stopS; f.dropMiniBack = dp.dropMiniBack; f.dropKeys = dp.dropKeys; f.dropNear = dp.dropNear; f.levelInZone = inZone; f.levelBreaking = breaking; f.buildUp = ri.buildUp; f.inRiser = inRiser;

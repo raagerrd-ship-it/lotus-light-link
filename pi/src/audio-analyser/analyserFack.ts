@@ -112,10 +112,10 @@ export class SectionOut {
   constructor() { stabilise(this); }
   neutral(): void { this.section = ''; }   // sektionen av: '' = okänd (sectionCode 0); 'intro' skulle ge drops lugn-veto
 }
-/** BASEN. bassline/onsetsPerBeat = förr profBassline/bassOnsetsPerBeat. */
+/** BASEN. bassline/onsetsPerBeat = förr profBassline/bassOnsetsPerBeat. noteIdx/noteAtMs/notePrev = basnoterna (förr i DMX-motorn, 11-29). */
 export class BassOut {
-  static readonly TRAD = { beHi: 'S', beRef: 'S', beShort: 'S', energy: 'S', bassline: 'L', onsetsPerBeat: 'L', finns: 'K' } as const satisfies Taggat<BassOut>;
-  beHi = NaN; beRef = NaN; beShort = 0; energy = 0; bassline = 0; onsetsPerBeat = 0; finns = true;
+  static readonly TRAD = { beHi: 'S', beRef: 'S', beShort: 'S', energy: 'S', bassline: 'L', onsetsPerBeat: 'L', noteIdx: 'S', noteAtMs: 'S', notePrev: 'S', finns: 'K' } as const satisfies Taggat<BassOut>;
+  beHi = NaN; beRef = NaN; beShort = 0; energy = 0; bassline = 0; onsetsPerBeat = 0; noteIdx = 0; noteAtMs = -1e9; notePrev = 0; finns = true;
   constructor() { stabilise(this); }
   neutral(): void { this.beHi = 0; this.beRef = 0; }   // basen av: bassLevel 1 i stället för NaN
 }
