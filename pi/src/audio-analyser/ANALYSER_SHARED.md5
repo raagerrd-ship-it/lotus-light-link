@@ -1,5 +1,5 @@
 # md5 (CRLF->LF) av de gemensamma filerna - samma i lotus-light-link och dmx-control. Skrivs av analyser_shared.py --write
-f1507660ee0cbf2ec93458fb1330dac3 analyser.ts
+a42b58fe79a1fcb54844413e9ce76c17 analyser.ts
 3fe39a42c2256d9b1ace06616a81a06e analyserFack.ts
 9c5d73d136edf07348c1a8598e3c7a74 analyserDrop.ts
 77d438601d01779ee9b71d9464ebd5d1 analyserSection.ts

@@ -17,7 +17,6 @@
 
 import { SongClock } from './songClock.js';
 import { renderShow, lastRenderedColors, DEFAULT_SHOW, SHOW_STEP_MS } from './showRenderer.js';
-import { BASS_BODY, BASS_SUBKICK, BassBodyWindow, subKickDb } from './bassBody.js';
 import { renderBegin, renderEnd } from './perfStats.js';   // GC/tick/loop alltid på, GET /api/perf (10-18, samma fil som dmx-control)
 import { getHeapStatistics, getHeapSpaceStatistics } from 'v8';
 import { constants as perfConstants } from 'node:perf_hooks';
@@ -367,28 +366,7 @@ export interface LightCalibration {
   beatOctaveRule: boolean;
 
 
-  /** DYNAMIK: nedre input-tröskel som fraktion av gainens primärpunkt. level under
-   *  inLowFrac × point1.gain → golv. Används BARA i fast-läge (adaptiveCeiling=false). */
-  inLowFrac: number;
-  /** DYNAMIK: övre input-tröskel som fraktion av gainens primärpunkt. level över
-   *  inHighFrac × point1.gain → full. Används BARA i fast-läge. */
-  inHighFrac: number;
-  /** DYNAMIK: exponent på den expanderade formen. 1.0 = linjär, >1 = mer kontrast. */
-  shapeExpand: number;
-  /** ADAPTIVT TAK: låt inLow/inHigh följa en långsam medelnivå av level → varje låt
-   *  normaliseras till sin egen energi. Default true. */
-  adaptiveCeiling: boolean;
-  /** Tidskonstant (ms) för det adaptiva takets EMA. Default 7000. */
-  ceilFollowMs: number;
-  /** Golv på medelnivån → en tyst låt drar inte upp taket på brus. Default 0.12. */
-  ceilFloor: number;
-  /** Multiplikator medelnivå → inLow. Default 0.55. */
-  ceilLowMul: number;
-  /** Multiplikator medelnivå → inHigh. Default 1.35. */
-  ceilHighMul: number;
-  /** DYNAMIK v3: frekvensviktad, FAST dB-mappning. false = gamla adaptiva taket. */
-  dbWindow: boolean;
-  /** Vikt på midHiRms i den viktade nivån (dB-vägen). Default 1.0. */
+  /** Vikt på midHiRms i den viktade nivån (dB-vägen, bara TV-läget sedan 11-29). Default 1.0. */
   lightHiWeight: number;
   /** Vikt på bassRms i den viktade nivån — höj för mer "kropp". Default 0.0. */
   lightBassWeight: number;
@@ -490,15 +468,6 @@ const DEFAULT_CAL: LightCalibration = {
   beatTempoSmoothS: 12,      // 09-19: "Kla av mig": ogonblicksvardet 97-108 pa 45 s, medianen 101 hela tiden -> 8 om-ankringar blev 0
   beatOctaveRule: true,      // 09-19: "Ego" (Assergard): ring 174 ms x3,96/slag reg 0,84, analysatorn 87, orat: for langsamt -> 2x
 
-  inLowFrac: 0.022,
-  inHighFrac: 0.075,
-  shapeExpand: 2.0,
-  adaptiveCeiling: false,
-  ceilFollowMs: 7000,
-  ceilFloor: 0.12,
-  ceilLowMul: 0.55,
-  ceilHighMul: 1.35,
-  dbWindow: true,
   lightHiWeight: 1.3,       // mer dynamiskt mid/hi-band utan att ändra beat-vägen
   lightBassWeight: 0.25,    // kropp utan att låsa ljusnivån till basen
   anchorDb: -4,
@@ -775,10 +744,9 @@ export class PiLightEngine {
   private autoTuneCount = 0;
   private autoTuneCap = 0;
 
-  /** Långsam EMA av level — driver det adaptiva taket (per-låt-normalisering). */
-  private _slowMean?: number;
-  /** BAS-AVBRUS: asymmetrisk EMA av frekvensviktad nivå före dB-mappning. */
+  /** BAS-AVBRUS: asymmetrisk EMA av frekvensviktad nivå före dB-mappning (TV-läget). */
   private _wlevelSm?: number;
+  private _bassSm?: number;   // BASEN UR ANALYSATORN, utjämnad (lightRiseMs/lightSmoothMs)
   /** Synkprov: nar vi senast skrev en rad (throttlas till 10 Hz). */
   private _syncLogAt = 0;
   /** Parade matpunkter for synkkalibreringen: latposition + ra mic-RMS. */
@@ -954,15 +922,8 @@ export class PiLightEngine {
     this.initOnsetBuffer();
     this.tc = computeTickConstants(tickMs, this.cal);
     setSlotLeaseMs(TICK_SYNC ? Math.round(TICK_PERIOD_MS * 0.6) : this.tickMs); // synk: leasen får aldrig blockera nästa rasterfasade write
-    // Ankaret fran forra korningen (09-21): yngre an 2 h -> ta det, annars sadd ur signal som forr.
-    try {
-      const st = JSON.parse(getItem('anchor-state') || 'null');
-      if (st && typeof st.wdbSlow === 'number' && Date.now() - (st.at || 0) < 2 * 3600e3) { this._wdbSlow = st.wdbSlow; this._anchorSaved = st.wdbSlow; dlog(`[Engine] ankare aterstallt: ${st.wdbSlow.toFixed(1)} dB (${Math.round((Date.now() - st.at) / 60000)} min gammalt)`); }
-    } catch { /* inget sparat */ }
   }
-  private _anchorSaved?: number;
   private _anchorFastUntil = 0; private _clipRunMs = 0; private _lastShape?: number;   // ankaret foljer med tau/10 fram till denna tid (play-start/anslutning)
-  private _bassBody = new BassBodyWindow();   // BASKROPPEN SOM NIVÅ (bassBody.ts, LOTUS_BASS_BODY=1)
 
   getPalette(): [number, number, number][] { return this._palette; }
   setVolume(vol: number | undefined) { this.volume = vol; }
@@ -1011,7 +972,7 @@ export class PiLightEngine {
   private initOnsetBuffer(): void {
     this.onsetBoost = 0;
     this.onsetTarget = 0;
-    this._wlevelSm = undefined;
+    this._wlevelSm = undefined; this._bassSm = undefined;
     this._wdbSlow = undefined;
     this._shapeSm = undefined;
     this._shapeSlow = undefined;
@@ -2001,10 +1962,10 @@ export class PiLightEngine {
       this.onsetTarget = 0;
       this.smoothed = 0;
       this.ppClear();
-      this._wlevelSm = undefined;
+      this._wlevelSm = undefined; this._bassSm = undefined;
       // ANKARET BEHALLS (09-21): _wdbSlow = undefined har gav en ny sadd + 6 min klattring (autoAnchorSec x3) vid varje
       // paus/anslutning/omstart = ljuset klippt mot taket utan dynamik. Ankaret ar en langsam nivaskattning av musiken
-      // och ska overleva; volymbyten foljs av tau/farAbove-logiken. Sparas aven till disk (anchor-state.json).
+      // och ska overleva; volymbyten foljs av tau/farAbove-logiken. (Bara TV-lagets dB-fonster sedan 11-29; sparas inte langre till disk.)
       this._shapeSm = undefined;
       this.lastBrightness = 0;
       this.lastSentPct = -1;
@@ -2067,10 +2028,10 @@ export class PiLightEngine {
       this.onsetTarget = 0;
       this.smoothed = 0;
       this.ppClear();
-      this._wlevelSm = undefined;
+      this._wlevelSm = undefined; this._bassSm = undefined;
       // ANKARET BEHALLS (09-21): _wdbSlow = undefined har gav en ny sadd + 6 min klattring (autoAnchorSec x3) vid varje
       // paus/anslutning/omstart = ljuset klippt mot taket utan dynamik. Ankaret ar en langsam nivaskattning av musiken
-      // och ska overleva; volymbyten foljs av tau/farAbove-logiken. Sparas aven till disk (anchor-state.json).
+      // och ska overleva; volymbyten foljs av tau/farAbove-logiken. (Bara TV-lagets dB-fonster sedan 11-29; sparas inte langre till disk.)
       this._shapeSm = undefined;
       this.lastBrightness = 0;
       this.lastSentPct = -1;
@@ -2332,12 +2293,6 @@ export class PiLightEngine {
         saveCalibration(this.cal);
         this._calDirty = false;
       }
-      // Ankaret till disk nar det flyttat > 0,1 dB (liten fil, atomisk setItem).
-      if (this._wdbSlow !== undefined && Math.abs(this._wdbSlow - (this._anchorSaved ?? -999)) > 0.1) {
-        this._anchorSaved = this._wdbSlow;
-        const body = JSON.stringify({ wdbSlow: Math.round(this._wdbSlow * 100) / 100, at: Date.now() });
-        import('node:fs/promises').then(async (fsp) => { const f = `${DATA_DIR}/anchor-state.json`; await fsp.writeFile(f + '.tmp', body); await fsp.rename(f + '.tmp', f); }).catch(() => { /* aldrig falla motorn */ });
-      }
     }, 10_000);
     // GC-mätare (09-21, stall-jakten): V8:s GC-pauser via perf_hooks — --trace-gc gar inte via NODE_OPTIONS.
     // Loggar pauser >= 20 ms (max 1 rad/s) och summerar per 10 s i [gc]-raden. kind: 1 scavenge, 2 mark-sweep-compact, 4 incremental, 8 weak.
@@ -2560,6 +2515,7 @@ export class PiLightEngine {
     if (!Number.isFinite(this.ampEnv)) this.ampEnv = 0;
     if (!Number.isFinite(this.smoothed)) this.smoothed = 0;
     if (!Number.isFinite(this._wlevelSm)) this._wlevelSm = undefined;
+    if (!Number.isFinite(this._bassSm)) this._bassSm = undefined;
     if (!Number.isFinite(this.onsetBoost)) { this.onsetBoost = 0; this.onsetTarget = 0; }
     if (!Number.isFinite(this.lastBrightness)) this.lastBrightness = 0;
     if (!Number.isFinite(this.lastSentPct)) this.lastSentPct = -1;
@@ -2940,19 +2896,26 @@ export class PiLightEngine {
         return;
       }
 
-      // ── 1. INPUT-SYNC: formen ÄR den råa, gain-satta inputen ──
-      // level/shape = bands.totalRms (lightRawRms × tvåpunktsGain, ingen AGC).
-      // frame.intensity (bands.shape) är sektions-relativ och används BARA till
-      // topp-boosten nedan — aldrig som form-källa.
-      const level = Math.max(0, Math.min(1, bands.totalRms));   // behålls: silence-gate + diagnostik
+      // ── 1. NIVÅN ──
+      // level = analysatorns ingångsnivå utan AGC (frame.inputRms) × tvåpunktsgainen (alsaMic emitBands): tystnadsgrinden och diagnostiken.
+      const level = Math.max(0, Math.min(1, bands.totalRms));
       let shape: number;
-      if (BASS_BODY) {
-        // BASKROPPEN SOM NIVÅ (se bassBody.ts, opt-in LOTUS_BASS_BODY=1, =2 bara sub+kick): DMX:s basenergi ersätter dB-fönstret nedan.
-        const floorB = cal.tickEnergyFloor ?? 0;
-        const _fb = getLatestFrame() as any;
-        shape = this._bassBody.step(BASS_SUBKICK ? subKickDb(_fb?.specAbs) : (_fb?.bodyDb ?? -90), TICK_PERIOD_MS, floorB > 0 && level < floorB);
+      if (!this._tvMode) {
+        // BASEN UR ANALYSATORN (11-29, ägaren: "Information om låten. Sen kan vi ju lägga på vad vi vill i effekten för att göra det
+        // mjukare"): shape = frame.bassEnergy (basens tryck 0..1 mot frasens tak) × frame.bassLevel (partiets bastak mot refrängens,
+        // 1 i refrängen). Samma storheter som DMX läser. Lotus egen basmätning (rå RMS × sub-andel i ett 6 dB-fönster mot ett
+        // auto-ankare) är borttagen. Uppgången (lightRiseMs) och utjämningen nedåt (lightSmoothMs) ligger kvar som förr, nu på formen.
+        const _fb = getLatestFrame();
+        const raw = _fb ? _fb.bassEnergy * _fb.bassLevel : 0;   // analysatorn ger 0 i tystnad
+        const downMs = Math.max(1, cal.lightSmoothMs ?? 60);
+        const upMs = cal.lightRiseMs ?? 0;
+        const rising = this._bassSm !== undefined && raw > this._bassSm;
+        const aSm = rising && upMs <= 0 ? 1 : 1 - Math.exp(-TICK_PERIOD_MS / (rising ? Math.max(1, upMs) : downMs));
+        this._bassSm = this._bassSm === undefined ? raw : this._bassSm + (raw - this._bassSm) * aSm;
+        shape = this._bassSm < 0 ? 0 : this._bassSm > 1 ? 1 : this._bassSm;
         this._lastShape = shape;
-      } else if (cal.dbWindow !== false) {
+      } else {
+        // TV-LÄGET: eget dB-fönster mot ett auto-ankare (TV_CAL_DEFAULTS: offset 12, fönster 10), på analysatorns nivå × andel.
         // FREKVENSVIKTAD dB-MAPPNING: bredbandssignalen är i praktiken en basmätare
         // (3.9 dB dynamik) — mid/diskant bär ~3× mer. Vikta dit så dynamiken finns
         // i mätsignalen innan mappningen.
@@ -3004,26 +2967,7 @@ export class PiLightEngine {
         shape = shape < 0 ? 0 : shape > 1 ? 1 : shape;
         this._lastShape = shape;
         _diag.wlevel = wlevel; _diag.wdb = wdb;  // för live-kalibrering av anchorDb
-      } else {
-        // ── FALLBACK (dbWindow=false): gamla adaptiva taket + expansion ──
-        let inLow: number, inHigh: number;
-        if (cal.adaptiveCeiling !== false) {
-          if (this._slowMean === undefined) this._slowMean = 0.4;
-          this._slowMean += (level - this._slowMean) * (TICK_PERIOD_MS / (cal.ceilFollowMs ?? 7000));
-          const m = Math.max(cal.ceilFloor ?? 0.12, this._slowMean);
-          inLow = m * (cal.ceilLowMul ?? 0.55);
-          inHigh = m * (cal.ceilHighMul ?? 1.35);
-        } else {
-          const gRef = (cal.gainCalibration?.point1?.gain as number) || 20;
-          inLow = (cal.inLowFrac ?? 0.022) * gRef;
-          inHigh = (cal.inHighFrac ?? 0.075) * gRef;
-        }
-        let e = (level - inLow) / Math.max(1e-6, inHigh - inLow);
-        e = e < 0 ? 0 : e > 1 ? 1 : e;
-        const sx = cal.shapeExpand ?? 1.0;
-        shape = sx === 1 ? e : Math.pow(e, sx);
       }
-
 
 
 

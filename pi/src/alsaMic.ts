@@ -197,7 +197,7 @@ let bandHopCounter = 0;
 
 // ── BandResult ur analysatorns oktavband ──
 // spec/onset är per-band AGC:ade 0..1. Motorn använder bara spektral andel här;
-// brightness-formen kommer från frame.intensity och nivåskalan från lightRawRms×gain.
+// nivåskalan kommer från frame.inputRms × gain och andelarna från frame.subShare/midHiShare (11-29).
 
 // Övre kant (Hz) per analysator-band, i ordning sub..air.
 const BAND_TOP_HZ = [60, 120, 250, 500, 2000, 5000, 10000, 16000];
@@ -220,8 +220,8 @@ let ringPos = 0;
 // float64 in och ut; vardet ar exakt detsamma.
 const hsState = new Float64Array(1);
 
-// LJUS-TAPP: ~130 ms EMA av RÅ (o-gainad) block-RMS. micGain appliceras i
-// emitBands → ljusnivån är linjär i användarens gain, helt utan AGC.
+// MIC-TAPPEN: ~130 ms EMA av RÅ (o-gainad) block-RMS. Sedan 11-29 INTE ljusets nivå (den är analysatorns frame.inputRms, se
+// emitBands) - bara mic-hälsan (frysvakten), den lärda gainen, kalibreringen och synken mot showens inspelade energikurva.
 // TAL SOM SKRIVS PER LJUDPERIOD/HOP (skrapjakten 10-18): en modulvariabel (let) som far ett decimaltal far en ny HeapNumber
 // vid varje skrivning i V8 10 (Node 18 = Pi:ns version); falt i ett objekt skrivs pa plats. Samma varden som forr.
 const _mn = { lightRawRms: 0, lastLightSum: -1, lastFFTTimestamp: 0, latestFrameAt: 0, lastAudioCbAt: 0, stableRmsSince: 0, stableRmsValue: 0, blockRms: 0, blockSec: 0, audioCbBytes: 0 };
@@ -682,8 +682,8 @@ export function getAcrCaptureWav(): Buffer | null {
 /**
  * Härled motorns BandResult ur analysatorns senaste frame. INGEN egen FFT —
  * spektrumet är redan beräknat en gång i audio-analyser.
- *   bassRms/midHiRms : spektral ANDEL (ur specAbs) × ljus-amplituden
- *   totalRms         : ljus-amplituden = rå RMS × micGain (ingen AGC)
+ *   bassRms/midHiRms : spektral ANDEL (frame.subShare/midHiShare) × ljus-amplituden
+ *   totalRms         : ljus-amplituden = frame.inputRms × micGain (ingen AGC)
  *   flux             : analysatorns bredbands-flux (skarp, för onset)
  *   bassFlux         : summerad per-band-onset under beatCutoffHz (kick/bas)
  */
@@ -691,26 +691,17 @@ export function getAcrCaptureWav(): Buffer | null {
 const _onsetScratch = new Float64Array(8);
 
 function emitBands(frame: Frame): void {
-  const a = frame.specAbs;
   const o = frame.onset;
-  // TVÅ TAPPAR (2026-08-24): amplituden kommer INTE från frame.levelVU längre —
-  // den är AGC:ad och normaliserar bort användarens gain (ljuset blev gain-
-  // okänsligt och pinnade ~50 %). Ljuset drivs av den egna linjära RMS:en ×
-  // micGain (tvåpunkts Sonos-kurva). Analysatorns AGC rör bara detektionen.
-  let amp = _mn.lightRawRms * micGainAuto;
+  // NIVÅN UR ANALYSATORN (11-29, ägaren: "in i analysator skall rå ljuddata gå. Ut skall vi få full information om ljudet"):
+  // amplituden = frame.inputRms (ingångens nivå utan AGC, ~130 ms, analysatorns snabba väg) × micGain (tvåpunkts Sonos-kurva).
+  // Förr räknades den här ur mikrofonens råa block-RMS (lightRawRms, som nu bara mäter mic-hälsan, den lärda gainen och synken).
+  let amp = frame.inputRms * micGainAuto;
   if (amp > 1) amp = 1;
 
-  // Den ABSOLUTA bandmagnituden används bara som SPEKTRAL ANDEL (bas kontra
-  // resten) — aldrig som nivå, eftersom den är AGC:ad.
-  // BASEN TILL 60 Hz (ägaren 11-09 i källaren: lampan 'hoppar snabbt i olika ljusstyrkor' i vissa partier; först 120 Hz, sedan 'kör 60 Hz'):
-  // nivåns basandel är bara sub (20–60 Hz). Kickens kropp (60–120) och basgångens noter (120–250) ritade av varje anslag/not som ett steg
-  // i grundnivån - pulserna tar anslagen. Totalen behåller kick + bass, så midHi-andelen är oförändrad.
-  const lowAbs = a.sub;
-  const hiAbs = a.lowMid + a.mid + a.highMid + a.treble + a.air;
-  const totAbs = lowAbs + a.kick + a.bass + hiAbs + 1e-9;
-  const lowFrac = lowAbs / totAbs;
-  const hiFrac = hiAbs / totAbs;
-  // share/0.5 → en jämnt fördelad mix ger 1.0 i båda tapparna (inget tapp vid w=0.5).
+  // SPEKTRUMETS ANDELAR UR ANALYSATORN (frame.subShare = sub 20-60 Hz, frame.midHiShare = 250 Hz-16 kHz, av alla åtta band) - förr
+  // räknades här ur frame.specAbs. share/0.5 → en jämnt fördelad mix ger 1.0 i båda tapparna (inget tapp vid w=0.5).
+  const lowFrac = frame.subShare;
+  const hiFrac = frame.midHiShare;
   const lowShare = Math.min(1, lowFrac / 0.5);
   const hiShare = Math.min(1, hiFrac / 0.5);
 
