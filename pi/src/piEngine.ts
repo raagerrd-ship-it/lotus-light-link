@@ -24,12 +24,17 @@ import { getLatestBands, getLatestFrame, getLatestFrameAt, resetFluxState, onFFT
 import type { Frame } from './audio-analyser/index.js';
 import { hasBeat, beatIndex, beatPhase, nextBeatIn, MIN_BEAT_CONFIDENCE, type Beat } from './audio-analyser/beatClock.js';
 import { sendToBLE, clearQueuedWrite, flushQueuedWriteNow, hasQueuedWrite, setIdleColor, setSlotLeaseMs, startKeepAlive, stopKeepAlive } from './ble-driver/protocol.js';
-import type { WriteResult } from './ble-driver/protocol.js';
 import { bleStats as bleStatsState } from './ble-driver/state.js';
 import { triggerIdleDisconnect, getHardcodedConnected } from './ble-driver/connect.js';
 import { isControllerDrainAttached, getOutstandingPackets } from './ble-driver/controllerDrain.js';
 import { nextRasterEventAt, getRasterStats, resetRasterWindow, NOMINAL_PERIOD_MS } from './ble-driver/raster.js';
-import { PulseTrack, pulseEnvelope, pulseAmpFor, pulseSplit, ceilingFrom, composeEnergy, toNormalized, type PulseShapeParams, type PulseSplitOut, PULSE_NOMINAL } from './heartbeat/heartbeat.js';
+import { PulseTrack, pulseEnvelope, pulseAmpFor, type PulseShapeParams } from './heartbeat/heartbeat.js';
+import { Motor } from './kedjan/motor.js';
+import { LotusInput, type LotusInfo, type LotusPuls } from './kedjan/input.js';
+import { Dirigent, type DirigentVal } from './kedjan/dirigent.js';
+import { LotusEffekt, LOTUS_EFFEKTER, heartbeatFallMs, type LotusLjus, type LotusEffektNamn } from './kedjan/effekt.js';
+import { Heartbeat } from './kedjan/heartbeat.js';
+import { LotusOutput } from './kedjan/output.js';
 
 /**
  * TICK-SYNK (2026-09-21, opt-in LOTUS_TICK_SYNC=1): motorn tickar i fas med radions
@@ -55,34 +60,9 @@ export const TICK_PERIOD_MS = TICK_SYNC ? NOMINAL_PERIOD_MS : FRAME_MS;
  * ännu inte hunnit se (look-ahead inom ett paket). Pulsloggen (notePulse) får slagets exakta tid → PC-facit mäter −lead exakt.
  */
 export const PULSE_PREDICT = TICK_SYNC && process.env.LOTUS_PULSE_PREDICT === '1';
-/** LOTUS DIRIGENT + TVA EFFEKTER (agaren 11-11: 'varfor inte kora dirigent pa lotus ocksa? och tva effekter bara?', 'ja bygg steg ett').
- *  Analysatorn ger taktlaget, dirigenten valjer effekt, effekten styr ljuset. Effekterna vet inget om valet: NIVA vet inget om takt,
- *  ANDNING vet inget om las. Bytet glider (cal.dirigentInMs till andningen, cal.dirigentUtMs tillbaka) sa sista pulsen klingar ut i
- *  stallet for att klippas. Tiderna ar kalibreringsfalt (fade-planen 11-12, agaren: 'justerbara, sa vi kan trimma in dom'). */
-type LotusEffekt = 'niva' | 'andning' | 'refrang';
-/** Dirigentens glidning per tick mot malet over ms (ms <= ticket eller ogiltigt = direkt). */
-const glid = (tickMs: number, ms: number): number => Math.min(1, tickMs / Math.max(tickMs, +ms || 0));
-/** STEG TVA (11-11, agaren: 'bygg steg tva'): dirigenten laser aven analysatorns SEKTION (frame.section, samma falt som DMX-dirigenten).
- *  Takt + 'high' (refrang/drop) -> REFRANG, takt annars -> ANDNING, ingen takt -> NIVA. */
-const dirigent = (takt: boolean, sektion: string): LotusEffekt => !takt ? 'niva' : sektion === 'high' ? 'refrang' : 'andning';
-/** Effekt NIVA: ljuset foljer musikens styrka (tak x sektionsskala x forvantan, dropen lyfter mot 1). Ingen puls. */
-const effektNiva = (ceil: number, secScale: number, build: number, dropBoost: number): number => composeEnergy(ceil, secScale, build, 0, 0, dropBoost);
-/** Effekt ANDNING I TAKT (11-10): klockans puls med fast djup pa FRASENS tak (glidande over slowMs, aldrig per slag, sa lugna/starka
- *  partier syns utan flimmer). Ingen niva per slag, forvantan eller drop ovanpa.
- *  11-11 SNABBT UPP (agaren: "har det varit tyst och en punch kommer sa syns inte det"): taket stiger over uppMs, faller som forut
- *  over slowMs. Matt live: fonstret (shape) tillbaka pa 0,5 s efter tystnad, ljuset pa 90 % forst efter 4,3-5,7 s. */
-const ANDNING = { uppMs: 200, slowMs: 2500 };
-const effektAndning = (tak: number, djup: number, pn: number): number => tak * ((1 - djup) + djup * pn);
-/** Effekt REFRANG: samma klockpuls, men slaget gar fullt ut - fullt djup (inget golv under pulsen) och toppen lyft till frasens tak
- *  (lyft: klockpulsen toppar matt pa ~0,87 av nominell). Taket ar FRASENS (samma som andningen), inte 1: analysatorn haller kvar
- *  'high' genom tysta partier (matt 11-11: 12 s med fonstret pa 0 och ljuset pa 31-34 %), dar ska refrangen inte pulsa pa 100 %.
- *  In over cal.refrangInMs (forsta refrangslaget tar), ut over cal.refrangUtMs (standard = andningens tak faller, 2500). */
-const REFRANG = { lyft: 1.15 };
-const effektRefrang = (tak: number, pn: number): number => tak * Math.min(1, pn * REFRANG.lyft);
-/** Sektionsminnets konsumenter (2026-09-21, se steg 6 i tick): forvarning fore refrang och dynamik mot latens egen refrang. */
-const EXPECT_LIFT_MS = Math.max(0, Number(process.env.LOTUS_EXPECT_LIFT_MS ?? 3000) || 0);
-const SECTION_DYN_DB = Math.max(0, Number(process.env.LOTUS_SECTION_DYN_DB ?? 12) || 0);
-const SECTION_DYN_FLOOR = Math.min(1, Math.max(0.1, Number(process.env.LOTUS_SECTION_DYN_FLOOR ?? 0.45) || 0.45));
+/** KEDJAN EFTER ÄGARENS RITNING (2026-11-29): MOTOR (kedjan/motor.ts, generell) kör blocken INPUT → (analysatorn) → DIRIGENT →
+ *  EFFEKT → HEARTBEAT → OUTPUT i kedjan/. Den här filen är lotus-ramen runt motorn: schemaläggningen av ticken, BLE-ägarskapet,
+ *  taktklockan och pulsen (se "KVAR I LOTUS-RAMEN" vid tickInner), låtminnet och showen. Ljusets form räknas i blocken, inte här. */
 const PULSE_LAMP_MS = Math.max(0, Math.min(200, Number(process.env.LOTUS_PULSE_LAMP_MS) || 0));
 import { getItem, setItem, DATA_DIR } from './storage.js';
 import { resetSubsystem } from './ble/subsystem-state.js';
@@ -407,6 +387,9 @@ export interface LightCalibration {
    *  OUTPUTS SKYDD MOT STROBE: fallMinMs / riseMinMs = snabbaste tillatna fall / stigning pa slutnivan (ms, konstanter, 0 = av). */
   effektFallMs: number;
   fallMinMs: number; fallTopBpm: number; riseMinMs: number;
+  /** HEARTBEAT PÅ/AV PER EFFEKT (ritningen 11-29, "effekten får stänga av den"): false = effektens ljus går förbi heartbeat
+   *  ("Nej"-vägen, effektFallMs verkar inte). Standard på. */
+  heartbeatAndning: boolean; heartbeatRefrang: boolean; heartbeatNiva: boolean;
   /** Långsam automatisk centrering av dB-ankaret. */
   autoAnchor: number;
   autoAnchorSec: number;
@@ -497,6 +480,7 @@ const DEFAULT_CAL: LightCalibration = {
   effektFallMs: 0,           // effektens fall vid hogst 80 BPM (hjartslaget); av tills det trimmats in
   fallTopBpm: 120,           // tempot dar effektens fall natt 0 (= effekternas egna fall)
   fallMinMs: 0, riseMinMs: 0,   // outputs skydd mot strobe (konstanter); av
+  heartbeatAndning: true, heartbeatRefrang: true, heartbeatNiva: true,   // heartbeat efter effekten, på för alla (ritningen 11-29)
   autoAnchor: 1,
   autoAnchorSec: 60,
   anchorOffsetDb: 4.5,       // (p95−p50) + 0.08×windowDb, korrigerat mot uppmätt p50
@@ -596,28 +580,7 @@ export function invalidateIdleColorCache(): void {
   _idleColorLoaded = false;
 }
 
-/** Fast color calibration — offset/gamma only.
- *  Saturation/vit-rensning borttagen 2026-04-25: användaren trimmar färgen
- *  i Sonos i stället, så palette-färgen ska komma orörd genom engine.
- *  cal.saturation läses inte längre — fältet bevaras i typen för
- *  bakåtkompatibilitet med sparade profiler. */
-function applyColorCalibrationFast(r: number, g: number, b: number, tc: TickConstants): void {
-  // Clamp input values quickly and use LUT
-  let ri = (r + 0.5) | 0;
-  ri = ri < 0 ? 0 : ri > 255 ? 255 : ri;
-  let gi = (g + 0.5) | 0;
-  gi = gi < 0 ? 0 : gi > 255 ? 255 : gi;
-  let bi = (b + 0.5) | 0;
-  bi = bi < 0 ? 0 : bi > 255 ? 255 : bi;
-
-  _finalColor[0] = tc.lutR[ri];
-  _finalColor[1] = tc.lutG[gi];
-  _finalColor[2] = tc.lutB[bi];
-}
-
-// Reusable static arrays — zero-alloc
-const _finalColor: [number, number, number] = [0, 0, 0];
-const _blendColor: [number, number, number] = [0, 0, 0];
+/** Färgkalibreringen (offset/gamma-LUT:en ur computeTickConstants) ligger i OUTPUT-blocket (kedjan/output.ts). */
 
 // ── Diagnostics snapshot — mutated in-place every tick, zero-alloc ──
 export interface DiagSnapshot {
@@ -712,24 +675,40 @@ function oldUsedBytes(): number {   // allt utom unga generationen (det är den 
 }
 
 export class PiLightEngine {
-  private color: [number, number, number] = [255, 80, 0];
-  // Fade-mål: setColor/setPalette sätter detta; tick-loopen tweenar `color` hit
-  // över `colorFadeMs` så att lampan inte hoppar när paletten uppdateras sent.
-  private colorTarget: [number, number, number] = [255, 80, 0];
-  private colorFadeMs = 3000;
   private volume: number | undefined;
   private playing = false;
   private tickMs: number;
 
-  // LOUDNESS: långsam envelope av den ABSOLUTA amplituden (level). Attack ~300ms,
-  // release ~2.5s. Den bär inte musikdynamiken; den skalar bara tyst/låg volym.
+  // LOUDNESS (bara diagnostik: _diag.loudness/ceiling/ampEnv, ingen ljusväg): långsam envelope av ingångsnivån, attack ~300 ms, release ~2,5 s.
   private ampEnv = 0;
-  private smoothed = 0;  // heartbeat-EMA (snabb attack / mjuk release) @ tick-takt
 
-  // Anti-flicker: senast skickad brightness (post-slew, pre-gamma, 0..1)
-  private lastBrightness = 0;
-  // Anti-flicker: senast UI-/BLE-rapporterad pct (för deadband-jämförelse)
-  private lastSentPct = -1;
+  // ── KEDJAN (ritningen 11-29): blocken och motorn som kör dem. Samma info-objekt varje tick (inget skräp per tick). ──
+  private readonly _eff = new LotusEffekt(TICK_PERIOD_MS, _diag);
+  private readonly _dir = new Dirigent<LotusInfo>(LOTUS_EFFEKTER);
+  private readonly _hb = new Heartbeat<LotusInfo, DirigentVal, LotusLjus>(heartbeatFallMs, (i: LotusInfo): number => i.tickMs || 18);
+  private readonly _out = new LotusOutput();
+  /** Pulsen (Snabb) som effekten kör när den vet om det är tyst: nedtoning i tystnad + prediktiva pulsens tick (se KVAR I LOTUS-RAMEN). */
+  private readonly _puls: LotusPuls = {
+    boost: 0, pred: 0,
+    steg: (tyst: boolean): void => {
+      if (tyst) {
+        this.onsetBoost *= 0.5;
+        if (this.onsetBoost < 0.001) { this.onsetBoost = 0; this.onsetTarget = 0; }
+      }
+      if (PULSE_PREDICT) { if (tyst) this.ppClear(); else this.ppTick(); }
+      this._puls.boost = this.onsetBoost; this._puls.pred = this._ppOut;
+    },
+  };
+  private readonly _info: LotusInfo = {
+    frame: null, bands: null as any, level: 0, dtMs: 0, tickStart: 0, tickMs: 0, cal: null as any, tc: null as any,
+    tv: false, klapp: false, takt: false, bpm: 0, puls: this._puls,
+    pos: (): number | null => this._clock.state(Date.now()).positionMs,
+    show: (pct: number): number => this.showSteg(pct),
+    showTvatt: (): number => this.showTvatt(),
+    dropBlixt: false, klappPa: false,
+  };
+  private readonly _inp = new LotusInput(this._info);
+  private readonly _motor = new Motor<LotusInfo, DirigentVal, LotusLjus>(this._inp, this._dir, this._eff, this._hb, this._out);
 
   // ── Auto-tune sampler ──
   // När aktiv: sparar varje tick (postSlew, preDeadband) som rå pct (0..100)
@@ -744,9 +723,6 @@ export class PiLightEngine {
   private autoTuneCount = 0;
   private autoTuneCap = 0;
 
-  /** BAS-AVBRUS: asymmetrisk EMA av frekvensviktad nivå före dB-mappning (TV-läget). */
-  private _wlevelSm?: number;
-  private _bassSm?: number;   // BASEN UR ANALYSATORN, utjämnad (lightRiseMs/lightSmoothMs)
   /** Synkprov: nar vi senast skrev en rad (throttlas till 10 Hz). */
   private _syncLogAt = 0;
   /** Parade matpunkter for synkkalibreringen: latposition + ra mic-RMS. */
@@ -794,10 +770,6 @@ export class PiLightEngine {
   private _showDrove = false;
   private _capHash: number[] = [];
   private _capTime: number[] = [];
-  /** Långsamt dB-ankare; följer uppåt tre gånger långsammare. */
-  private _wdbSlow?: number;
-  /** Takjämning före heartbeat-smoothing. */
-  private _shapeSm?: number;
   private _shapeSlow?: number;      // ~8 s energi-envelope (grind för pulsdelning)
   private _shapeSlowMax?: number;   // låtens egen topp, 60 s minne
   private _shapeRel = 1;            // _shapeSlow normaliserad mot topp → 0..1
@@ -849,7 +821,7 @@ export class PiLightEngine {
       try { this.onQuietGc?.(); } catch { /* sparningen far aldrig falla motorn */ }
     });
   }
-  private _effekt: LotusEffekt = 'niva'; private _effW = 0; private _effR = 0; private _effCeil = 0; private _fallPct = 0; private _fallMs = 0; private _effFall = 0; private _riseDyn = 0; private _leadDyn = 0;
+  private _riseDyn = 0; private _leadDyn = 0;
   // FRAME_RECORDER — mätverktyget: en rad per faktiskt skickad BLE-ram.
   private _recBuf: string[] = [];
   private _recTarget = 0;
@@ -891,11 +863,6 @@ export class PiLightEngine {
 
   private callbacks: TickCallback[] = [];
 
-  // Palette state — endast lagring för API/UI; färgen sätts via setColor vid låtbyte
-  private _palette: [number, number, number][] = [];
-  private _paletteVersion = 0;
-  private _lastSeenPaletteVersion = -1;
-  private _lastColorIdx = -1;
 
   // Raw mode — disables all processors for gain calibration
   private _rawMode = false;
@@ -905,12 +872,9 @@ export class PiLightEngine {
   private _calDirty = false;
   // TV-lage: this.cal ar da bas + TV-overlay. Persisteras ALDRIG som musik.
   private _tvMode = false;
-  private _tvPctSm = -1;   // TV-fadens tillstand (pct, flyttal); -1 = starta pa nasta varde
 
   // ── Frame/analys-taps (valfria observatörer) ──
-  // Frame-tap: anropas i reaktiv tickInner med den färg+brightness som accepterats
-  // till BLE-writerns 1-slot (faktisk leverans kan droppa äldre frames).
-  private _frameTap: ((pct: number, r: number, g: number, b: number) => void) | null = null;
+  // Frame-tap: ligger i OUTPUT (anropas med den färg+brightness som accepterats till BLE-writerns 1-slot).
   // Analys-tap: anropas per FFT-frame (~75Hz) med RÅ band/flux FÖRE ljus-estetik.
   private _analysisTap: ((bassRms: number, midHiRms: number, totalRms: number, flux: number) => void) | null = null;
   // Offline-playback/auto-sync borttaget (2026-06): allt körs realtime.
@@ -923,9 +887,8 @@ export class PiLightEngine {
     this.tc = computeTickConstants(tickMs, this.cal);
     setSlotLeaseMs(TICK_SYNC ? Math.round(TICK_PERIOD_MS * 0.6) : this.tickMs); // synk: leasen får aldrig blockera nästa rasterfasade write
   }
-  private _anchorFastUntil = 0; private _clipRunMs = 0; private _lastShape?: number;   // ankaret foljer med tau/10 fram till denna tid (play-start/anslutning)
 
-  getPalette(): [number, number, number][] { return this._palette; }
+  getPalette(): [number, number, number][] { return this._out.palette; }
   setVolume(vol: number | undefined) { this.volume = vol; }
   getTickMs(): number { return this.tickMs; }
 
@@ -937,21 +900,22 @@ export class PiLightEngine {
   }
 
   setColor(rgb: [number, number, number]) {
-    this.colorTarget = [rgb[0], rgb[1], rgb[2]];
+    this._out.colorTarget = [rgb[0], rgb[1], rgb[2]];
   }
 
+  /** Palette — lagras i OUTPUT (färgen); färgen sätts via setColor vid låtbyte. */
   setPalette(palette: [number, number, number][]) {
     if (palette.length > 0) {
       const p = palette[0];
-      this.colorTarget = [p[0], p[1], p[2]];
+      this._out.colorTarget = [p[0], p[1], p[2]];
     }
-    this._palette = palette;
-    this._paletteVersion++;
+    this._out.palette = palette;
+    this._out.paletteVersion++;
   }
 
   /** Justera fade-tid i ms för övergången mellan gammal och ny palette-färg. */
   setColorFadeMs(ms: number) {
-    this.colorFadeMs = Math.max(0, ms | 0);
+    this._out.colorFadeMs = Math.max(0, ms | 0);
     this.tc = computeTickConstants(this.tickMs, this.cal);
   }
 
@@ -959,7 +923,7 @@ export class PiLightEngine {
 
   /** Sätt frame-tap (eller null för att koppla bort). */
   setFrameTap(cb: ((pct: number, r: number, g: number, b: number) => void) | null) {
-    this._frameTap = cb;
+    this._out.frameTap = cb;
   }
 
   /** Sätt analys-tap (rå band/flux per FFT-frame), eller null för att koppla bort. */
@@ -972,9 +936,7 @@ export class PiLightEngine {
   private initOnsetBuffer(): void {
     this.onsetBoost = 0;
     this.onsetTarget = 0;
-    this._wlevelSm = undefined; this._bassSm = undefined;
-    this._wdbSlow = undefined;
-    this._shapeSm = undefined;
+    this._eff.nollstallForm();
     this._shapeSlow = undefined;
     this._shapeSlowMax = undefined;
     this._shapeRel = 1;
@@ -1066,53 +1028,7 @@ export class PiLightEngine {
    * exakt som förr. Minnet är ett TILLÄGG, aldrig ett krav.
    */
   private _songLookup: ((artist: string, title: string) => any | null) | null = null;
-  /**
-   * SEKTIONSBETEENDE. Vilket ljus varje del av en lat ska ha.
-   *
-   * Tabellen kommer fran agarens egen tidigare kod (sectionLighting.ts) och ar
-   * konsumentsidan av det strukturmodellen producerar: modellen sager VAD som
-   * borjar, tabellen sager vad ljuset ska gora at det.
-   *
-   * Modellens vokabular ar intro/verse/chorus/bridge/break/inst/solo/outro.
-   * `drop` och `build_up` finns INTE dar — de kommer fran dropslistan, som
-   * raknas ur ljudets egen energikurva.
-   *
-   * scale = tak pa ljusstyrkan, pulse = hur djupt takten far modulera.
-   */
-  private static readonly SECTION: Record<string, { scale: number; pulse: number }> = {
-    intro:  { scale: 0.55, pulse: 0.45 },
-    verse:  { scale: 0.75, pulse: 0.70 },
-    chorus: { scale: 1.00, pulse: 1.00 },
-    bridge: { scale: 0.65, pulse: 0.55 },
-    break:  { scale: 0.40, pulse: 0.25 },
-    inst:   { scale: 0.85, pulse: 0.85 },
-    solo:   { scale: 0.90, pulse: 0.90 },
-    outro:  { scale: 0.55, pulse: 0.45 },
-  };
-  /**
-   * Hur snabbt sektionsbytet far slaa igenom. Ett hopp i ljusstyrka vid en
-   * sektionsgrans syns som ett fel aven nar tidpunkten ar ratt — darfor glidning.
-   * 2 s ar ungefar en fras och kanns som en medveten overgang.
-   */
-  private _secScale = 1;
-  private _secPulse = 1;
-  /** Normalisering sa latens starkaste sektion ger 1.0. Se notisen i notifyTrackChange. */
-  private _secNormS = 1;
-  private _secNormP = 1;
-
-  /**
-   * UPPSPELNING: latens EGEN energikurva driver ljuset.
-   *
-   * Utan det har ar minnet bara ett utbytt tempo — ljusstyrkan, formen och
-   * dynamiken kommer fortfarande fran micen, och da ar resultatet per definition
-   * inte battre an realtidslaget. Anvandaren: "vid inspelning borde ENBART
-   * inspelningen atergе ljuset, annars ar det ju meningslost". Precis sa.
-   *
-   * OCH DET AR BATTRE AN MICEN, inte bara annorlunda: offline ar HELA latens
-   * dynamik kand. Realtidsvagen maste gissa var taket ligger utifran de senaste
-   * sekunderna (`anchorOffsetDb`/`windowDb` som glider), medan uppspelningen kan
-   * satta fonstret exakt mot latens egen 95-percentil — en gang, korrekt.
-   */
+  // Låtminnets ljus (sektionstabellen, energikurvan, drops och förväntan) ligger i EFFEKT-blocket (kedjan/effekt.ts, nyLat).
   /**
    * DEN FARDIGRENDERADE SHOWEN. Ljusstyrka i procent per SHOW_STEP_MS.
    *
@@ -1128,56 +1044,6 @@ export class PiLightEngine {
   /** Palettindex per showsteg. Samma langd som `_show`. */
   private _showColor: Uint8Array | null = null;
 
-  private _pbEnergy: number[] | null = null;   // 0..255, 100 ms-raster
-  private _pbRef = 0;                          // latens 95-percentil, 0..255
-  private _pbShape = 0;                        // utjamnad form, 0..1
-
-  /**
-   * DROPS UR MINNET, FYRADE I FORVAG.
-   *
-   * Det har ar det enda realtidsanalysen ALDRIG kan gora. Den upptacker en drop
-   * forst nar energin redan stigit, och da ar lampan sen — plus BLE-latensen.
-   * Med en tidslinje ar dropen kand i forvag och kan fyras FORE.
-   *
-   * 120 ms ar samma varde systerprojektet pi-dmx kommit fram till for samma sak.
-   */
-  private static readonly DROP_PRE_MS = 120;
-  /**
-   * FORVANTAN — det ENDA realtidsanalysen aldrig kan gora.
-   *
-   * En realtidsmotor upptacker en drop nar energin redan stigit; da ar lampan
-   * per definition sen. Med en tidslinje ar dropen kand i forvag, och ljuset kan
-   * BYGGA UPP mot den — vilket ar skillnaden mellan att folja musiken och att
-   * gestalta den. Det ar hela poangen med att spela in laten.
-   *
-   * Formen ar den klassiska: en DIPP forst, sedan en stigning. Utan dippen
-   * marks inte uppbyggnaden — ljuset maste ge plats at det som ska komma.
-   */
-  private static readonly BUILD_MS = 5000;   // ~4 takter i 120 BPM
-  private static readonly BUILD_DIP = 0.45;  // hur djupt det sjunker vid start
-  private static readonly BUILD_TOP = 0.35;  // hur hogt det ar precis fore dropen
-
-  /**
-   * PROVAT OCH BORTTAGET 2026-09-02: dubbla presentationstakten nar det lagrade
-   * tempot var langsamt (78.9 -> 158).
-   *
-   * Infordes for att laga "blinkar inte" — men den VERKLIGA orsaken till det var
-   * sektionsbuggen: en lat vars enda sektion hette `intro` dampades permanent
-   * till 0.55 ljus och 0.45 pulsdjup. Dubblingen var alltsa en fix ovanpa en
-   * feldiagnos.
-   *
-   * Och den gjorde AKTIV SKADA: modellens slaglista for "Stora tuttar" ligger pa
-   * 760 ms mellanrum (79 BPM). Pulsas det pa 158 hamnar VARANNAN puls MELLAN
-   * slagen, utan musikaliskt stod. Anvandaren: "bara fladdrig, inte alls trevlig
-   * att titta pa" — vilket ar precis vad off-beat-pulser ser ut som.
-   *
-   * LAXA: minnet lagrar det tempo modellen faktiskt hittade slagen pa. Att
-   * presentera i ett annat tempo an slagen ligger pa ar att kasta bort det enda
-   * minnet vet sakert.
-   */
-
-  private _dropIdx = 0;
-  private _dropBoost = 0;
 
   /** Latklockan: var i laten vi ar, pa millisekunden. Se songClock.ts. */
   private _clock = new SongClock();
@@ -1337,7 +1203,6 @@ export class PiLightEngine {
   // HEART-BEAT (2026-09-23): pulsringen och pulsens form bor i heartbeat/heartbeat.ts (PulseTrack, pulseEnvelope, pulseAmpFor) —
   // utbrutet VERBATIM, bevisat bit-identiskt i pi/scripts/heartbeatProof.mjs. Motorn äger bara tidsbaserna och kalibreringen.
   private _pp = new PulseTrack();
-  private _psOut: PulseSplitOut = { p: 0, pn: 0, one: 0 };
   private _ppLastIdxTick = -1e9; private _ppOut = 0;
   private ppPush(idxKey: number, tMs: number, amp: number): void { this._pp.push(idxKey, tMs, amp); }
   // Samma objekt varje gang (skrapjakten 10-18: forr ett nytt objekt med tio tal per tick); lases direkt av pulseEnvelope, sparas aldrig.
@@ -1353,7 +1218,7 @@ export class PiLightEngine {
   // ingen takt, ingen nivakanal. Slow-mo-video av en klapp ger da: hander mots (bild) vs ljudspik (A/V-offset) vs lampans blixt.
   private _clapMode = false; private _clapLastMs = 0; private _clapAvg = 0;
   setClapMode(on: boolean): void {
-    this._clapMode = on; this._clapLastMs = 0; this._clapAvg = 0; this.lastSentPct = -1; console.log(`[klapp] lage ${on ? 'PA' : 'AV'}`);
+    this._clapMode = on; this._clapLastMs = 0; this._clapAvg = 0; this._out.lastSentPct = -1; console.log(`[klapp] lage ${on ? 'PA' : 'AV'}`);
     // Musiken far vara stoppad: klapp-laget haller motorn i aktivt lage (setPlaying(false) ignoreras sa lange laget ar pa).
     if (on && !this.playing) this.setPlaying(true);
   }
@@ -1537,10 +1402,10 @@ export class PiLightEngine {
       clockDriftPpm: c.driftPpm,
       clockErrorMs: c.lastErrorMs,
       section: this.songSection,
-      sectionScale: Math.round(this._secScale * 100) / 100,
+      sectionScale: Math.round(this._eff.secScale * 100) / 100,
       dropsTotal: this._songEntry?.drops?.length ?? 0,
-      dropsFired: this._dropIdx,
-      dropBoost: Math.round(this._dropBoost * 100) / 100,
+      dropsFired: this._eff.dropIdx,
+      dropBoost: Math.round(this._eff.dropBoost * 100) / 100,
     };
   }
 
@@ -1572,11 +1437,8 @@ export class PiLightEngine {
     // Klockan nollas: ingenting fran forra laten galler. Driften behalls dock —
     // klockfelet tillhor hardvaran, inte laten.
     this._clock.reset();
-    this._secScale = 1; this._secPulse = 1;
-    this._secNormS = 1; this._secNormP = 1;
-    this._pbEnergy = null; this._pbRef = 0; this._pbShape = 0;
-    this._show = null; this._showColor = null; this._lastColorIdx = -1;
-    this._dropIdx = 0; this._dropBoost = 0;
+    this._eff.nyLat(null);
+    this._show = null; this._showColor = null; this._out.lastColorIdx = -1;
     this._syncPos = []; this._syncRms = []; this._syncDone = false; this._syncR = 0;
     this._syncNextAt = SYNC_MIN_SAMPLES; this._syncTries = 0; this._syncBestR = 0;
     this._lock.clear(); this._lockResolveAt = 0;
@@ -1596,28 +1458,8 @@ export class PiLightEngine {
           // oberoende av Sonos-positionen — se songLock.ts.
           this._lock.load(hit.lmHash, hit.lmTime,
                           (hit.recordedFromMs || 0) + (hit.analysedSeconds || 0) * 1000);
-          // NORMALISERA SEKTIONERNA MOT LATENS EGEN TOPP.
-          // Varden ur tabellen ar RELATIVA, inte absoluta nivaer. "Status behov"
-          // har EN sektion och den heter `intro` -> hela laten hamnade pa 0.55
-          // ljus och 0.45 pulsdjup, alltsa permanent dampad. Anvandaren:
-          // "mindre show an nar vi kor live... mycket besviken". Helt riktigt.
-          // Den STARKASTE sektion en lat har ska alltid ge fullt ljus; tabellen
-          // beskriver bara forhallandet MELLAN delarna.
-          let mS = 0, mP = 0;
-          for (const p of (hit.parts ?? [])) {
-            const sp = PiLightEngine.SECTION[p.label];
-            if (sp) { if (sp.scale > mS) mS = sp.scale; if (sp.pulse > mP) mP = sp.pulse; }
-          }
-          this._secNormS = mS > 0 ? 1 / mS : 1;
-          this._secNormP = mP > 0 ? 1 / mP : 1;
-          // Referensniva ur latens EGEN fordelning. 95-percentilen och inte
-          // maxvardet: ett enda anslag ska inte definiera vad "fullt" betyder.
-          const e: number[] | undefined = hit.energy;
-          if (e && e.length > 50) {
-            const srt = [...e].sort((x, y) => x - y);
-            this._pbRef = srt[Math.floor(srt.length * 0.95)] || 0;
-            this._pbEnergy = this._pbRef > 0 ? e : null;
-          } else { this._pbEnergy = null; this._pbRef = 0; }
+          // Låtminnets ljus (sektionerna normerade mot låtens egen topp, energikurvans 95-percentil) -> effekten.
+          this._eff.nyLat(hit);
           // Rendera hela showen en gang. Kraver slag ELLER energikurva — utan
           // nagot av dem finns inget att gestalta och realtidsvagen far ta over.
           this._show = null; this._showColor = null;
@@ -1689,7 +1531,7 @@ export class PiLightEngine {
     locked: boolean; bpm: number; confidence: number; phase: number;
     nextBeatMs: number; beatErr: number; gridPulses: number; leadMs: number; chainMs: number;
     subdivLevel: number; octave: { on: boolean; hint: number; ringMs: number; perBeat: number; reg: number }; energySm: number; trust: number; shapeSm?: number; shapeSlow?: number; shapeRel: number;
-    dropSrc: 'analyser' | 'bass'; coasting: boolean; reacquiring: boolean; effekt: LotusEffekt; effektW: number; effektR: number;} {
+    dropSrc: 'analyser' | 'bass'; coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; effektR: number;} {
     const now = Date.now();
     const lead = this._leadDyn;
     return {
@@ -1703,9 +1545,9 @@ export class PiLightEngine {
       subdivLevel: this._subdivLevel,
       octave: { on: this._octOn, hint: this._octHint, ringMs: Math.round(this._octRingMs), perBeat: Math.round(this._octPerBeat * 100) / 100, reg: Math.round(this._octReg * 100) / 100 },
       trust: getLatestFrame()?.beatTrust ?? 0,   // analysatorns tillit (frame.beatTrust), samma tal som DMX-dirigenten laser
-      effekt: this._effekt, effektW: this._effW, effektR: this._effR,
-      energySm: this.smoothed,
-      shapeSm: this._shapeSm,
+      effekt: this._dir.val.effekt as LotusEffektNamn, effektW: this._eff.effW, effektR: this._eff.effR,
+      energySm: this._eff.smoothed,
+      shapeSm: this._eff.shapeSm,
       shapeSlow: this._shapeSlow,
       shapeRel: this._shapeRel,
       leadMs: lead,
@@ -1802,9 +1644,9 @@ export class PiLightEngine {
       // Express-write: max brightness omedelbart, behåll palette-färgen
       // (2026-07-22: ingen vit tvingning — drop förstärker aktuell färg).
       if (this._bleOwner === 'active') {
-        const r = this.color[0] | 0, g = this.color[1] | 0, b = this.color[2] | 0;
+        const c = this._out.color, r = c[0] | 0, g = c[1] | 0, b = c[2] | 0;
         const result = sendToBLE(r, g, b, 100);
-        if (result === 'sent') this.lastSentPct = 100;
+        if (result === 'sent') this._out.lastSentPct = 100;
       }
     }
   }
@@ -1960,17 +1802,11 @@ export class PiLightEngine {
       // puls istället för att blandas med stale state från senaste sessionen.
       this.onsetBoost = 0;
       this.onsetTarget = 0;
-      this.smoothed = 0;
       this.ppClear();
-      this._wlevelSm = undefined; this._bassSm = undefined;
-      // ANKARET BEHALLS (09-21): _wdbSlow = undefined har gav en ny sadd + 6 min klattring (autoAnchorSec x3) vid varje
-      // paus/anslutning/omstart = ljuset klippt mot taket utan dynamik. Ankaret ar en langsam nivaskattning av musiken
-      // och ska overleva; volymbyten foljs av tau/farAbove-logiken. (Bara TV-lagets dB-fonster sedan 11-29; sparas inte langre till disk.)
-      this._shapeSm = undefined;
-      this.lastBrightness = 0;
-      this.lastSentPct = -1;
-      this._lastTickAtForFade = 0;  // första fade efter play ska börja från noll-elapsed
-      this._lastSmoothAt = 0;       // återställ tidsbaserad EMA-klocka
+      // Effektens form börjar om (TV-ankaret BEHALLS, 09-21: en ny sådd gav 6 min klättring vid varje paus/anslutning/omstart).
+      this._eff.nollstallSession();
+      this._out.nollstallSession();  // dödbandet + första fade efter play börjar från noll-elapsed
+      this._inp.nollstall();         // återställ tidsbaserad EMA-klocka
       stopKeepAlive();
       dlog(`[Engine] BLE connected → active mode (keep-alive AV — FFT-writes håller länken)`);
     }
@@ -2026,17 +1862,10 @@ export class PiLightEngine {
       // active → idle: reset onset + force idle-färg, starta keep-alive.
       this.onsetBoost = 0;
       this.onsetTarget = 0;
-      this.smoothed = 0;
       this.ppClear();
-      this._wlevelSm = undefined; this._bassSm = undefined;
-      // ANKARET BEHALLS (09-21): _wdbSlow = undefined har gav en ny sadd + 6 min klattring (autoAnchorSec x3) vid varje
-      // paus/anslutning/omstart = ljuset klippt mot taket utan dynamik. Ankaret ar en langsam nivaskattning av musiken
-      // och ska overleva; volymbyten foljs av tau/farAbove-logiken. (Bara TV-lagets dB-fonster sedan 11-29; sparas inte langre till disk.)
-      this._shapeSm = undefined;
-      this.lastBrightness = 0;
-      this.lastSentPct = -1;
-      this._lastTickAtForFade = 0;
-      this._lastSmoothAt = 0;
+      this._eff.nollstallSession();   // TV-ankaret behålls (se onBleConnected)
+      this._out.nollstallSession();
+      this._inp.nollstall();
       this.stopLoop();
       if (this._bleOwner !== 'none') {
         this._bleOwner = 'idle';
@@ -2054,7 +1883,7 @@ export class PiLightEngine {
       // Keep-alive får ALDRIG köra parallellt med active path — det skulle
       // bygga kö i HCI-lagret.
       this.clearIdleDisconnectTimer();
-      this._anchorFastUntil = Date.now() + 20_000;   // volymen kan ha bytts under pausen
+      this._eff.ankareSnabbtTill = Date.now() + 20_000;   // TV-ankaret: volymen kan ha bytts under pausen
       this.startLoop();
       if (this._bleOwner !== 'none') {
         this._bleOwner = 'active';
@@ -2092,7 +1921,7 @@ export class PiLightEngine {
   setTvMode(on: boolean): void {
     if (on === this._tvMode) return;
     this._tvMode = on;
-    this._tvPctSm = -1;
+    this._out.tvPctSm = -1;
     // TV-LAGE LAR INTE (2026-09-20, anvandaren): TV har inget latnamn, sa notifyTrackChange kors aldrig och forra latens
     // larackumulatorer skulle annars fyllas med TV-ljud tills nasta riktiga lat (och dess dom/facit-rad forgiftas).
     // Vid TV-start skrivs forra latens rad (om >= 10 s data) och allt nollas; under TV ackumuleras inget (se learnPush).
@@ -2172,12 +2001,12 @@ export class PiLightEngine {
           const bpmNow = this._beat?.bpm ?? 0;
           const baseIntervalMs = bpmNow > 0 ? 60000 / bpmNow : 0;
           const energySubdiv = (this.cal.energySubdiv ?? 0) > 0;
-          // GRINDEN MÅSTE VARA RELATIV: this.smoothed är per-slag-enveloppen (faller
-          // mot noll MELLAN slagen) och _shapeSm är för snabb → grinden växlade i takt
+          // GRINDEN MÅSTE VARA RELATIV: effektens smoothed är per-slag-enveloppen (faller
+          // mot noll MELLAN slagen) och shapeSm är för snabb → grinden växlade i takt
           // med slagen (4–5 Hz fladder). Egen ~8 s-envelope normaliserad mot låtens
           // EGEN topp (60 s minne) — en fast tröskel kan aldrig fungera eftersom
           // shapeSlow-medianen flyttar sig med materialet (0.480 → 0.232).
-          const _shRaw = (this._shapeSm ?? this.smoothed);
+          const _shRaw = (this._eff.shapeSm ?? this._eff.smoothed);
           const _aSlow = Math.min(1, (this.tickMs || 18) / 8000);
           this._shapeSlow = this._shapeSlow == null ? _shRaw : this._shapeSlow + (_shRaw - this._shapeSlow) * _aSlow;
           const _decay = (this.tickMs || 18) / 60000;
@@ -2399,8 +2228,6 @@ export class PiLightEngine {
   // att tickInner körde mot en GAMMAL getLatestBands() (upp till tickMs sen).
   // Det gav smygande audio-latens utan att synas i pkt/s. Borttaget.
   private _lastTickTime = 0;
-  private _lastTickAtForFade = 0;
-  private _lastSmoothAt = 0;   // för tidsbaserad EMA-alpha (robust mot hoppade ticks)
   private _loopActive = false;
   private _nextTickDeadline = 0;
   /** Called by ALSA FFT callback — runs in the audio data handler context */
@@ -2513,12 +2340,9 @@ export class PiLightEngine {
   /** Guard against NaN/Infinity corrupting smoothing state */
   private sanitizeState(): void {
     if (!Number.isFinite(this.ampEnv)) this.ampEnv = 0;
-    if (!Number.isFinite(this.smoothed)) this.smoothed = 0;
-    if (!Number.isFinite(this._wlevelSm)) this._wlevelSm = undefined;
-    if (!Number.isFinite(this._bassSm)) this._bassSm = undefined;
+    this._eff.sanera();
     if (!Number.isFinite(this.onsetBoost)) { this.onsetBoost = 0; this.onsetTarget = 0; }
-    if (!Number.isFinite(this.lastBrightness)) this.lastBrightness = 0;
-    if (!Number.isFinite(this.lastSentPct)) this.lastSentPct = -1;
+    this._out.sanera();
     // A4: drop-EMA:erna kunde låsa till NaN permanent (togs inte av saneraren).
     if (!Number.isFinite(this.bassFast)) this.bassFast = 0;
     if (!Number.isFinite(this.bassSlow)) this.bassSlow = 0;
@@ -2707,165 +2531,72 @@ export class PiLightEngine {
   }
 
 
-  /** Hot path — zero-allocation, precomputed constants, event-driven from FFT */
-  /** Steg 6 i tickInner (takten, tilliten, taket, kompositionen) - ordagrant flyttat 10-18, se anropet. */
-  private _es = { shapeSm: 0, floorN: 0, energyForm: 0, outN: 0 };   // in/ut (ett objekt: falten skrivs pa plats och ingar inte i motorns tillstand)
-  private energyStep(cal: LightCalibration, tc: TickConstants, inSilence: boolean): void {
-    const es = this._es, shapeSm = es.shapeSm, floorN = es.floorN;
-    // ── 6. BRIGHTNESS — TAKTEN ÄR GRUNDEN, ENERGIN SÄTTER TAKET (multiplikativ).
-    // Pulsen normaliseras mot sitt NOMINELLA mål (0.45) i stället för att klampas:
-    // additivt klampade både vanligt slag och ettan till ~1.0 och accenten försvann.
-    // (heartbeat.ts) pulsen normeras mot sitt nominella mål 0,45: pn = djupet inom taket, one = ettans överskott
-    if (PULSE_PREDICT) { if (inSilence) this.ppClear(); else this.ppTick(); }
-    const { p, pn, one } = pulseSplit(this.onsetBoost, this._ppOut, cal.barAccent ?? 1, this._psOut);   // ut-objektet ateranvands (skrapjakten 10-18)
-    void p;
+  // ── KVAR I LOTUS-RAMEN (inte block i ritningen än - ägaren avgör, se LAGET.md 11-29) ──
+  //  * Taktklockan och pulsen (updateBeatClock, decayPulse, ppTick, gridpulsen i onFluxReady): pulsens form (stigning/hold/fade)
+  //    är ljusform och hör till effekten, men den är bunden till band-ramen och radiorastret. Effekten kör den via info.puls.
+  //  * Showen (inspelad låtshow, useRecording - av live) och dess synkprov: krokar som OUTPUT anropar (showSteg/showTvatt).
+  //  * Loudness-envelopen ampEnv: bara diagnostik (_diag.loudness/ceiling/ampEnv), ingen ljusväg.
+  //  * computeTickConstants: pulsens nedtoning, golvet, beatDepth och färg-LUT:en (lampfysik som OUTPUT läser).
 
-    // buildUp OCH ettan höjer TAKET (adderas inte ovanpå — då klampar de bort pulsen)
-    const _f = getLatestFrame();
-    let bu = (_f && (_f as any).buildUp) ? (_f as any).buildUp : 0;
-    // FORVARNING (2026-09-21, workerns sektionsminne): expectHighInMs = ms tills nasta refrang vantas (frasgitter fran senaste
-    // high-starten + stigande energi; bank 11/22 inom +-2 s, 2,8 falska/min). De sista EXPECT_LIFT_MS lyfts taket som en riser
-    // (samma vag som buildUp, max av de tva) sa ljuset "gasar" IN i refrangen i stallet for 1-2 s efter den. LOTUS_EXPECT_LIFT_MS=0 = av.
-    const _ex = _f ? ((_f as any).expectHighInMs ?? -1) : -1;
-    if (EXPECT_LIFT_MS > 0 && _ex > 0 && _ex <= EXPECT_LIFT_MS) { const l = 1 - _ex / EXPECT_LIFT_MS; if (l > bu) bu = l; }
-    // ── UPPSPELNING: taket ur latens egen energikurva ────────────────────
-    // Ersatter micens `shapeSm` helt nar bade kurvan och positionen finns.
-    // Faller tillbaka pa micen sa fort klockan tappar — aldrig ett svart hopp.
-    let shapeUse = shapeSm;
-    if (this._pbEnergy) {
-      const _p = this._clock.state(Date.now()).positionMs;
-      if (_p != null && _p >= 0) {
-        // INTERPOLERA MELLAN FACKEN. Kurvan har 100 ms upplosning; utan
-        // interpolation hoppar ljuset i TRAPPSTEG tio ganger i sekunden, och
-        // genom ett 10 dB-fonster syns varje steg. Det var fladdret.
-        // (Utjamningen ensam raddade det inte: med tickMs 18 och
-        // shapeSmoothUpMs 25 blir EMA-alfan 0.72, alltsa nastan ingen
-        // utjamning alls — den slapper igenom hela steget pa en ram.)
-        const fi = _p / 100;
-        const i = Math.floor(fi);
-        if (i >= 0 && i + 1 < this._pbEnergy.length) {
-          const fr = fi - i;
-          const e0 = this._pbEnergy[i], e1 = this._pbEnergy[i + 1];
-          const v = (e0 + (e1 - e0) * fr) / this._pbRef;
-          const db = 20 * Math.log10(Math.max(v, 1e-4));
-          const win = Math.max(1, cal.windowDb ?? 10);
-          let sh = (db + win) / win;
-          if (sh < 0) sh = 0; else if (sh > 1) sh = 1;
-          // Egen tidskonstant, inte micens. Micens 25 ms ar satt for att folja
-          // en RA signal snabbt; har ar signalen redan slat och interpolerad,
-          // sa 80 ms tar bort resterande kantighet utan att gora ljuset trogt.
-          const a2 = Math.min(1, (this.tickMs || 18) / 80);
-          this._pbShape += (sh - this._pbShape) * a2;
-          shapeUse = this._pbShape;
+  /** SHOWEN (krok i OUTPUT efter golvet): en färdigrenderad show ersätter pct när den finns och klockan vet var vi är.
+   *  Allt i realtidsvägen har då räknats och kastas med flit - realtidsvägen är reserv när låten är okänd eller klockan tappar. */
+  private showSteg(pct: number): number {
+    if (this._show && this.cal.useRecording !== false) {
+      // VAR I SHOWEN ÄR VI? Låset (landmarken mot det micen hör) går före; klockan (Sonos-position + uppmätt korrigering) är reserv.
+      const _lk = this._lock.state(audioClockMs());
+      let _sp: number | null = _lk.showMs;
+      if (_sp == null) {
+        const _cp0 = this._clock.state(Date.now()).positionMs;
+        _sp = _cp0 == null ? null : _cp0 + this._showOffsetMs;
+      }
+      if (_sp != null && _sp >= 0) {
+        // TRE termer: _sp (var klockan tror vi är), _showOffsetMs (uppmätt fel i tidslinjen), beatLeadMs (hur sent ljuset kommer:
+        // remsans stigtid + utsignalslatens - lampan lyser lika sent oavsett om värdet räknades nyss eller för en timme sedan).
+        const _lead = this.cal.beatLeadMs ?? 0;
+        const _k = Math.round((_sp + _lead) / SHOW_STEP_MS);
+        if (_k >= 0 && _k < this._show.length) { pct = this._show[_k]; this._showDrove = true; }
+        else this._showDrove = false;
+        // SYNKPROV (10 Hz): klockans position parad med vad micen hör, så korskorrelationen mäter showens tidsförskjutning.
+        const _now = Date.now();
+        if (_now - this._syncLogAt >= 100) {
+          this._syncLogAt = _now;
+          // Mätpunkterna mot RÅ klockposition, utan korrigeringen; sluta samla när mätningarna är gjorda.
+          if (!this._syncDone) {
+            this._syncPos.push(_sp);
+            this._syncRms.push(getLightRawRms());
+            if (this._syncPos.length >= this._syncNextAt) this._calibrateSync();
+          }
+          if (SYNC_PROBE_ON) {
+            try {
+            appendFileSync(SYNC_PROBE_FILE, Math.round(_sp) + '\t' + getLightRawRms().toFixed(6) + '\n');
+            } catch { /* diagnostik far aldrig stora uppspelningen */ }
+          }
         }
       }
     }
-    // TAKET (heartbeat.ts ceilingFrom): nivåform × uppbyggnad, ettan lyfter, sedan SEKTIONSDYNAMIK (2026-09-21): levelVsHighDb =
-    // blockets dB mot senaste refrangens medel — LATENS EGEN referens, inte dB-ankaret (som sjunker i lugna partier; agaren i ladan:
-    // "lyser mycket aven om laten blir tystare"). Tystare an refrangen -> taket × (1 + dB/SECTION_DYN_DB), golv SECTION_DYN_FLOOR. 0 = av.
-    const _lv = _f ? ((_f as any).sectionLevelVsHighDb ?? 0) : 0;
-    const ceil = ceilingFrom(shapeUse, bu, cal.buildUpGain ?? 0, one, cal.barAccentLift ?? 0.30, _lv, SECTION_DYN_DB, SECTION_DYN_FLOOR);
-
-    // (TILLITEN ar analysatorns sedan 11-11: frame.beatTrust, trustStep i analyserClock.ts. Motorns egen kopia - _trustSm/_syncMul -
-    //  raknades varje tick men nadde aldrig ljuset; borttagen.)
-
-    // ── SEKTIONSBETEENDE ────────────────────────────────────────────────
-    // Kraver att vi VET var i laten vi ar. Klockan sager null tills den har
-    // underlag (tre Sonos-flankar), och da galler tabellens neutrala 1/1 —
-    // alltsa exakt samma ljus som forr. Sektioner ar ett TILLAGG.
-    let _tgtScale = 1, _tgtPulse = 1;
-    const _parts = this._songEntry?.parts;
-    if (_parts && _parts.length) {
-      const _pos = this._clock.state(Date.now()).positionMs;
-      if (_pos != null) {
-        let _lab = '';
-        for (let i = _parts.length - 1; i >= 0; i--) {
-          if (_pos >= _parts[i].t) { _lab = _parts[i].label; break; }
-        }
-        const _sp = PiLightEngine.SECTION[_lab];
-        if (_sp) {
-          _tgtScale = Math.min(1, _sp.scale * this._secNormS);
-          _tgtPulse = Math.min(1, _sp.pulse * this._secNormP);
-        }
-      }
-    }
-    // Glid, hoppa inte: ett steg i ljusstyrka vid en sektionsgrans laser som
-    // ett fel aven nar tidpunkten ar ratt. ~2 s = ungefar en fras.
-    const _secA = Math.min(1, (this.tickMs || 18) / 2000);
-    this._secScale += (_tgtScale - this._secScale) * _secA;
-    this._secPulse += (_tgtPulse - this._secPulse) * _secA;
-
-    // ── DROPS UR MINNET ─────────────────────────────────────────────────
-    // Fyras DROP_PRE_MS fore sin tidpunkt. Index gar bara framat; hoppar
-    // positionen bakat (seek) sokas det om, annars skulle en spolning
-    // antingen missa alla drops eller fyra dem i klump.
-    const _drops = this._songEntry?.drops;
-    if (_drops && _drops.length) {
-      const _pos = this._clock.state(Date.now()).positionMs;
-      if (_pos != null) {
-        if (this._dropIdx > 0 && _drops[this._dropIdx - 1] && _pos < _drops[this._dropIdx - 1].t - 2000) {
-          this._dropIdx = 0;                       // spolat bakat
-          while (this._dropIdx < _drops.length && _drops[this._dropIdx].t + PiLightEngine.DROP_PRE_MS < _pos) this._dropIdx++;
-        }
-        while (this._dropIdx < _drops.length && _pos >= _drops[this._dropIdx].t - PiLightEngine.DROP_PRE_MS) {
-          const _d = _drops[this._dropIdx++];
-          // Bara om vi ar NARA i tiden. En klocka som just hittat ratt far
-          // inte spela upp hela latens drops pa en gang.
-          if (Math.abs(_pos - _d.t) < 1500) this._dropBoost = Math.max(this._dropBoost, _d.s ?? 0.5);
-        }
-      }
-    }
-    // ── FORVANTAN: bygg upp mot nasta drop ──────────────────────────────
-    // Kraver inget nytt tillstand — nasta drop ar helt enkelt `_dropIdx`.
-    let _build = 1;
-    if (_drops && this._dropIdx < _drops.length) {
-      const _p2 = this._clock.state(Date.now()).positionMs;
-      if (_p2 != null) {
-        const _dt = _drops[this._dropIdx].t - _p2;
-        if (_dt > 0 && _dt < PiLightEngine.BUILD_MS) {
-          const _u = 1 - _dt / PiLightEngine.BUILD_MS;      // 0 vid start, 1 vid dropen
-          // Dipp forst, stigning sedan: ljuset ger plats at det som kommer.
-          const _sh = _drops[this._dropIdx].s ?? 0.5;
-          _build = 1 - PiLightEngine.BUILD_DIP * _sh * (1 - _u)
-                     + PiLightEngine.BUILD_TOP * _sh * (_u * _u);
-        }
-      }
-    }
-
-    // Avklingning: ~350 ms till halva. Kort nog att kannas som en traff,
-    // langt nog att inte bli ett flimmer.
-    if (this._dropBoost > 0) {
-      this._dropBoost *= Math.exp(-(this.tickMs || 18) / 500);
-      if (this._dropBoost < 0.01) this._dropBoost = 0;
-    }
-
-    // DIRIGENTEN (11-11) valjer effekt ur analysatorns taktlage: tempo finns -> ANDNING I TAKT, annars NIVA. Kriteriet ar hasBeat (det
-    // API:t kallar locked), inte konfidensen - den dippade till 0,2 i kallaren och vaxlade effekten 4 ggr / 3 min (11-10).
-    // Vikten glider in/ut over cal.dirigentInMs/UtMs (0,3 s / 1,5 s); ppTick later sista pulsen klinga ut nar tempot tappas. toNormalized = golv..1 (output-lagret).
-    this._effekt = dirigent(hasBeat(this._beat), _f?.section ?? ''); this.tempoFade();
-    const _mot = this._effekt === 'niva' ? 0 : 1;
-    this._effW += (_mot - this._effW) * glid(this.tickMs || 18, _mot ? cal.dirigentInMs : cal.dirigentUtMs);
-    const w = this._effW < 0.001 ? 0 : this._effW;
-    // EFFEKTENS FALL valjs ur tempot (agaren 11-12: 'under 80 mjukare, 80-100 lite snabbare, 100-120 annu snabbare' + 'fler val hogre upp'
-    // + 'flytta fallet till effekten ocksa'): cal.effektFallMs galler fullt upp till 80 BPM och glider linjart till 0 (= effekternas egna
-    // fall) vid cal.fallTopBpm. En glidning i stallet for steg: inget hopp nar en lat ligger pa en grans. Vikten ar dirigentens, sa en
-    // kort lucka i takten andrar inget. NIVA-effekten har inget tempo: den far kurvans MITT ('kanske lagga oss i mitten').
-    this._fallMs = (+cal.effektFallMs || 0) * ((1 - w) * 0.5 + w * (1 - Math.max(0, Math.min(1, ((this._beat?.bpm || 0) - 80) / Math.max(1, (+cal.fallTopBpm || 120) - 80)))));
-    // Andra vikten (steg tva): andning <-> refrang inom taktsidan.
-    const _motR = this._effekt === 'refrang' ? 1 : 0;
-    this._effR += (_motR - this._effR) * glid(this.tickMs || 18, _motR ? cal.refrangInMs : cal.refrangUtMs);
-    const r = this._effR < 0.001 ? 0 : this._effR;
-    // Pulsen las ur bada vagarna (utan LOTUS_PULSE_PREDICT gar rastret via onsetBoost).
-    const pnEff = Math.min(1, Math.max(this._ppOut, this.onsetBoost) / PULSE_NOMINAL);
-    { const _c = ceil * this._secScale; this._effCeil = this._effCeil <= 0 ? _c : this._effCeil + (_c - this._effCeil) * Math.min(1, (this.tickMs || 18) / (_c > this._effCeil ? ANDNING.uppMs : ANDNING.slowMs)); }
-    let energyForm = w * ((1 - r) * effektAndning(this._effCeil, tc.beatDepth * this._secPulse, pnEff) + r * effektRefrang(this._effCeil, pnEff))
-      + (1 - w) * effektNiva(ceil, this._secScale, _build, this._dropBoost);
-    // EFFEKTENS FALL (hjartslaget): effektens niva upp direkt, ner hogst med dirigentens tidskonstant - i effekten, fore output-lagret.
-    { const _ms = this._fallMs; if (_ms > 0) { const _g = this._effFall * Math.exp(-(this.tickMs || 18) / _ms); if (energyForm < _g) energyForm = _g; } this._effFall = energyForm; }
-    const outN = toNormalized(energyForm, floorN);
-    es.energyForm = energyForm; es.outN = outN;
+    return pct;
   }
 
+  /** SHOWENS FÄRG (krok i OUTPUT): hur mycket färgen dras MOT VITT (0..1), -1 = ingen show. Samma tre termer som ljuset. */
+  private showTvatt(): number {
+    let _wash = -1;
+    if (this._showColor) {
+      const _lc = this._lock.state(audioClockMs());
+      let _cp: number | null = _lc.showMs;
+      if (_cp == null) {
+        const _p0 = this._clock.state(Date.now()).positionMs;
+        _cp = _p0 == null ? null : _p0 + this._showOffsetMs;
+      }
+      if (_cp != null && _cp >= 0) {
+        const _ck = Math.round((_cp + (this.cal.beatLeadMs ?? 0)) / SHOW_STEP_MS);
+        if (_ck >= 0 && _ck < this._showColor.length) _wash = this._showColor[_ck] / 255;
+      }
+    }
+    return _wash;
+  }
+
+  /** En tick: lotus-ramen fyller sin del av informationen, MOTORN kör blocken (kedjan/motor.ts), sedan GC i tystnad, diagnostik
+   *  och emit. Ingen ljusmatematik här. */
   tickInner(): void {
     // Liveness, inte leverans: en stängd playing/BLE-grind är korrekt vila och
     // får inte tolkas som en wedgad motor av Playback-Watchdog.
@@ -2881,419 +2612,49 @@ export class PiLightEngine {
     // kan en mic-write krocka med keep-alive som just tagit över.
     if (!this.playing || this._bleOwner !== 'active') return;
 
-
-    // Offline-playback borttaget (2026-06-02): allt körs reaktivt/realtime.
-
-
-
     try {
-      const cal = this.cal;
-      const tc = this.tc;
-      const bands = getLatestBands();
-      // Steg 1 i hard-fail-pipelinen: har vi en mic-frame att jobba med?
-      if (!bands || !Number.isFinite(bands.totalRms)) {
-        bleStatsState.tickAbortNoMicCount++;
-        return;
-      }
+      // ── Lotus-ramens del av informationen ──
+      const inf = this._info;
+      inf.tickStart = _tickStart; inf.tickMs = this.tickMs; inf.cal = this.cal; inf.tc = this.tc;
+      inf.tv = this._tvMode; inf.klapp = this._clapMode;
+      inf.takt = hasBeat(this._beat); inf.bpm = this._beat?.bpm || 0;
+      // Drop-blixten: en blixt som hann sättas innan showen laddades får inte overrida den efteråt.
+      inf.dropBlixt = !this._show && this.dropFlashUntil > _tickStart;
+      inf.klappPa = this._clapMode && this._clapLastMs > 0 && (_tickStart >= 0 ? Date.now() - this._clapLastMs : 1e9) < 150;
 
-      // ── 1. NIVÅN ──
-      // level = analysatorns ingångsnivå utan AGC (frame.inputRms) × tvåpunktsgainen (alsaMic emitBands): tystnadsgrinden och diagnostiken.
-      const level = Math.max(0, Math.min(1, bands.totalRms));
-      let shape: number;
-      if (!this._tvMode) {
-        // BASEN UR ANALYSATORN (11-29, ägaren: "Information om låten. Sen kan vi ju lägga på vad vi vill i effekten för att göra det
-        // mjukare"): shape = frame.bassEnergy (basens tryck 0..1 mot frasens tak) × frame.bassLevel (partiets bastak mot refrängens,
-        // 1 i refrängen). Samma storheter som DMX läser. Lotus egen basmätning (rå RMS × sub-andel i ett 6 dB-fönster mot ett
-        // auto-ankare) är borttagen. Uppgången (lightRiseMs) och utjämningen nedåt (lightSmoothMs) ligger kvar som förr, nu på formen.
-        const _fb = getLatestFrame();
-        const raw = _fb ? _fb.bassEnergy * _fb.bassLevel : 0;   // analysatorn ger 0 i tystnad
-        const downMs = Math.max(1, cal.lightSmoothMs ?? 60);
-        const upMs = cal.lightRiseMs ?? 0;
-        const rising = this._bassSm !== undefined && raw > this._bassSm;
-        const aSm = rising && upMs <= 0 ? 1 : 1 - Math.exp(-TICK_PERIOD_MS / (rising ? Math.max(1, upMs) : downMs));
-        this._bassSm = this._bassSm === undefined ? raw : this._bassSm + (raw - this._bassSm) * aSm;
-        shape = this._bassSm < 0 ? 0 : this._bassSm > 1 ? 1 : this._bassSm;
-        this._lastShape = shape;
-      } else {
-        // TV-LÄGET: eget dB-fönster mot ett auto-ankare (TV_CAL_DEFAULTS: offset 12, fönster 10), på analysatorns nivå × andel.
-        // FREKVENSVIKTAD dB-MAPPNING: bredbandssignalen är i praktiken en basmätare
-        // (3.9 dB dynamik) — mid/diskant bär ~3× mer. Vikta dit så dynamiken finns
-        // i mätsignalen innan mappningen.
-        const wlevelRaw = bands.midHiRms * (cal.lightHiWeight ?? 1.0)
-                        + bands.bassRms  * (cal.lightBassWeight ?? 0.0);
-        // AVBRUSA BASEN: kort EMA (~lightSmoothMs) tar bort frame-brus utan att sakta
-        // riktiga stegringar märkbart. Beat-punchen (fluxBoost nedan) är oberörd → attacken
-        // kan vara instant och ljuset stiger fort, men grundnivån slutar flimra.
-        const downMs = Math.max(1, cal.lightSmoothMs ?? 60);
-        const upMs = cal.lightRiseMs ?? 0;
-        const rising = this._wlevelSm !== undefined && wlevelRaw > this._wlevelSm;
-        const aSm = rising && upMs <= 0 ? 1 : 1 - Math.exp(-TICK_PERIOD_MS / (rising ? Math.max(1, upMs) : downMs));
-        this._wlevelSm = this._wlevelSm === undefined
-          ? wlevelRaw
-          : this._wlevelSm + (wlevelRaw - this._wlevelSm) * aSm;
-        const wlevel = this._wlevelSm;
-        const wdb = 20 * Math.log10(Math.max(wlevel, 1e-4));
-        let anchorDb = cal.anchorDb ?? -4;
-        if ((cal.autoAnchor ?? 0) > 0) {
-          // ANKARET SAS BARA UR SIGNAL (2026-09-20 17:00): efter omstart/paus saddes wdbSlow fran forsta ramen = tystnad (-80 dB)
-          // och klattrade sedan med tau x3 (6 min) - ljuset lag klippt mot taket (shape 1,0 i 56 % av ramarna, 72-100 %) i
-          // over en kvart ("lite dynamik"). Nu: ingen uppdatering under tystnadsgrinden, forsta sadd = forsta ram med signal,
-          // och ligger signalen > windowDb over ankaret (helt utanfor fonstret) snapper ankaret med tau/10.
-          const tauMs = Math.max(1000, (cal.autoAnchorSec ?? 60) * 1000);
-          const tickFloorA = cal.tickEnergyFloor ?? 0;
-          const silentA = tickFloorA > 0 && level < tickFloorA;
-          if (!silentA) {
-            const anchorUp = this._wdbSlow !== undefined && wdb > this._wdbSlow;
-            const winDb = Math.max(1, cal.windowDb ?? 18);
-            // SNABBT LAGE (09-21): signalen helt utanfor fonstret at NAGOT hall, eller forsta 20 s efter play-start/anslutning
-            // (volymen kan ha bytts under pausen - ankaret overlever pauser sedan 09-21, sa det maste kunna hinna ikapp).
-            const farAbove = this._wdbSlow !== undefined && wdb - this._wdbSlow > winDb;
-            const farBelow = this._wdbSlow !== undefined && this._wdbSlow - wdb > winDb;
-            // Klippt (>= 98 %) eller slackt (<= 2 %) i > 10 s i strack = volymen har bytts: folj snabbt tills vi ar i fonstret igen.
-            const prevShape = this._lastShape ?? 0.5;
-            if (prevShape >= 0.98 || prevShape <= 0.02) { this._clipRunMs += TICK_PERIOD_MS; if (this._clipRunMs > 10_000) this._anchorFastUntil = Date.now() + 5_000; }
-            else this._clipRunMs = 0;
-            const fast = farAbove || farBelow || Date.now() < this._anchorFastUntil;
-            const anchorAlpha = 1 - Math.exp(-TICK_PERIOD_MS / (fast ? tauMs / 10 : anchorUp ? tauMs * 3 : tauMs));
-            this._wdbSlow = this._wdbSlow === undefined ? wdb : this._wdbSlow + anchorAlpha * (wdb - this._wdbSlow);
-          }
-          anchorDb = (this._wdbSlow ?? wdb) + (cal.anchorOffsetDb ?? 4);
-          _diag.wdbSlow = this._wdbSlow;
-          _diag.anchorDb = anchorDb;
-        }
-        // FAST dB-fönster; auto-ankaret följer långsamt så sektionsdynamiken bevaras.
-        const windowDb = Math.max(1, cal.windowDb ?? 18);
-        shape = (wdb - (anchorDb - windowDb)) / windowDb;
-        shape = shape < 0 ? 0 : shape > 1 ? 1 : shape;
-        this._lastShape = shape;
-        _diag.wlevel = wlevel; _diag.wdb = wdb;  // för live-kalibrering av anchorDb
-      }
+      // ── MOTORN: INPUT → (analysatorn) → DIRIGENT → EFFEKT → HEARTBEAT → OUTPUT ──
+      if (!this._motor.tick()) return;
 
+      // DIRIGENTENS VAL AV FADE IN + LEAD ur tempot (pulsens tidsbaser, läses nästa band-ram/tick - som förr efter effekten).
+      this.tempoFade();
+      const ef = this._eff, out = this._out, bands = inf.bands, level = inf.level, pct = out.pct, tyst = ef.tyst;
 
-
-      _diag.bassNorm = normalizeFixed(bands.bassRms);
-      { const _fb = getLatestFrame() as any; _diag.anBass = _fb?.bassEnergy ?? 0; _diag.anBassShort = _fb?.bassEnergyShort ?? 0; _diag.anBassPart = _fb?.bassLevel ?? 0; }
-      _diag.midHiNorm = normalizeFixed(bands.midHiRms);
-
-      // ── 2. Tystnads-gate ──
-      // När absolut amplitud < tickEnergyFloor är input rumsbrus, inte musik:
-      // shape forceras till 0 och brightness sjunker mot golvet.
-      const tickFloor = cal.tickEnergyFloor;
-      const inSilence = !this._clapMode && tickFloor > 0 && level < tickFloor;
-      if (inSilence) shape = 0;
-      // STADA I TYSTNADEN (agaren 2026-09-30: 'kan man inte matcha stor clean till mellan latar?'): med LOTUS_GC_QUIET_MS > 0 och
-      // node --expose-gc gors en full GC (Mark-Compact, 30-60 ms pa Zero 2 W) nar det varit tyst sa lange - mellan latar eller i
-      // ett tyst break, dar lampan anda star vid golvet. Heapen ar da tom infor nasta lat, sa en full GC mitt i musiken blir sallsynt.
-      // Hogst en per 60 s och bara om musik spelats sedan forra. Samma ogonblick sparar tempocachen (onQuietGc).
+      // STÄDA I TYSTNADEN (ägaren 2026-09-30): med LOTUS_GC_QUIET_MS > 0 och node --expose-gc görs en full GC när det varit tyst
+      // (effektens tystnad) så länge - mellan låtar eller i ett tyst break, där lampan ändå står vid golvet. Högst en per 60 s.
       if (GC_QUIET_MS > 0 && GC_FN) {
         const _qn = performance.now();
-        if (!inSilence) { this._quietSince = 0; this._musicSinceGc = true; }
+        if (!tyst) { this._quietSince = 0; this._musicSinceGc = true; }
         else if (this._quietSince === 0) this._quietSince = _qn;
         else if (_qn - this._quietSince >= GC_QUIET_MS) this.gcNow('tyst ogonblick');
       }
 
-      // Takjämning före heartbeat-smoothing: shape uppdateras ~15 Hz medan motorn
-      // renderar ~75 Hz, så stora enstaka hopp fördelas över flera frames.
-      const shapeUpMs = cal.shapeSmoothUpMs ?? 300;
-      const shapeDownMs = cal.shapeSmoothDownMs ?? 120;
-      if (shapeUpMs > 0 || shapeDownMs > 0) {
-        if (this._shapeSm === undefined) this._shapeSm = shape;
-        else {
-          const shapeMs = shape > this._shapeSm ? shapeUpMs : shapeDownMs;
-          const shapeAlpha = shapeMs > 0 ? 1 - Math.exp(-TICK_PERIOD_MS / shapeMs) : 1;
-          this._shapeSm += shapeAlpha * (shape - this._shapeSm);
-        }
-        shape = this._shapeSm;
-      }
-
-      // ── 3. Långsam amplitud-envelope → LOUDNESS ──
-      // Rå amplitud är uppmätt för platt inom låt. Den används därför inte som
-      // dynamikbärare, utan bara för att tyst/låg volym ska lysa svagare.
-      const _envElapsed = this._lastSmoothAt > 0
-        ? Math.min(250, _tickStart - this._lastSmoothAt)
-        : this.tickMs;
-      const envUp = 1 - Math.exp(-_envElapsed / 300);
-      const envDown = 1 - Math.exp(-_envElapsed / 2500);
+      // LOUDNESS (diagnostik): långsam envelope av ingångsnivån, upp ~300 ms, ner ~2,5 s.
+      const envUp = 1 - Math.exp(-inf.dtMs / 300);
+      const envDown = 1 - Math.exp(-inf.dtMs / 2500);
       const envA = level > this.ampEnv ? envUp : envDown;
       this.ampEnv += envA * (level - this.ampEnv);
       const ampEnv = this.ampEnv;
-      const floor = tc.brightnessFloor;
-      const floorN = floor / 100;
-      // EN mappning: tvåpunkts-gainen mot Sonos-volymen ger amplituden 0..1,
-      // som mappas rakt in i golv..100 %. Loudness-golvet är enda ratten.
-      // loudness ≡ ampEnv (clampen bet aldrig) — bara diagnostik.
+      const floorN = this.tc.brightnessFloor / 100;
       _diag.loudness = ampEnv;
       _diag.ceiling = floorN + (1 - floorN) * ampEnv;
 
-      // ── 4. HEARTBEAT: snabb attack, mjuk release på shape ──
-      // Tidsbaserad alpha så fade-takten blir identisk även när BLE hoppar frames.
-      this._lastSmoothAt = _tickStart;
-      const _eRatio = _envElapsed / 125;
-      if (shape < this.smoothed) {
-        const alpha = 1 - Math.pow(1 - cal.releaseAlpha, _eRatio);
-        // Logaritmisk release: jämn, perceptuell fade (konstant ratio/tick).
-        const _lo = 1e-4;
-        const _c = this.smoothed < _lo ? _lo : this.smoothed;
-        const _t = shape < _lo ? _lo : shape;
-        this.smoothed = _c * Math.pow(_t / _c, alpha);
-      } else {
-        const alpha = 1 - Math.pow(1 - cal.attackAlpha, _eRatio);
-        // MJUK attack vid låg energi (brus snäpper inte → inget flimmer),
-        // full SNAP vid hög energi.
-        const _softFloor = cal.lowSoftFloor;
-        const _softK = _softFloor + (1 - _softFloor) * Math.min(1, shape / 0.5);
-        this.smoothed += alpha * _softK * (shape - this.smoothed);
-      }
-      let shapeSm = this.smoothed;
-      if (shapeSm < 0) shapeSm = 0;
-      if (shapeSm > 1) shapeSm = 1;
-
-      // ── 5. Puls-envelopen förfaller i tystnad (transientGain skalar inte längre
-      // ljuspulsen — se dirigenten nedan; fältet lever kvar för raw-/onset-vägen) ──
-      if (inSilence) {
-        this.onsetBoost *= 0.5;
-        if (this.onsetBoost < 0.001) { this.onsetBoost = 0; this.onsetTarget = 0; }
-      }
-
-
-      // ── 6. BRIGHTNESS: ordagrant flyttat till energyStep() (skrapjakten 10-18) - tickInner ar for stor for att V8 ska inlina
-      // heartbeat-hjalparna har, sa varje tal till/fran dem boxades per tick. In/ut via falt (dubbelfalt skrivs pa plats).
-      const es = this._es; es.shapeSm = shapeSm; es.floorN = floorN;
-      this.energyStep(cal, tc, inSilence);
-      const energyForm = es.energyForm, outN = es.outN;
-
-      _diag.energyNorm = outN;
-      let pct = outN * 100;
-
-      // ── FARDIG SHOW: bara slaa upp ────────────────────────────────────────
-      // Allt ovanfor har raknats men kastas nar showen finns. Det ar med flit:
-      // de raderna ar realtidsvagen, och den ska vara orord som fallback nar
-      // laten ar okand eller klockan tappar. Uppspelningen far INTE bero pa dem.
-      // Reglaget "Anvand inspelning" — gallret ligger HAR och inte vid latbytet,
-      // sa det gar att sla om mitt i en lat och se skillnaden direkt.
-      if (this._show && this.cal.useRecording !== false) {
-        // VAR I SHOWEN AR VI? Tva kallor, och landmarkena gar fore.
-        //
-        //   laset    matchar det micen HOR mot inspelningens landmarken. Ligger
-        //            redan i showens tidslinje, sa ingen korrigering behovs.
-        //   klockan  Sonos-position plus uppmatt korrigering. Reserv nar laset inte
-        //            hunnit greppa, eller nar laten saknar landmarken.
-        const _lk = this._lock.state(audioClockMs());
-        let _sp: number | null = _lk.showMs;
-        if (_sp == null) {
-          const _cp0 = this._clock.state(Date.now()).positionMs;
-          _sp = _cp0 == null ? null : _cp0 + this._showOffsetMs;
-        }
-        if (_sp != null && _sp >= 0) {
-          // TRE termer, och de tacker tre OLIKA saker:
-          //   _sp              var klockan tror att vi ar i laten
-          //   _showOffsetMs    uppmatt fel i den lagrade tidslinjen (MATNINGEN)
-          //   beatLeadMs       hur sent ljuset faktiskt kommer (UTGANGEN)
-          //
-          // Den sista saknades. Det ar latt att tro att en forinspelad show inte
-          // behover nagot forsprang — ingen forutsagelse kravs ju nar framtiden
-          // redan ar kand. Men beatLeadMs ar inte forutsagelse: 87 ms av det ar
-          // remsans uppmatta STIGTID och ~45 ms utsignalslatens. Lampan lyser lika
-          // sent oavsett om vardet raknades fram nyss eller for en timme sedan.
-          // Skillnaden ar att kompensationen HAR blir trivial: vi laser langre fram
-          // i arrayen i stallet for att extrapolera.
-          const _lead = this.cal.beatLeadMs ?? 0;
-          // _sp ar redan korrigerad i bada grenarna — bara utgangslatensen aterstar.
-          const _k = Math.round((_sp + _lead) / SHOW_STEP_MS);
-          if (_k >= 0 && _k < this._show.length) { pct = this._show[_k]; this._showDrove = true; }
-          else this._showDrove = false;
-
-          // SYNKPROV. Klockan sager var i laten vi tror att vi ar; micen sager
-          // vad som faktiskt later just da. Loggas parat -- utan HTTP mellan sig
-          // -- sa att korskorrelationen mater showens tidsforskjutning och inte
-          // natverkets jitter. 10 Hz, samma raster som energikurvan.
-          const _now = Date.now();
-          if (_now - this._syncLogAt >= 100) {
-            this._syncLogAt = _now;
-            // Matpunkterna tas mot RA klockposition, utan korrigeringen — annars
-            // skulle matningen jaga sin egen svans.
-            // Sluta samla nar matningarna ar gjorda — bufferten fyller annars
-            // pa hela laten utan att nagon laser den.
-            if (!this._syncDone) {
-              this._syncPos.push(_sp);
-              this._syncRms.push(getLightRawRms());
-              if (this._syncPos.length >= this._syncNextAt) this._calibrateSync();
-            }
-            if (SYNC_PROBE_ON) {
-              try {
-              appendFileSync(SYNC_PROBE_FILE, Math.round(_sp) + '\t' + getLightRawRms().toFixed(6) + '\n');
-              } catch { /* diagnostik far aldrig stora uppspelningen */ }
-            }
-          }
-        }
-      }
-
-      // TV-FADE: egen upp/ner-tidskonstant pa slutnivan, bara i TV-lage (musikens kedja orord)
-      if (this._tvMode && ((cal.tvFadeInMs ?? 0) > 0 || (cal.tvFadeOutMs ?? 0) > 0)) {
-        if (this._tvPctSm < 0) this._tvPctSm = pct;
-        else {
-          const ms = (pct > this._tvPctSm ? cal.tvFadeInMs : cal.tvFadeOutMs) ?? 0;
-          this._tvPctSm += (ms > 0 ? 1 - Math.exp(-(this.tickMs || 18) / ms) : 1) * (pct - this._tvPctSm);
-        }
-        pct = this._tvPctSm;
-      }
-
-      // OUTPUTS SKYDD MOT STROBE (agaren 11-12: 'output golvet ar ju bara sa det inte blir strobe om effekten inte kor mjukt'): slutnivan
-      // faller aldrig snabbare an cal.fallMinMs och stiger aldrig snabbare an cal.riseMinMs (exponentiellt mot 0 resp. fullt). Rena
-      // granser, inga filter: en effekt som ror sig langsammare gar igenom ororda. 0 = av. Mjukheten sjalv ligger i effekten.
-      { const _p = this._fallPct, _t = this.tickMs || 18, _f = +cal.fallMinMs || 0, _r = +cal.riseMinMs || 0;
-        if (pct < _p) { if (_f > 0) { const _g = _p * Math.exp(-_t / _f); if (pct < _g) pct = _g; } }
-        else if (_r > 0) { const _c = 100 - (100 - _p) * Math.exp(-_t / _r); if (pct > _c) pct = _c; }
-        this._fallPct = pct; }
-
-      // Fast round + clamp
-      pct = (pct + 0.5) | 0;
-      if (pct > 100) pct = 100;
-      if (pct < floor) pct = floor;
-
-      // Auto-tune sampler: registrera RÅ mic-RMS (innan smoothing) så analysen
-      // kan separera tysta partier (rumsbrus) från musik-nivå.
+      // Auto-tune sampler: registrera RÅ mic-RMS så analysen kan separera tysta partier (rumsbrus) från musik-nivå.
       if (this.autoTuneActive) this.recordAutoTuneSample(bands.totalRms);
-
-
-
-
-
-
-
-
-      // ── 7b. Anti-flicker perceptuell deadband (Weber-Fechner) ──
-      // Ögat märker större relativ förändring vid låg ljusstyrka, mindre vid hög.
-      // deadbandPct skalas: ~0.5×base vid pct=0, ~1.5×base vid pct=100.
-      // Om |pct - lastSentPct| under tröskeln → behåll lastSentPct (eliminerar mikrojitter).
-      // Stale-write-mekanismen i protocol.ts håller fortfarande BLE-länken vid liv.
-      if (this.lastSentPct >= 0 && cal.flickerDeadband > 0) {
-        const deadbandPct = cal.flickerDeadband * 100 * (1.6 - 1.4 * (pct / 100));
-        if (Math.abs(pct - this.lastSentPct) < deadbandPct) {
-          pct = this.lastSentPct;
-          bleStatsState.deadbandBlockedCount++;
-        }
-      }
-      this.lastSentPct = pct;
-
-      // ── Color fade-tween (mjuk övergång till nytt palette-mål) ──
-      // Läs alltid palette[0] löpande som mål — så att sena palette-uppdateringar
-      // från gateway syns direkt utan att kräva setPalette-call varje gång.
-      // ── SHOWEN VALJER FARG ────────────────────────────────────────────────
-      // Motorn anvande bara palette[0]; tre av albumets fyra farger lag oanvanda.
-      // Nu bestammer showen vilken plats som galler: refrangen far omslagets
-      // dominerande farg, verserna en annan, lugna delar en tredje, och dropen
-      // en kontrastfarg som utropstecken.
-      // Bytet sker BARA vid sektionsgranser och den befintliga 3-sekundersfaden
-      // gor overgangen mjuk — aldrig ett hopp mitt i en fras.
-      // Showen sager hur mycket fargen ska dras MOT VITT. Huen behalls fran
-      // paletten — ett hue-byte per sektion blev disko, och albumpaletterna har
-      // ofta bara en distinkt farg anda.
-      let _wash = -1;
-      if (this._showColor) {
-        const _lc = this._lock.state(audioClockMs());
-        let _cp: number | null = _lc.showMs;
-        if (_cp == null) {
-          const _p0 = this._clock.state(Date.now()).positionMs;
-          _cp = _p0 == null ? null : _p0 + this._showOffsetMs;
-        }
-        if (_cp != null && _cp >= 0) {
-          // SAMMA tre termer som ljuset. Farg och ljus far aldrig lasa ur olika
-          // punkter i showen — da beskriver de olika ogonblick av samma lat.
-          const _ck = Math.round((_cp + (this.cal.beatLeadMs ?? 0)) / SHOW_STEP_MS);
-          if (_ck >= 0 && _ck < this._showColor.length) _wash = this._showColor[_ck] / 255;
-        }
-      }
-      if (_wash >= 0 && this._palette.length > 0) {
-        const pc = this._palette[0];
-        this.colorTarget[0] = pc[0] + (255 - pc[0]) * _wash;
-        this.colorTarget[1] = pc[1] + (255 - pc[1]) * _wash;
-        this.colorTarget[2] = pc[2] + (255 - pc[2]) * _wash;
-        this._lastSeenPaletteVersion = this._paletteVersion;
-      } else if (this._paletteVersion !== this._lastSeenPaletteVersion && this._palette.length > 0) {
-        const p0 = this._palette[0];
-        this.colorTarget[0] = p0[0];
-        this.colorTarget[1] = p0[1];
-        this.colorTarget[2] = p0[2];
-        this._lastSeenPaletteVersion = this._paletteVersion;
-        this._lastColorIdx = 0;
-      }
-      // Time-based fade: använd faktisk elapsed sedan förra tick istället för
-      // precomputed alpha (som antog exakt tickMs-intervall). Skyddar mot
-      // jitter (sen FFT-frame, GC-paus) som annars hade gett ojämn fade-takt.
-      const _prevFadeAt = this._lastTickAtForFade || _tickStart;
-      const k = this.colorFadeMs > 0
-        ? Math.min(1, (_tickStart - _prevFadeAt) / this.colorFadeMs)
-        : 1;
-      this._lastTickAtForFade = _tickStart;
-      if (k < 1) {
-        const c = this.color; const t = this.colorTarget;
-        // Energibevarande tween: linjär sRGB-lerp går rött → grönt via smutsgult.
-        const ik = 1 - k;
-        c[0] = Math.sqrt(ik * c[0] * c[0] + k * t[0] * t[0]);
-        c[1] = Math.sqrt(ik * c[1] * c[1] + k * t[1] * t[1]);
-        c[2] = Math.sqrt(ik * c[2] * c[2] + k * t[2] * t[2]);
-      } else {
-        this.color[0] = this.colorTarget[0];
-        this.color[1] = this.colorTarget[1];
-        this.color[2] = this.colorTarget[2];
-      }
-
-      // ── Color calibration ──
-      // Drop-flash: medan dropFlashUntil är aktiv forceras full vit punch (pct=100)
-      // som overridar normal output, sen decay tillbaka till grund nästa tick.
-      // Samma regel har: en blixt som hann sattas innan showen laddades far inte
-      // overrida den efterat.
-      const dropFlash = !this._show && this.dropFlashUntil > _tickStart;
-      if (dropFlash) {
-        pct = 100;
-        this.lastSentPct = 100; // bypassa deadband så blixten alltid skickas
-      }
-      // Drop längre ger max brightness men behåller palette-färg — bara
-      // punchWhiteThreshold (peak-detektorn) tvingar vit.
-      let isPunch = (cal.punchWhiteThreshold < 100 && pct >= cal.punchWhiteThreshold);
-      if (this._clapMode) {
-        const age = _tickStart >= 0 ? Date.now() - this._clapLastMs : 1e9;
-        const on = this._clapLastMs > 0 && age < 150;
-        pct = on ? 100 : 5; isPunch = on; this.lastSentPct = -1;   // ingen deadband: varje tick skickas
-      }
-
-      // ── FÄRG-TILT på spektralbalans (helt oberoende av brightness) ──
-      // bas-tung mix → varmare (rött upp, blått ner), diskant-tung → svalare.
-      const tilt = cal.colorSpectralTilt;
-      let cr = this.color[0], cg = this.color[1], cb = this.color[2];
-      if (tilt > 0 && !inSilence) {
-        // -1 (helt diskant) .. +1 (helt bas)
-        const balance = (bands.bassShare ?? 0.5) * 2 - 1;
-        const warm = 1 + balance * tilt;
-        const cool = 1 - balance * tilt;
-        cr = Math.min(255, cr * warm);
-        cb = Math.min(255, cb * cool);
-      }
-      applyColorCalibrationFast(cr, cg, cb, tc);
-
-
-      // ── BLE output (asynkron 1-slot delivery) ──
-      // sendToBLE returnerar direkt efter enqueue. Writern levererar senaste
-      // frame när BLE kan; busy leverans får aldrig stoppa tick/beat/smoothing.
-      const writeResult: WriteResult = isPunch
-        ? sendToBLE(255, 255, 255, pct)
-        : sendToBLE(_finalColor[0], _finalColor[1], _finalColor[2], pct);
-      switch (writeResult) {
-        case 'sent':         bleStatsState.tickOkCount++; break;
-        case 'no-device':    bleStatsState.tickAbortNoDeviceCount++; break;
-      }
-
-      // ── Frame-tap: rapportera queued färg+brightness till observer ──
-      if (this._frameTap && writeResult === 'sent') {
-        if (isPunch) this._frameTap(pct, 255, 255, 255);
-        else this._frameTap(pct, _finalColor[0], _finalColor[1], _finalColor[2]);
-      }
 
       // ── FRAME_RECORDER — sann utsignal, en rad per faktiskt skickad ram (~53 Hz).
       // HTTP-pollning duger inte: för glest samplat för pulsformen, OCH 33 Hz-polling
       // belastar Zero 2W:n så mycket att den försämrar det den mäter.
-      if (writeResult === 'sent') {
+      if (out.skickat === 'sent') {
         const _rf = this.cal.recordFrames ?? 0;
         if (_rf > 0) {
           if (this._recTarget !== _rf) { this._recTarget = _rf; this._recBuf = []; this._recT0 = performance.now(); }
@@ -3301,7 +2662,7 @@ export class PiLightEngine {
             const _hb = hasBeat(this._beat);
             const _ph = _hb ? beatPhase(this._beat, Date.now() + this._leadDyn) : -1;
             this._recBuf.push([Math.round(performance.now() - this._recT0), pct, _ph,
-                               this._beat?.bpm ?? 0, getLatestFrame()?.beatTrust ?? 0, this._shapeSm ?? 0,
+                               this._beat?.bpm ?? 0, getLatestFrame()?.beatTrust ?? 0, ef.shapeSm ?? 0,
                                this.onsetBoost ?? 0].join(','));
             if (this._recBuf.length === _rf) {
               const _csv = 'tms,pct,phase,bpm,trust,shape,boost\n' + this._recBuf.join('\n') + '\n';
@@ -3311,37 +2672,40 @@ export class PiLightEngine {
         }
       }
 
-
-
       // ── Diagnostics ──
+      const fc = out.finalColor, isPunch = out.isPunch;
+      _diag.bassNorm = normalizeFixed(bands.bassRms);
+      { const _fb = inf.frame as any; _diag.anBass = _fb?.bassEnergy ?? 0; _diag.anBassShort = _fb?.bassEnergyShort ?? 0; _diag.anBassPart = _fb?.bassLevel ?? 0; }
+      _diag.midHiNorm = normalizeFixed(bands.midHiRms);
+      _diag.energyNorm = out.outN;
       _diag.rawRms = bands.totalRms;
       _diag.bassRms = bands.bassRms;
       _diag.midHiRms = bands.midHiRms;
       _diag.level = level;
       _diag.ampEnv = ampEnv;
-      _diag.shape = shapeSm;
-      _diag.energyForm = energyForm;
+      _diag.shape = ef.shapeUt;
+      _diag.energyForm = this._hb.form;
 
       _diag.onsetBoost = Math.max(this.onsetBoost, this._ppOut);
       _diag.brightnessPct = pct;
       _diag.bleScaleRaw = pct / 100;
-      _diag.finalR = isPunch ? 255 : _finalColor[0];
-      _diag.finalG = isPunch ? 255 : _finalColor[1];
-      _diag.finalB = isPunch ? 255 : _finalColor[2];
+      _diag.finalR = isPunch ? 255 : fc[0];
+      _diag.finalG = isPunch ? 255 : fc[1];
+      _diag.finalB = isPunch ? 255 : fc[2];
       _diag.tickCount++;
       _diag.lastTickUs = ((performance.now() - _tickStart) * 1000 + 0.5) | 0;
-      _diag.inSilence = inSilence;
-      if (inSilence) _diag.tickSilenceCount++;
+      _diag.inSilence = tyst;
+      if (tyst) _diag.tickSilenceCount++;
 
       // ── Emit ──
       const td = _tickData;
       td.brightness = pct;
-      td.color[0] = _finalColor[0]; td.color[1] = _finalColor[1]; td.color[2] = _finalColor[2];
+      td.color[0] = fc[0]; td.color[1] = fc[1]; td.color[2] = fc[2];
       td.bassLevel = bands.bassRms;
       td.midHiLevel = bands.midHiRms;
       td.isPlaying = this.playing;
       td.tickMs = this.tickMs;
-      
+
       const cbs = this.callbacks;
       for (let i = 0, len = cbs.length; i < len; i++) cbs[i](td);
 
