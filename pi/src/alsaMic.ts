@@ -693,7 +693,7 @@ const _onsetScratch = new Float64Array(8);
 function emitBands(frame: Frame): void {
   const o = frame.onset;
   // NIVÅN UR ANALYSATORN (11-29, ägaren: "in i analysator skall rå ljuddata gå. Ut skall vi få full information om ljudet"):
-  // amplituden = frame.inputRms (ingångens nivå utan AGC, ~130 ms, analysatorns snabba väg) × micGain (tvåpunkts Sonos-kurva).
+  // amplituden = frame.inputRms (ingångens nivå utan AGC, rå per hopp sedan 11-29, analysatorns snabba väg) × micGain (tvåpunkts Sonos-kurva).
   // Förr räknades den här ur mikrofonens råa block-RMS (lightRawRms, som nu bara mäter mic-hälsan, den lärda gainen och synken).
   let amp = frame.inputRms * micGainAuto;
   if (amp > 1) amp = 1;

@@ -117,7 +117,7 @@ export interface Frame {
   bodyDb: number;   // BASKROPPEN I RA dB
   bassEnergy: number; bassEnergyShort: number; bassLevel: number;   // BASENERGIN 0..1
   bassNoteIdx: number; bassNoteAtMs: number;   // BASNOTERNA: antal basnoter sedan start, och när den senaste kom (performance.now-ms)
-  inputRms: number;   // INGÅNGENS NIVÅ UTAN AGC (11-29): fönstrets rms före förstärkningen, utjämnad ~130 ms (snabba vägen, varje hopp)
+  inputRms: number;   // INGÅNGENS NIVÅ UTAN AGC (11-29): fönstrets rms före förstärkningen, RÅ per hopp (ingen utjämning: analysatorn ger information, effekten formar)
   subShare: number; midHiShare: number;   // SPEKTRUMETS ANDELAR (11-29): sub (20-60 Hz) resp. 250 Hz-16 kHz av de åtta bandens absoluta magnitud
   midHiDb: number;   // ABSOLUT mid+diskant-niva i dB
   onset: Spectrum;   // per-band ONSET/anslag
@@ -167,7 +167,6 @@ export class Analyser {
   private slowBusyEmaUs = 0; private slowBusyMaxUs = 0; private slowLagMaxMs = 0; private slowProcessed = 0;
 
   private aVU = 0;
-  private inRms = 0; private aIn = 0;   // INGÅNGENS NIVÅ UTAN AGC (frame.inputRms)
   private dKick = 0;
   private silenceLevel = SILENCE_LEVEL;
   /** Släckgränsen live. */
@@ -474,7 +473,6 @@ export class Analyser {
 
     this.fft.init(this.bands.fbHi[7] + 1);
     this.aVU = 1 - Math.exp(-dtHop / 0.20);
-    this.aIn = 1 - Math.exp(-dtHop / 0.13);
     this.levels.rates(dtHop);
     this.bands.rates(dtHop);
     this.dKick = Math.exp(-dtHop / 0.15);
@@ -513,7 +511,6 @@ export class Analyser {
     if (this.tickT >= 1000 / Analyser.ENV_HZ) this.tickStep();
 
     this.lvlVU += (level - this.lvlVU) * this.aVU;
-    this.inRms += (ff.rms - this.inRms) * this.aIn;
 
     if (!big) {
     this.bands.bigRingPush(samples);
@@ -573,7 +570,7 @@ export class Analyser {
     f.intensity = intensity; f.kickAnchorMs = kk.beatAnchorMs;
     f.bodyDb = bodyNow; f.bassEnergy = f.silent ? 0 : bo.energy; f.bassEnergyShort = f.silent ? 0 : bo.beShort; f.bassLevel = Math.pow(10, (bo.beHi - bo.beRef) / 20);
     f.bassNoteIdx = bo.noteIdx; f.bassNoteAtMs = bo.noteAtMs;
-    f.inputRms = this.inRms;
+    f.inputRms = ff.rms;
     { const hi = A[3] + A[4] + A[5] + A[6] + A[7], tot = A[0] + A[1] + A[2] + hi + 1e-9; f.subShare = A[0] / tot; f.midHiShare = hi / tot; }
     { let s2 = 1e-12; for (let b = 3; b < 8; b++) { const lin = Math.pow(10, this.bands.fbDbRaw[b] / 20); s2 += lin * lin; } f.midHiDb = 20 * Math.log10(Math.sqrt(s2)); }
     f.dropCount = dp.dropCount; f.miniDropCount = dp.miniDropCount; f.dropBuildCount = dp.buildStartCount; f.dropDemoted = dp.dropDemoted; f.dropSpaced = dp.dropSpaced;
