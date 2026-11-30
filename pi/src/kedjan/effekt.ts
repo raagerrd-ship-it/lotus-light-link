@@ -16,7 +16,7 @@
  *   6. EFFEKTERNA NIVA / ANDNING, övergången w glider mot dirigentens val. Ut: ljuset (0..1) och heartbeat (andel på).
  * PULSEN (SNABB, andningens egen sedan 11-30, se AndningPuls): en funktion av tiden ur analysatorns klocka plus effektens lead och form.
  *
- * HEARTBEAT PÅ/AV PER EFFEKT (ägaren: "effekten får stänga av den"): andningen hoppar alltid över (11-30), nivå via cal.heartbeatNiva
+ * HEARTBEAT PÅ/AV PER EFFEKT (ägaren: "effekten får stänga av den"): båda effekterna hoppar över (11-30)
  * (standard på). Ut-värdet heartbeat = 1 − (summan av vikterna för effekter med heartbeat av), alltså exakt 1 när alla är på.
  */
 import { ceilingFrom, pulseSplit, pulseEnvelope, pulseAmpFor, PULSE_NOMINAL, type PulseSplitOut, type PulseShapeParams } from '../heartbeat/heartbeat.js';
@@ -457,15 +457,16 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     let tak = this._effCeil;
     if (this.dropBoost > 0) tak += this.dropBoost * (1 - tak);
     if (tak > 1) tak = 1; else if (tak < 0) tak = 0;
-    const form = w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w);
-    // NIVÅ (takten osäker = ren energi, ägaren 11-30 "vade vi inte kvar att när takt var osäker kör på ren energi?"): samma energi som
-    // andningens tak (medlet från golvet, förväntan, dropen), och heartbeat bär fallet. Förr basens energi direkt = toppen vid varje kick.
-    let energi = (this._ceilMedel > ANDNING.golv ? (this._ceilMedel - ANDNING.golv) / (1 - ANDNING.golv) : 0) * _build;
+    // NIVÅ (takten osäker = ren energi; ägaren 11-30 "är ok att den inte låser, men då fungerar inte nivå effekten" och "men skulle vi
+    // inte skippa heartbeat på båda effekterna?"): ljuset följer basens energi direkt (taket från golvet, utan medel), förväntan och
+    // dropen lyfter. Fallet är energins eget släpp (attack/release ovan), inte heartbeats 2,5 s - då syntes inget.
+    let energi = (ceil > ANDNING.golv ? (ceil - ANDNING.golv) / (1 - ANDNING.golv) : 0) * _build;
     if (this.dropBoost > 0) energi += this.dropBoost * (1 - energi);
     if (energi > 1) energi = 1; else if (energi < 0) energi = 0;
+    const form = w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w) * energi;
 
-    // HEARTBEAT PÅ/AV: andningen (låst takt) hoppar alltid över heartbeat; nivå använder det (cal.heartbeatNiva false = av).
-    const av = w + (cal.heartbeatNiva === false ? 1 - w : 0);
+    // HEARTBEAT: båda effekterna hoppar över (nej-vägen); effekten styr nivån själv.
+    const av = 1;
     const ut = this.ut;
     ut.ljus.form = form; ut.ljus.energi = energi; ut.ljus.tyst = tyst; ut.ljus.takt = w;
     ut.heartbeat = 1 - av;
