@@ -20,7 +20,7 @@ import { renderShow, lastRenderedColors, DEFAULT_SHOW, SHOW_STEP_MS } from './sh
 import { renderBegin, renderEnd } from './perfStats.js';   // GC/tick/loop alltid på, GET /api/perf (10-18, samma fil som dmx-control)
 import { getHeapStatistics, getHeapSpaceStatistics } from 'v8';
 import { constants as perfConstants } from 'node:perf_hooks';
-import { getLatestBands, getLatestFrame, getLatestFrameAt, resetFluxState, onFFTReady, onFluxReady, stopMic, setBeatCutoffHz, setAnalyserBeatGrid, getAnalyserBeatErr, hintAnalyserTrackChange, FRAME_MS, getLightRawRms, audioClockMs, onLandmarks as micOnLandmarks, resetLandmarks, startFineEnergy, stopFineEnergy, getRecentKicks, getRecentKicksInto, getLatestKickAt } from './alsaMic.js';
+import { getLatestBands, getLatestFrame, getLatestFrameAt, resetFluxState, onFFTReady, onFluxReady, stopMic, setBeatCutoffHz, setAnalyserBeatGrid, getAnalyserBeatErr, hintAnalyserTrackChange, FRAME_MS, getLightRawRms, audioClockMs, onLandmarks as micOnLandmarks, resetLandmarks, startFineEnergy, stopFineEnergy, getRecentKicks, getLatestKickAt } from './alsaMic.js';
 import type { Frame } from './audio-analyser/index.js';
 import { hasBeat, beatIndex, beatPhase, nextBeatIn, MIN_BEAT_CONFIDENCE, type Beat } from './audio-analyser/beatClock.js';
 import { sendToBLE, clearQueuedWrite, flushQueuedWriteNow, hasQueuedWrite, setIdleColor, setSlotLeaseMs, startKeepAlive, stopKeepAlive } from './ble-driver/protocol.js';
@@ -342,8 +342,6 @@ export interface LightCalibration {
   useMetaTempo: boolean;
   /** Sekunder for det konfidensviktade median-tempot som driver gridet (analysatorns ogonblicksvarde hoppar +-5 %). 0 = av. */
   beatTempoSmoothS: number;
-  /** OKTAVREGEL ur kick-ringen (09-19): ~4 regelbundna transienter per gridslag vid grid < 100 BPM => presentera 2x. */
-  beatOctaveRule: boolean;
 
 
   /** Vikt på midHiRms i den viktade nivån (dB-vägen, bara TV-läget sedan 11-29). Default 1.0. */
@@ -368,13 +366,6 @@ export interface LightCalibration {
   beatDoubleBelowBpm: number;
   /** Manuell puls-multiplikator (1 = låtens takt, 2 = halvslag). Default 1. */
   beatMultiplier: number;
-  /** Energin väljer ½× / 1× / 2× pulsning på gridet. */
-  energySubdiv: number;
-  subdivHiOn: number; subdivHiOff: number;
-  subdivMinHoldMs: number;
-  /** Energiberoende fade-skalning (1.0 = neutral/av). */
-  fadeEnergyCalm: number;
-  fadeEnergyIntense: number;
   /** Mode B: release-tau skalas med effektivt grid-intervall. */
   fadeMode: number;
   fadeIntervalK: number;
@@ -449,7 +440,6 @@ const DEFAULT_CAL: LightCalibration = {
   useRecording: true,
   useMetaTempo: false,       // 09-18: FACIT-lage. Katalogen (Deezer) doms mot analysatorn och loggas; true = lat den driva (test)
   beatTempoSmoothS: 12,      // 09-19: "Kla av mig": ogonblicksvardet 97-108 pa 45 s, medianen 101 hela tiden -> 8 om-ankringar blev 0
-  beatOctaveRule: true,      // 09-19: "Ego" (Assergard): ring 174 ms x3,96/slag reg 0,84, analysatorn 87, orat: for langsamt -> 2x
 
   lightHiWeight: 1.3,       // mer dynamiskt mid/hi-band utan att ändra beat-vägen
   lightBassWeight: 0.25,    // kropp utan att låsa ljusnivån till basen
@@ -462,16 +452,10 @@ const DEFAULT_CAL: LightCalibration = {
   barAccentLift: 0.30,
   beatDoubleBelowBpm: 0,     // AV: dubblade i lugna partier kring 105-tröskeln
   beatMultiplier: 1,
-  energySubdiv: 1,           // grinden är RELATIV (shapeRel) → ingen fladder
-  subdivHiOn: 2,             // utom räckhåll: dubblering AV (2×-grenen fladdrade)
-  subdivHiOff: 1.9,
-  subdivMinHoldMs: 12000,
   // AV som default (2026-08-31). En hard BPM-grans ger ett KLIPP: 144 BPM pulsade
   // pa 144, 146 pa 73 -- samma latmaterial, halva takten, for en skillnad pa 2 BPM.
   // Anvandaren: "varfor halveras alla med bpm over en viss grans?" Reglaget finns
   // kvar for den som vill ha lugnare puls i snabb musik, men ska inte vara pafors.
-  fadeEnergyCalm: 1.0,       // 1.0/1.0 = neutral; aggressivare värden backades av användaren
-  fadeEnergyIntense: 1.0,
   fadeMode: 2,
   fadeIntervalK: 0.35,
   fadeTauMin: 0.12,
@@ -505,6 +489,9 @@ const DROPPED_CAL_KEYS = [
   'maxRisePerSec', 'maxFallPerSec', 'saturation',
   'peakBoost',
   'refrangInMs', 'refrangUtMs', 'heartbeatRefrang',   // effekten REFRANG borttagen 11-29 (ägaren: nivå och andning, nycklar)
+  // TAKTBESLUTEN UR MOTORN 11-30 (tempots oktav, halvslag och ettan = analysatorns): oktavregeln, energidelningen och dess
+  // energiberoende fade (neutral 1/1 på Pi:n).
+  'beatOctaveRule', 'energySubdiv', 'subdivHiOn', 'subdivHiOff', 'subdivMinHoldMs', 'fadeEnergyCalm', 'fadeEnergyIntense',
 ];
 
 
@@ -749,15 +736,6 @@ export class PiLightEngine {
   private _learnBpm: number[] = []; private _learnConf: number[] = []; private _learnRing = new Map<number, number>();
   private _learnLastAt = 0; private _learnLastRingAt = 0; private _learnLastKick = 0; private _learnStartAt = 0;
   private _learnSaver: ((artist: string, title: string, summary: Record<string, number>) => void) | null = null;
-  /** TEMPOSTABILITET (09-19): 1 Hz-fonster av analysatorns (bpm, conf); gridet far den viktade medianen. */
-  // Arbetsbuffertar (10-18): tempofonstrets goda sampel sorterade (~beatTempoSmoothS st), kickringen, oktavregelns fack. Ett objekt = inte motorns tillstand.
-  private _scr = { twB: new Float64Array(256), twC: new Float64Array(256), ks: new Float64Array(64), obK: new Float64Array(64), obC: new Float64Array(64) };
-  /** Oktavregelns senaste ringmatt (per slag) + rakning for inlarningsraden. */
-  private _octRingMs = 0; private _octPerBeat = 0; private _octReg = 0; private _octOn = false; private _octBeats = 0; private _octBeatsTotal = 0;
-  /** AUTOMATISK OKTAVLEDTRAD (09-19): lard ur facit vid forra spelningen av samma lat (2 = analysatorn en oktav under, 0.5 = over, 1 = ratt/okand). */
-  private _octHint = 1;
-  /** TEMPOLEDTRAD (09-19): lard klass (facit/analysator) fran forra spelningen av samma lat, med analysatorns median da. */
-  private _tempoHintRatio = 1; private _tempoHintAnBpm = 0; private _tempoHintApplied = false;
   /** Gridpulsernas fyrtider (Date.now vid ticken), ring 256 - for PC-analysens slagfas (events.pulses). */
   private _pulseRing = new Float64Array(256); private _pulsePos = 0;
   /** Pagaende landmarkes-inspelning: bas i ljudklockan, slut, och det som samlats. */
@@ -771,9 +749,6 @@ export class PiLightEngine {
   private _showDrove = false;
   private _capHash: number[] = [];
   private _capTime: number[] = [];
-  private _shapeSlow?: number;      // ~8 s energi-envelope (grind för pulsdelning)
-  private _shapeSlowMax?: number;   // låtens egen topp, 60 s minne
-  private _shapeRel = 1;            // _shapeSlow normaliserad mot topp → 0..1
 
 
   // Pulsens nedtoning (decayPulse)
@@ -847,8 +822,6 @@ export class PiLightEngine {
   private _beatErr = 0;                // utsmetat fasfel (endast telemetri)
   private _lastGridIdx = -1;           // senaste taktnummer som fyrade en puls
   private _lastGridIdxH = -1;          // senaste HALVSLAG som fyrade en puls (auto-dubbel)
-  private _subdivLevel = 0;             // -1 = ½×, 0 = 1×, 1 = 2×
-  private _subdivChangedAt = 0;
   private _pulseIntervalMs = 0;
   private _gridPulseCount = 0;
   private _reacqUntil = 0;             // vidgat re-lås-fönster efter låtbyte
@@ -938,11 +911,6 @@ export class PiLightEngine {
     this.onsetBoost = 0;
     this.onsetTarget = 0;
     this._eff.nollstallForm();
-    this._shapeSlow = undefined;
-    this._shapeSlowMax = undefined;
-    this._shapeRel = 1;
-    this._subdivLevel = 0;
-    this._subdivChangedAt = 0;
     this._pulseIntervalMs = 0;
     // Drop-detektor-state
     this.bassFast = 0;
@@ -962,12 +930,7 @@ export class PiLightEngine {
     // så en halv-/dubbelpuls hinner tona ut lagom långt, utan att attacken fördröjs.
     let decay = tc.onsetDecayFft;
     if ((this.cal.fadeMode ?? 0) === 2 && this._pulseIntervalMs > 0) {
-      // Energiberoende fade: ett lugnt parti och ett drop i samma låt ska kunna få
-      // olika tau. Default 1.0/1.0 = neutral (bara tempot styr).
-      const _rel = Math.min(1, Math.max(0, this._shapeRel ?? 1));
-      const _fCalm = this.cal.fadeEnergyCalm ?? 1.0;
-      const _fInt = this.cal.fadeEnergyIntense ?? 1.0;
-      const _fE = _fCalm + (_fInt - _fCalm) * _rel;
+      const _fE = 1;
       const tau = Math.max(this.cal.fadeTauMin ?? 0.12, Math.min(
         this.cal.fadeTauMax ?? 1.2,
         (this.cal.fadeIntervalK ?? 0.35) * (this._pulseIntervalMs / 1000) * _fE,
@@ -1129,18 +1092,9 @@ export class PiLightEngine {
   setLearnSaver(fn: ((artist: string, title: string, summary: Record<string, number>) => void) | null): void {
     this._learnSaver = fn;
   }
-  /** Oktavledtrad for aktuell lat, lard automatiskt ur facit (index.ts). Ignoreras om laten redan bytt. */
-  /** Tempoledtrad for aktuell lat (index.ts ur cachen). Grid = analysator x ratio nar analysatorn beter sig som forra gangen. */
-  setTempoHint(ratio: number, anBpm: number, artist: string, title: string): void {
-    if ((artist || '') !== this._songArtist || (title || '') !== this._songTitle) return;
-    this._tempoHintRatio = ratio > 0 ? ratio : 1; this._tempoHintAnBpm = anBpm; this._tempoHintApplied = false;
-    if (this._tempoHintRatio !== 1) console.log(`[takt] tempoledtrad x${this._tempoHintRatio.toFixed(3)} for "${title}" (galler nar analysatorn ligger nara ${anBpm})`);
-  }
-  setOctaveHint(hint: number, artist: string, title: string): void {
-    if ((artist || '') !== this._songArtist || (title || '') !== this._songTitle) return;
-    this._octHint = hint === 2 || hint === 0.5 ? hint : 1;
-    if (this._octHint !== 1) console.log(`[takt] oktavledtrad ${this._octHint}x for "${title}" (lard ur facit vid forra spelningen)`);
-  }
+  // OKTAV- OCH TEMPOLEDTRÅDEN PER LÅT (setOctaveHint/setTempoHint, parkerade sedan 09-20) är borttagna 11-30: vilken oktav tempot
+  // ligger i är information om låten och hör till analysatorns låtminne (klockans LÅTENS MINNE), inte motorn. Facit (PC/Deezer)
+  // var sämre än analysatorn (fel på ~15 % av låtarna), så inget flyttades dit.
   /** 1 Hz: analysatorns bpm/konfidens. Var 5 s: nya kick-intervall ur ringen till ett 5 ms-histogram. */
   private learnSample(frame: { bpm?: number; bpmConfidence?: number } | null): void {
     const now = Date.now();
@@ -1177,7 +1131,6 @@ export class PiLightEngine {
       confMedian: r2(med(this._learnConf)),
       ringIntervalMs: Math.round(ringMs * 10) / 10, ringRegular: total ? r2(wn / total) : 0, ringN: total,
       ringPerBeat: ringMs > 0 && bpmMed > 0 ? r2((60000 / bpmMed) / ringMs) : 0,
-      octave2x: this._octBeatsTotal ? r2(this._octBeats / this._octBeatsTotal) : 0,   // andel slag dar oktavregeln presenterade 2x
     };
   }
   private learnReset(): void {
@@ -1211,7 +1164,7 @@ export class PiLightEngine {
   private pulseParams(): PulseShapeParams {
     const q = this._ppPar;
     q.riseMs = this._riseDyn; q.riseHoldK = this.cal.onsetRiseHoldK ?? 2.0; q.fadeMode = this.cal.fadeMode ?? 0; q.pulseIntervalMs = this._pulseIntervalMs;
-    q.shapeRel = this._shapeRel ?? 1; q.fadeEnergyCalm = this.cal.fadeEnergyCalm ?? 1.0; q.fadeEnergyIntense = this.cal.fadeEnergyIntense ?? 1.0;
+    q.shapeRel = 1; q.fadeEnergyCalm = 1; q.fadeEnergyIntense = 1;
     q.fadeTauMin = this.cal.fadeTauMin ?? 0.12; q.fadeTauMax = this.cal.fadeTauMax ?? 1.2; q.fadeIntervalK = this.cal.fadeIntervalK ?? 0.35;
     return q;
   }
@@ -1235,7 +1188,7 @@ export class PiLightEngine {
   private ppEnv(dt: number, amp: number): number { return pulseEnvelope(dt, amp, this.pulseParams()); }
   /** Amplitud för slag idx enligt samma regler som ramen (fireBase/accent/subdiv) — 0 = inget slag presenteras. */
   private ppAmpFor(idx: number): number {
-    return pulseAmpFor(idx, this._subdivLevel, this.cal.barAccent ?? 1, (getLatestFrame() as any)?.barShift ?? -1);
+    return pulseAmpFor(idx, 0, this.cal.barAccent ?? 1, (getLatestFrame() as any)?.barShift ?? -1);
   }
   /** Ticken (synk): pulsvärdet vid paketets visningsögonblick + look-ahead på slag ramen inte sett än. */
   private ppTick(): void {
@@ -1255,8 +1208,8 @@ export class PiLightEngine {
     this._ppOut = this._pp.valueAt(tDisp, this.pulseParams());
   }
   /** For /api/status: vad katalogen sa, hur det stamde med analysatorn, och om det driver gridet. */
-  get metaTempo(): { bpm: number; source: string; ratio: number; verdict: string; drives: boolean; tempoHint: number; tempoHintApplied: boolean } {
-    return { bpm: this._metaBpm, source: this._metaSource, ratio: this._metaRatio, verdict: this._metaVerdict, drives: this._metaDrives, tempoHint: this._tempoHintRatio, tempoHintApplied: this._tempoHintApplied };
+  get metaTempo(): { bpm: number; source: string; ratio: number; verdict: string; drives: boolean } {
+    return { bpm: this._metaBpm, source: this._metaSource, ratio: this._metaRatio, verdict: this._metaVerdict, drives: this._metaDrives };
   }
   setSongOffsetSaver(fn: ((artist: string, title: string, ms: number) => void) | null): void {
     this._songSaveOffset = fn;
@@ -1430,8 +1383,6 @@ export class PiLightEngine {
       try { this._learnSaver?.(this._songArtist, this._songTitle, this.learnSummary()); } catch { /* cachen far aldrig falla motorn */ }
     }
     this.learnReset();
-    this._octOn = false; this._octBeats = 0; this._octBeatsTotal = 0; this._octRingMs = 0; this._octPerBeat = 0; this._octReg = 0; this._octHint = 1;
-    this._tempoHintRatio = 1; this._tempoHintAnBpm = 0; this._tempoHintApplied = false;
     this._songBpm = 0;
     this._songEntry = null;
     this._metaBpm = 0; this._metaSource = ''; this._metaRatio = 0; this._metaVerdict = ''; this._metaDrives = false;
@@ -1531,7 +1482,7 @@ export class PiLightEngine {
   getBeatInfo(): {
     locked: boolean; bpm: number; confidence: number; phase: number;
     nextBeatMs: number; beatErr: number; gridPulses: number; leadMs: number; chainMs: number;
-    subdivLevel: number; octave: { on: boolean; hint: number; ringMs: number; perBeat: number; reg: number }; energySm: number; trust: number; shapeSm?: number; shapeSlow?: number; shapeRel: number;
+    subdivLevel: number; energySm: number; trust: number; shapeSm?: number;
     dropSrc: 'analyser' | 'bass'; coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; nycklar: Record<string, boolean>;} {
     const now = Date.now();
     const lead = this._leadDyn;
@@ -1543,14 +1494,11 @@ export class PiLightEngine {
       nextBeatMs: hasBeat(this._beat) ? nextBeatIn(this._beat, now, lead) : 0,
       beatErr: this._beatErr,
       gridPulses: this._gridPulseCount,
-      subdivLevel: this._subdivLevel,
-      octave: { on: this._octOn, hint: this._octHint, ringMs: Math.round(this._octRingMs), perBeat: Math.round(this._octPerBeat * 100) / 100, reg: Math.round(this._octReg * 100) / 100 },
+      subdivLevel: this._pulseIntervalMs > 0 && this._beat && this._pulseIntervalMs < 45000 / this._beat.bpm ? 1 : 0,
       trust: getLatestFrame()?.beatTrust ?? 0,   // analysatorns tillit (frame.beatTrust), samma tal som DMX-dirigenten laser
       effekt: this._dir.val.effekt as LotusEffektNamn, effektW: this._eff.effW, nycklar: this._dir.val.nycklar,
       energySm: this._eff.smoothed,
       shapeSm: this._eff.shapeSm,
-      shapeSlow: this._shapeSlow,
-      shapeRel: this._shapeRel,
       leadMs: lead,
       chainMs: this.cal.chainLatencyMs ?? 30,
       dropSrc: this._dropSourceActive,
@@ -2001,94 +1949,26 @@ export class PiLightEngine {
           const idx = beatIndex(this._beat, nowMs);
           const bpmNow = this._beat?.bpm ?? 0;
           const baseIntervalMs = bpmNow > 0 ? 60000 / bpmNow : 0;
-          const energySubdiv = (this.cal.energySubdiv ?? 0) > 0;
-          // GRINDEN MÅSTE VARA RELATIV: effektens smoothed är per-slag-enveloppen (faller
-          // mot noll MELLAN slagen) och shapeSm är för snabb → grinden växlade i takt
-          // med slagen (4–5 Hz fladder). Egen ~8 s-envelope normaliserad mot låtens
-          // EGEN topp (60 s minne) — en fast tröskel kan aldrig fungera eftersom
-          // shapeSlow-medianen flyttar sig med materialet (0.480 → 0.232).
-          const _shRaw = (this._eff.shapeSm ?? this._eff.smoothed);
-          const _aSlow = Math.min(1, (this.tickMs || 18) / 8000);
-          this._shapeSlow = this._shapeSlow == null ? _shRaw : this._shapeSlow + (_shRaw - this._shapeSlow) * _aSlow;
-          const _decay = (this.tickMs || 18) / 60000;
-          this._shapeSlowMax = this._shapeSlowMax == null ? this._shapeSlow
-            : Math.max(this._shapeSlow, this._shapeSlowMax - this._shapeSlowMax * _decay);
-          // Under 0.02 finns ingen meningsfull topp (tystnad) → 1, så vi INTE halverar på brus.
-          const energy = this._shapeSlowMax > 0.02 ? Math.min(1, this._shapeSlow / this._shapeSlowMax) : 1;
-          this._shapeRel = energy;
-          const current = this._subdivLevel;
-
+          // TAKTBESLUTEN ÄR BORTTAGNA (ägaren 11-30 "Starta"): tempots oktav, ettan och takten kommer från analysatorn (en källa).
+          // Borta: oktavregeln ur kick-ringen (beatOctaveRule, av på Pi:n), den lärda oktavledtråden per låt (parkerad sedan 09-20),
+          // energidelningen i halvslag (energySubdiv, trösklarna utom räckhåll) och halveringen. Kvar tills pulsen flyttar in i
+          // effekten: effektvalen pulser per slag (beatMultiplier, beatDoubleBelowBpm) och accent på ettan (barAccent).
+          const mult = this.cal.beatMultiplier ?? 1;
+          const dblBelow = this.cal.beatDoubleBelowBpm ?? 105;
+          const presentationDouble = mult >= 2 || (dblBelow > 0 && bpmNow > 0 && bpmNow < dblBelow);
           if (idx !== this._lastGridIdx) {
-            let next = current;
-            // HALVERINGSREGELN ÄR BORTTAGEN (ägaren 11-12, efter ladan: 'av, kan nog köra samma i lotus sen'): pulsen halveras inte
-            // längre i lugna partier eller vid högt tempo (reglerna slog i praktiken aldrig till). Kvar: den lärda oktavledtråden
-            // per låt (_octHint) och dubblingen (oktavregeln, långsamt tempo).
-            // OKTAVREGEL UR RINGEN (09-19, forsta regeln ur facit-lardatan): analysatorns fonster
-            // [80,160) viker oktaver, och pa "Ego" (Assergard) gav den 86/87 medan kick-ringen hade
-            // 174 ms-transienter x3,96 per gridslag med regelbundenhet 0,84 - och orat sa "for
-            // langsamt". Ovriga Assergard-latar: x3,3 reg 0,3-0,5 -> ingen dubbling. Regeln laser
-            // ringen en gang per slag (senaste 64 kickar ~18 s): ~4 regelbundna per slag vid grid
-            // < 100 BPM => presentera 2x (samma vag som energySubdiv). Hysteres + 10 s hallning.
-            let _octWants: number | null = null;
-            if (this.cal.beatOctaveRule !== false && bpmNow > 0) {
-              // (skrapjakten 10-18: ringen via getRecentKicksInto och facken i tva smala arrayer i insattningsordning - som Map:en forr)
-              const ks = this._scr.ks, kn = getRecentKicksInto(ks), bk = this._scr.obK, bc = this._scr.obC; let nb = 0; let n = 0;
-              for (let i = 1; i < kn; i++) { const dt = ks[i] - ks[i - 1]; if (dt > 40 && dt < 2000) { const b = Math.round(dt / 10) * 10; let j = 0; while (j < nb && bk[j] !== b) j++; if (j === nb) { bk[nb] = b; bc[nb] = 0; nb++; } bc[j] += 1; n++; } }
-              let mode = 0, modeN = 0; for (let j = 0; j < nb; j++) { const b = bk[j], c = bc[j]; if (c > modeN) { modeN = c; mode = b; } }
-              let ws = 0, wn = 0; for (let j = 0; j < nb; j++) { const b = bk[j], c = bc[j]; if (mode > 0 && Math.abs(b / mode - 1) <= 0.1) { ws += b * c; wn += c; } }
-              this._octRingMs = wn ? ws / wn : 0; this._octReg = n ? wn / n : 0;
-              this._octPerBeat = this._octRingMs > 0 ? baseIntervalMs / this._octRingMs : 0;
-              const pb = this._octPerBeat, rg = this._octReg;
-              const onCond = n >= 20 && bpmNow < 100 && pb >= 3.7 && pb <= 4.3 && rg >= 0.7;
-              const holdCond = n >= 12 && bpmNow < 105 && pb >= 3.4 && pb <= 4.6 && rg >= 0.5;
-              if (!this._octOn && onCond) { this._octOn = true; console.log(`[takt] oktavregel 2x PA: ring ${this._octRingMs.toFixed(0)} ms x${pb.toFixed(2)}/slag reg ${rg.toFixed(2)} (grid ${bpmNow.toFixed(1)})`); }
-              else if (this._octOn && !holdCond) { this._octOn = false; console.log(`[takt] oktavregel 2x AV: ring ${this._octRingMs.toFixed(0)} ms x${pb.toFixed(2)}/slag reg ${rg.toFixed(2)} (grid ${bpmNow.toFixed(1)})`); }
-              if (this._octOn) _octWants = 1;
-              this._octBeatsTotal++; if (this._octOn) this._octBeats++;
-            } else this._octOn = false;
-            // LARD LEDTRAD gar fore ringregeln: facit vid forra spelningen sa att analysatorn ligger en
-            // oktav under (2) eller over (0.5) pa just den har laten. Analysatorn ger fortfarande fas
-            // och tempo - bara presentationens oktav rattas, den kan analysatorn inte avgora sjalv.
-            if (this._octHint === 2) _octWants = 1; else if (this._octHint === 0.5) _octWants = -1;
-            if (_octWants !== null) next = _octWants;
-            else if (energySubdiv) {
-              if (current <= 0 && energy > (this.cal.subdivHiOn ?? 2)) next = 1;
-              else if (current === 1 && energy < (this.cal.subdivHiOff ?? 1.9)) next = 0;
-            }
-            else next = 0;
-            if (next !== current) {
-              const holdMs = this.cal.subdivMinHoldMs ?? 10000;
-              if (this._subdivChangedAt > 0 && Date.now() - this._subdivChangedAt < holdMs) next = current;
-              else this._subdivChangedAt = Date.now();
-            }
-            this._subdivLevel = next;
             this._lastGridIdx = idx;
-
-            const mult = this.cal.beatMultiplier ?? 1;
-            const dblBelow = this.cal.beatDoubleBelowBpm ?? 105;
-            const wantDbl = next !== -1 && (mult >= 2 || (dblBelow > 0 && bpmNow > 0 && bpmNow < dblBelow));
-            const doubled = next === 1 || wantDbl;
-            const fireBase = next !== -1 || ((((idx % 2) + 2) % 2) === 0);
             const accent = this.cal.barAccent ?? 1;
             const shift = frame?.barShift ?? -1;
-            const onOne = fireBase && accent > 1 && shift >= 0 && ((((idx + shift) % 4) + 4) % 4) === 0;
-            if (fireBase) {
-              const ampG = onOne ? Math.min(1, 0.45 * accent) : 0.45;
-              const tG = this._beat!.anchorMs + idx * baseIntervalMs - this._leadDyn;   // pulsstart = slaget − lead, exakt
-              if (PULSE_PREDICT) this.ppPush(idx, tG, ampG); else this.onsetTarget = ampG;
-              this._gridPulseCount++; this.notePulse(PULSE_PREDICT ? tG : Date.now());
-            }
-            const ppb = doubled ? 2 : (next === -1 ? 0.5 : 1);
-            this._pulseIntervalMs = baseIntervalMs > 0 ? baseIntervalMs / ppb : 0;
+            const onOne = accent > 1 && shift >= 0 && ((((idx + shift) % 4) + 4) % 4) === 0;
+            const ampG = onOne ? Math.min(1, 0.45 * accent) : 0.45;
+            const tG = this._beat!.anchorMs + idx * baseIntervalMs - this._leadDyn;   // pulsstart = slaget − lead, exakt
+            if (PULSE_PREDICT) this.ppPush(idx, tG, ampG); else this.onsetTarget = ampG;
+            this._gridPulseCount++; this.notePulse(PULSE_PREDICT ? tG : Date.now());
+            this._pulseIntervalMs = baseIntervalMs > 0 ? baseIntervalMs / (presentationDouble ? 2 : 1) : 0;
           }
 
           // 2× pulses land on the half-grid. They are extra pulses, never one-accented.
-          const presentationDouble = this._subdivLevel === 1 || (
-            this._subdivLevel !== -1 && (
-              (this.cal.beatMultiplier ?? 1) >= 2 ||
-              ((this.cal.beatDoubleBelowBpm ?? 105) > 0 && bpmNow > 0 && bpmNow < (this.cal.beatDoubleBelowBpm ?? 105))
-            )
-          );
           if (presentationDouble && bpmNow > 0) {
             const halfMs = 30000 / bpmNow;
             const idxH = beatIndex(this._beat, nowMs + halfMs);
