@@ -46,7 +46,7 @@ export async function sendPower(on: boolean): Promise<'sent' | 'no-device' | 'er
 }
 
 // ── Dimming gamma ──
-let dimmingGamma = 1.8;
+let dimmingGamma = 1.6;   // samma som DMX (ägaren 11-30: "sätt gamma 1,6 i lotus också")
 export function setDimmingGamma(v: number) {
   dimmingGamma = Math.max(1.0, Math.min(3.0, v));
   rebuildBrightnessLut();
