@@ -10,7 +10,7 @@ import { getLatestBands, getLatestFrame, type BandResult } from '../alsaMic.js';
 import { MIN_BEAT_CONFIDENCE } from '../audio-analyser/beatClock.js';
 import type { Frame } from '../audio-analyser/index.js';
 import { bleStats } from '../ble-driver/state.js';
-import type { LightCalibration, TickConstants } from '../piEngine.js';
+import type { LightCalibration, TickConstants } from '../installningar.js';
 import type { InputBlock } from './motor.js';
 
 export interface LotusInfo {

@@ -200,7 +200,7 @@ const BUILD_MS = 5000;   // ~4 takter i 120 BPM
 const BUILD_DIP = 0.45;  // hur djupt det sjunker vid start
 const BUILD_TOP = 0.35;  // hur högt det är precis före dropen
 
-/** Diagnostikfälten TV-formen skriver (piEngine:s DiagSnapshot). */
+/** Diagnostikfälten TV-formen skriver (DiagSnapshot i diagnostik.ts). */
 export interface EffektDiag { wlevel?: number; wdb?: number; wdbSlow?: number; anchorDb?: number }
 
 export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLjus> {

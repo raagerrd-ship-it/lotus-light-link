@@ -15,7 +15,7 @@
 import { sendToBLE, type WriteResult } from '../ble-driver/protocol.js';
 import { bleStats } from '../ble-driver/state.js';
 import { toNormalized } from '../heartbeat/heartbeat.js';
-import type { TickConstants } from '../piEngine.js';
+import type { TickConstants } from '../installningar.js';
 import type { OutputBlock } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { LotusLjus } from './effekt.js';
