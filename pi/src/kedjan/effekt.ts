@@ -64,7 +64,7 @@ export const heartbeatFallMs = (ljus: LotusLjus, info: LotusInfo): number => {
  *  partier syns utan flimmer). Ingen nivå per slag, förväntan eller drop ovanpå.
  *  11-11 SNABBT UPP (ägaren: "har det varit tyst och en punch kommer så syns inte det"): taket stiger över uppMs, faller som förut
  *  över slowMs. Mätt live: fönstret (shape) tillbaka på 0,5 s efter tystnad, ljuset på 90 % först efter 4,3-5,7 s. */
-export const ANDNING = { medelMs: 1000, golv: 0.55, uppMs: 200, slowMs: 2500, fasMs: 20 };
+export const ANDNING = { medelMs: 1000, golv: 0.45, uppMs: 200, slowMs: 2500, fasMs: 20 };
 export const effektAndning = (tak: number, djup: number, pn: number): number => tak * ((1 - djup) + djup * pn);
 /**
  * PULSEN I EFFEKTEN ANDNING (ägaren 11-30 "Starta"; förr gridpulsen i piEngine: band-ramens krok + ppTick/PulseTrack). Pulsen är en

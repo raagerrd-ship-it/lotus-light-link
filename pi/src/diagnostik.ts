@@ -90,7 +90,7 @@ export class Diagnostik {
     const envA = level > this.ampEnv ? envUp : envDown;
     this.ampEnv += envA * (level - this.ampEnv);
     const ampEnv = this.ampEnv;
-    const floorN = inf.tc.brightnessFloor / 100;
+    const floorN = out.golvPct / 100;
     diag.loudness = ampEnv;
     diag.ceiling = floorN + (1 - floorN) * ampEnv;
 

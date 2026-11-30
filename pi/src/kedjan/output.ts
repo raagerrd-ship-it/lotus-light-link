@@ -1,7 +1,9 @@
 /**
  * OUTPUT (lotus, ritningen 2026-11-29): ljuset (0..1) till lampan över BLE. Flyttat ordagrant ur piEngine.tickInner.
  * Ordningen:
- *   GOLV        toNormalized: golv..1 (cal.brightnessFloor) -> pct.
+ *   SLÄCKGRÄNSEN  toNormalized: lampans släckgräns..100 -> pct (ägaren 11-30: "output skall enbart ha lampans släckgräns inget annat
+ *               golv. så den mappas om rätt"). Släckgränsen = lägsta procent där en full färgkanal ger steg 1 av 255 genom drivrutinens
+ *               dimkurva (gamma 1,8 -> 5 %). TV-läget har kvar sitt golv här tills TV-effekten finns (cal.brightnessFloor i TV-kalibreringen).
  *   [SHOWEN]    krok till lotus-ramen (info.show): en inspelad låtshow ersätter pct (useRecording, av live). Hör inte till ritningen.
  *   [TV-FADE]   bara i TV-läget: egen upp/ner-tidskonstant på slutnivån (cal.tvFadeInMs/OutMs). Hör till TV-effekten men räknas på
  *               slutnivån efter showen, därför här.
@@ -14,6 +16,7 @@
  */
 import { sendToBLE, type WriteResult } from '../ble-driver/protocol.js';
 import { bleStats } from '../ble-driver/state.js';
+import { getDimmingGamma } from '../ble-driver/protocol.js';
 import { toNormalized } from '../heartbeat/heartbeat.js';
 import type { TickConstants } from '../installningar.js';
 import type { OutputBlock } from './motor.js';
@@ -41,6 +44,8 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
   lastSentPct = -1;
   // ── ut denna tick (för diagnostik, inspelning och emit i lotus-ramen) ──
   outN = 0;
+  /** Golvet denna tick (pct): lampans släckgräns, i TV-läget TV-golvet. */
+  golvPct = 0;
   pct = 0;
   isPunch = false;
   skickat: WriteResult | null = null;
@@ -66,8 +71,10 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
 
   steg(ljus: LotusLjus, info: LotusInfo): void {
     const cal = info.cal, tc = info.tc;
-    const floor = tc.brightnessFloor;
-    // ── GOLV ──
+    // ── SLÄCKGRÄNSEN (lampfysik): under den lyser lampan inte alls ──
+    const slack = Math.ceil(100 * Math.pow(1 / 255, 1 / getDimmingGamma()));
+    const floor = info.tv ? Math.max(slack, tc.brightnessFloor) : slack;
+    this.golvPct = floor;
     const outN = toNormalized(ljus.form, floor / 100);
     this.outN = outN;
     let pct = outN * 100;
@@ -88,7 +95,7 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
       if (pct < _p) { if (_f > 0) { const _g = _p * Math.exp(-_t / _f); if (pct < _g) pct = _g; } }
       else if (_r > 0) { const _c = 100 - (100 - _p) * Math.exp(-_t / _r); if (pct > _c) pct = _c; }
       this._fallPct = pct; }
-    // ── LAMPFYSIK: avrundning + golv ──
+    // ── LAMPFYSIK: avrundning + släckgränsen ──
     pct = (pct + 0.5) | 0;
     if (pct > 100) pct = 100;
     if (pct < floor) pct = floor;
