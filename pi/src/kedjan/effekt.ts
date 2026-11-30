@@ -216,6 +216,7 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   private _pbShape = 0;
   private _effCeil = 0;
   private _ceilMedel = 0;
+  private _nHi = -1; private _nLo = 0; private _nPn = 0;   // nivåns energipuls: kickarnas spann och pulsens fall
   /** Alltid 1 (ingen sektionsskala sedan 11-30), kvar för diagnostiken i show.ts. */
   readonly secScale = 1;
   dropIdx = 0;
@@ -457,13 +458,21 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     let tak = this._effCeil;
     if (this.dropBoost > 0) tak += this.dropBoost * (1 - tak);
     if (tak > 1) tak = 1; else if (tak < 0) tak = 0;
-    // NIVÅ (takten osäker = ren energi; ägaren 11-30 "är ok att den inte låser, men då fungerar inte nivå effekten" och "men skulle vi
-    // inte skippa heartbeat på båda effekterna?"): ljuset följer basens energi direkt (taket från golvet, utan medel), förväntan och
-    // dropen lyfter. Fallet är energins eget släpp (attack/release ovan), inte heartbeats 2,5 s - då syntes inget.
-    let energi = (ceil > ANDNING.golv ? (ceil - ANDNING.golv) / (1 - ANDNING.golv) : 0) * _build;
-    if (this.dropBoost > 0) energi += this.dropBoost * (1 - energi);
-    if (energi > 1) energi = 1; else if (energi < 0) energi = 0;
-    const form = w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w) * energi;
+    // NIVÅ (takten osäker = ren energi). Ägaren 11-30: "målet är ju att båda Andning och Nivå skall se så lika ut det bara går.
+    // Ljusstyrke mässigt och fadning". Nivå har därför andningens form (samma tak, samma djup); bara pulsen kommer från energin i stället
+    // för klockan: var basens energi ligger i kickarnas spann (topp/dal som följs på ANDNING.slowMs), med samma fall som andningens puls
+    // (fadeIntervalK × slaget ur analysatorns tempo, fadeTauMin..Max). Ingen heartbeat.
+    { const _kf = Math.exp(-tickMs / ANDNING.slowMs);
+      if (this._nHi < 0) { this._nHi = ceil; this._nLo = ceil; }
+      this._nHi = Math.max(ceil, this._nHi * _kf + ceil * (1 - _kf));
+      this._nLo = Math.min(ceil, this._nLo * _kf + ceil * (1 - _kf));
+      const _sp = this._nHi - this._nLo;
+      const _pn = _sp > 0.02 ? Math.min(1, Math.max(0, (ceil - this._nLo) / _sp)) : 0.5;
+      const _bpm = _f && _f.bpm > 40 ? _f.bpm : 128;
+      const _tauS = Math.max(cal.fadeTauMin ?? 0.12, Math.min(cal.fadeTauMax ?? 1.2, (cal.fadeIntervalK ?? 1.5) * 60 / _bpm));
+      this._nPn = Math.max(_pn, this._nPn * Math.exp(-tickMs / (_tauS * 1000))); }
+    const form = w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w) * effektAndning(tak, info.tc.beatDepth, this._nPn);
+    const energi = tak;
 
     // HEARTBEAT: båda effekterna hoppar över (nej-vägen); effekten styr nivån själv.
     const av = 1;
