@@ -27,7 +27,7 @@ POÄNG = 100 x summa vikt x relativ förbättring mot bas (varje rad klipps till
 SPÄRRAR (DISK): topp > 15 ms från bas; vredet verkar inte; fel i riggen; ändrade filer utanför src/kedjan/effekt.ts och
 src/installningar.ts.
 """
-import json, os, sys, glob, bisect, subprocess, statistics as st, argparse, hashlib, filecmp
+import json, os, sys, glob, bisect, subprocess, statistics as st, argparse, hashlib, filecmp, time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -184,9 +184,31 @@ def andrade(vdir, basdir):
             if not os.path.exists(os.path.join(vdir, 'src', rel)): ut.append(rel + ' (borttagen)')
     return ut
 
+LAS = os.path.join(PI, '.arena', '.domlas')
+
+def las_ta():
+    """En domare åt gången (bänken är delad): vänta på låset, ta bort ett lås äldre än 40 min."""
+    os.makedirs(os.path.dirname(LAS), exist_ok=True); sagt = False
+    while True:
+        try:
+            fd = os.open(LAS, os.O_CREAT | os.O_EXCL | os.O_WRONLY); os.write(fd, str(os.getpid()).encode()); os.close(fd); return
+        except FileExistsError:
+            try:
+                if time.time() - os.path.getmtime(LAS) > 2400: os.remove(LAS); continue
+            except FileNotFoundError: continue
+            if not sagt: print('väntar på domarlåset (en annan mätning kör)', flush=True); sagt = True
+            time.sleep(5)
+
 def main():
+    las_ta()
+    try: main2()
+    finally:
+        try: os.remove(LAS)
+        except FileNotFoundError: pass
+
+def main2():
     ap = argparse.ArgumentParser(); ap.add_argument('korning'); ap.add_argument('--mangd', default='ovning')
-    ap.add_argument('--bara', default=''); ap.add_argument('--jobb', type=int, default=4); ap.add_argument('--md', action='store_true')
+    ap.add_argument('--bara', default=''); ap.add_argument('--jobb', type=int, default=3); ap.add_argument('--md', action='store_true')
     a = ap.parse_args()
     K_ = os.path.abspath(a.korning); bas = os.path.join(K_, 'bas')
     ids = sorted(d for d in os.listdir(K_) if os.path.isdir(os.path.join(K_, d, 'src')))
