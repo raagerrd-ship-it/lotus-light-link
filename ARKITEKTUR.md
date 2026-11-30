@@ -44,6 +44,9 @@ INPUT ──> GRUNDANALYS ─┤        ┆                 ▼
 
 Ägaren 11-30: "så effekten skall köra fullt, sen heartbeat på output, så vi får med när låten går upp och ner i energi". I lotus bryr sig
 effekten bara om takt och energi, inte om vers eller refräng ("vi skulle ju inte bry oss om vers eller inte i lotus. bara takt och energi").
+Senare samma dag: lotus båda effekter hoppar över heartbeat och följer låtens energi själva (taket = energins medel, nivå = energin direkt),
+och heartbeat hör hemma i DMX ("jag tror heartbeat bäst hör hemma i DMX"). Output har bara lampans kalibrering: släckgränsen (ur
+dimkurvan), dimkurvan (gamma 1,6 i båda) och färgkurvan; inget annat golv ("output skall enbart ha lampans släckgräns inget annat golv").
 
 ## Samma filer i båda systemen
 
@@ -53,7 +56,7 @@ effekten bara om takt och energi, inte om vers eller refräng ("vi skulle ju int
 | Motorn (`kedjan/motor.ts`) | Effektlistan (lotus: nivå och andning; ladan: looks och effekter) |
 | Dirigenten (`kedjan/dirigent.ts`) | Output (lotus: en BLE-list; ladan: åtta DMX-lampor och rökmaskinen) |
 | Effektdelen (hur en effekt kopplas in) | Kalibreringen av hårdvaran |
-| Heartbeat (`kedjan/heartbeat.ts`) | |
+| | Heartbeat: bara ladan (`kedjan/heartbeat.ts`, energilagret). Ägaren 11-30: "jag tror heartbeat bäst hör hemma i DMX". Lotus effekter styr nivån själva och tar alltid nej-vägen; motorns plats för heartbeat finns kvar, så motorn är samma fil |
 
 ## Läget (2026-11-30)
 
