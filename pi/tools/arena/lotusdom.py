@@ -24,7 +24,8 @@ Domaren bygger (tools/arena/bygg.sh) det som saknar dist/, kör det som saknar u
 Hörs pulsen: basenergins sväng (topp - dal) i 2 s-fönstret >= 0,35 = hörs, < 0,20 = hörs inte (analysatorns bassEnergy).
 POÄNG = 100 x summa vikt x relativ förbättring mot bas (varje rad klipps till +-1):
   tak_korr 0,10  tak_spann 0,10  puls 0,20  tyst 0,15  hack 0,25  lika 0,20.
-SPÄRRAR (DISK): topp > 15 ms från bas; vredet verkar inte; fel i riggen; ändrade filer utanför src/kedjan/effekt.ts och
+SPÄRRAR (DISK): topp > 15 ms från bas; taket följer energin sämre än bas - 0,05 (tak_korr; inlagd 11-30 efter runda 1, ägaren:
+"jag är öppen för förslag, men takten och energin är ju ofta hand i hand, men inte alltid"); vredet verkar inte; fel i riggen; ändrade filer utanför src/kedjan/effekt.ts och
 src/installningar.ts.
 """
 import json, os, sys, glob, bisect, subprocess, statistics as st, argparse, hashlib, filecmp, time
@@ -200,6 +201,7 @@ def las_ta():
             time.sleep(5)
 
 def main():
+    if '--las' in sys.argv: return main2()
     las_ta()
     try: main2()
     finally:
@@ -209,16 +211,19 @@ def main():
 def main2():
     ap = argparse.ArgumentParser(); ap.add_argument('korning'); ap.add_argument('--mangd', default='ovning')
     ap.add_argument('--bara', default=''); ap.add_argument('--jobb', type=int, default=3); ap.add_argument('--md', action='store_true')
+    ap.add_argument('--las', action='store_true', help='bara läsa: ranka de varianter som har alla utdata, bygg och kör inget, inget lås')
     a = ap.parse_args()
     K_ = os.path.abspath(a.korning); bas = os.path.join(K_, 'bas')
     ids = sorted(d for d in os.listdir(K_) if os.path.isdir(os.path.join(K_, d, 'src')))
     if a.bara: ids = [i for i in ids if i in a.bara.split(',') or i == 'bas']
-    for i in ids:
+    if a.las:
+        ids = [i for i in ids if all(os.path.exists(j[4]) for j in jobs_for(os.path.join(K_, i), a.mangd))]
+    for i in ([] if a.las else list(ids)):
         v = os.path.join(K_, i)
         if not os.path.exists(os.path.join(v, 'dist', 'piEngine.js')):
             r = subprocess.run(['bash', os.path.join(HERE, 'bygg.sh'), v], capture_output=True, text=True)
             if r.returncode != 0: print('BYGGFEL', i, r.stdout[-300:], r.stderr[-300:]); ids.remove(i)
-    jobs = [j for i in ids for j in jobs_for(os.path.join(K_, i), a.mangd)]
+    jobs = [] if a.las else [j for i in ids for j in jobs_for(os.path.join(K_, i), a.mangd)]
     with ThreadPoolExecutor(a.jobb) as ex:
         for out, err in ex.map(run, jobs):
             if err: print('KÖRFEL', out, err)
@@ -236,6 +241,7 @@ def main2():
             d = max(-1.0, min(1.0, d)); rel[r] = d; poang += 100 * w * d
         disk = []
         if abs(rows['topp'] - B['topp']) > 15: disk.append(f"topp {rows['topp']:.0f} ms mot bas {B['topp']:.0f}")
+        if rows['tak_korr'] < B['tak_korr'] - 0.05: disk.append(f"taket följer energin {rows['tak_korr']:.3f} < bas {B['tak_korr']:.3f} - 0,05")
         if i != 'bas':
             hard, mjuk = pk[0.0], pk[1.0]
             if not (mjuk['fall'] <= 0.85 * hard['fall'] or mjuk['puls'] <= 0.85 * hard['puls']): disk.append('vredet verkar inte')
@@ -245,7 +251,7 @@ def main2():
         ut.append({'id': i, 'poang': round(poang, 2), 'disk': disk, 'rows': rows, 'rel': rel,
                    'knobs': {str(k): v for k, v in pk.items()}})
     ut.sort(key=lambda x: (bool(x['disk']), -x['poang']))
-    json.dump(ut, open(os.path.join(K_, f'ranking-{a.mangd}.json'), 'w', encoding='utf-8'), indent=1, ensure_ascii=False)
+    json.dump(ut, open(os.path.join(K_, f'ranking-{a.mangd}{"-alla" if a.las else ""}.json'), 'w', encoding='utf-8'), indent=1, ensure_ascii=False)
     hdr = '| id | poäng | tak_korr | tak_spann | puls | tyst | hack/s | lika | topp ms | medel | spärr |'
     L = [f'# Lotus-domaren, {a.mangd}', '', hdr, '|' + '---|' * 11]
     for x in ut:
@@ -256,7 +262,7 @@ def main2():
     for x in ut:
         L.append(f"- {x['id']}: " + ' / '.join(f"{v['fall']:.2f}, {v['puls']:.1f}" for v in x['knobs'].values()))
     md = '\n'.join(L) + '\n'
-    open(os.path.join(K_, f'ranking-{a.mangd}.md'), 'w', encoding='utf-8').write(md)
+    open(os.path.join(K_, f'ranking-{a.mangd}{"-alla" if a.las else ""}.md'), 'w', encoding='utf-8').write(md)
     print(md)
 
 if __name__ == '__main__':
