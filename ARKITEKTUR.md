@@ -37,10 +37,13 @@ INPUT ──> GRUNDANALYS ─┤        ┆                 ▼
 | **Input** | Ta in ljudet rått (mic eller linje) och lämna det till analysatorn | Förstärka, jämna ut eller tolka för ljusets skull |
 | **Analysatorn** | Ge all information om låten: nivå mot referens, bas, kick, tempo, klocka, etta, tillit, sektion, drop/minidrop, låtgräns, tystnad, låtminne | Forma ljus. Inga tal valda för hur ljuset ser ut (uttoning, spann, kurvor, hålltider för ögat). Ingen utjämning av signalen för ljusets skull |
 | **Dirigenten** | Välja effekt ur systemets effektlista med nyckelknippor (alla nycklar krävs, hålltid per nyckel), och läsa analysatorns information | Räkna egen låtinformation eller läsa effektens interna räknare |
-| **Effekten** | Forma ljuset: nivå, puls, uppgång, utjämning, färg och palett, rörelse. Säga om heartbeat ska användas (nej-vägen). Läsa snabb och långsam information | Mäta ljudet själv (rå mic-RMS, råspektrum) eller ha en egen klocka bredvid analysatorns |
-| **Heartbeat** | Tona ner efter effekten: upp direkt, ner högst med fallets tid. Fallets tid är systemets inställning | Ligga före effekten. Göra något när effekten valt nej-vägen |
+| **Effekten** | Forma ljuset på fullt: puls, rörelse, färg och palett. Lämna låtens energi separat till heartbeat. Säga om heartbeat ska användas (nej-vägen). Läsa snabb och långsam information | Mäta ljudet själv (rå mic-RMS, råspektrum) eller ha en egen klocka bredvid analysatorns |
+| **Heartbeat** | Lägga låtens energi (när låten går upp och ner) på effektens fulla ljus, efter effekten. Energin går upp direkt och ner högst med fallets tid, som är systemets inställning | Ligga före effekten. Göra något när effekten valt nej-vägen (då går effektens fulla ljus orört förbi) |
 | **Output** | Kalibrering mot hårdvaran: lampornas mappning, diodens gränser (tändpunkt, flimmer, minsta på-tid), rökmaskinens gränser (längsta puff, paus, uppvärmning), sändningen | Ljusform, färgval, sektionstak, ramp, TV-läge, beslut om när det ska röka |
 | **Motorn** | Köra blocken i ordning, i rätt takt, och föra svaren vidare | Räkna något på ljuset eller låten |
+
+Ägaren 11-30: "så effekten skall köra fullt, sen heartbeat på output, så vi får med när låten går upp och ner i energi". I lotus bryr sig
+effekten bara om takt och energi, inte om vers eller refräng ("vi skulle ju inte bry oss om vers eller inte i lotus. bara takt och energi").
 
 ## Samma filer i båda systemen
 
