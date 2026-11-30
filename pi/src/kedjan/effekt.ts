@@ -16,7 +16,7 @@
  *   6. EFFEKTERNA NIVA / ANDNING, övergången w glider mot dirigentens val. Ut: ljuset (0..1) och heartbeat (andel på).
  * PULSEN (SNABB, andningens egen sedan 11-30, se AndningPuls): en funktion av tiden ur analysatorns klocka plus effektens lead och form.
  *
- * HEARTBEAT PÅ/AV PER EFFEKT (ägaren: "effekten får stänga av den"): cal.heartbeatAndning / heartbeatNiva
+ * HEARTBEAT PÅ/AV PER EFFEKT (ägaren: "effekten får stänga av den"): andningen hoppar alltid över (11-30), nivå via cal.heartbeatNiva
  * (standard på). Ut-värdet heartbeat = 1 − (summan av vikterna för effekter med heartbeat av), alltså exakt 1 när alla är på.
  */
 import { ceilingFrom, pulseSplit, pulseEnvelope, pulseAmpFor, PULSE_NOMINAL, type PulseSplitOut, type PulseShapeParams } from '../heartbeat/heartbeat.js';
@@ -64,7 +64,7 @@ export const heartbeatFallMs = (ljus: LotusLjus, info: LotusInfo): number => {
  *  partier syns utan flimmer). Ingen nivå per slag, förväntan eller drop ovanpå.
  *  11-11 SNABBT UPP (ägaren: "har det varit tyst och en punch kommer så syns inte det"): taket stiger över uppMs, faller som förut
  *  över slowMs. Mätt live: fönstret (shape) tillbaka på 0,5 s efter tystnad, ljuset på 90 % först efter 4,3-5,7 s. */
-export const ANDNING = { uppMs: 200, slowMs: 2500, fasMs: 20 };
+export const ANDNING = { medelMs: 1000, golv: 0.55, uppMs: 200, slowMs: 2500, fasMs: 20 };
 export const effektAndning = (tak: number, djup: number, pn: number): number => tak * ((1 - djup) + djup * pn);
 /**
  * PULSEN I EFFEKTEN ANDNING (ägaren 11-30 "Starta"; förr gridpulsen i piEngine: band-ramens krok + ppTick/PulseTrack). Pulsen är en
@@ -215,6 +215,7 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   private readonly _psOut: PulseSplitOut = { p: 0, pn: 0, one: 0 };
   private _pbShape = 0;
   private _effCeil = 0;
+  private _ceilMedel = 0;
   /** Alltid 1 (ingen sektionsskala sedan 11-30), kvar för diagnostiken i show.ts. */
   readonly secScale = 1;
   dropIdx = 0;
@@ -440,17 +441,29 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     this.effW += (_mot - this.effW) * glid(tickMs, _mot ? cal.dirigentInMs : cal.dirigentUtMs);
     const w = this.effW < 0.001 ? 0 : this.effW;
     const pnEff = Math.min(1, puls / PULSE_NOMINAL);
-    // EFFEKTEN KÖR FULLT, HEARTBEAT LÄGGER PÅ ENERGIN (ägaren 11-30: "så effekten skall köra fullt, sen heartbeat på output, så vi
-    // får med när låten går upp och ner i energi"). form = effektens ljus utan låtens energi: andningens puls på fullt tak, nivå = fullt.
-    // energi = låtens energi (andningen: frasens tak, upp på uppMs och ner på slowMs; nivå: taket × förväntan, dropen lyfter mot 1).
-    { const _c = ceil; this._effCeil = this._effCeil <= 0 ? _c : this._effCeil + (_c - this._effCeil) * Math.min(1, tickMs / (_c > this._effCeil ? ANDNING.uppMs : ANDNING.slowMs)); }
-    const form = w * effektAndning(1, info.tc.beatDepth, pnEff) + (1 - w);
-    let energi = w * this._effCeil + (1 - w) * ceil * _build;
+    // ANDNING STYR NIVÅN SJÄLV OCH HOPPAR ÖVER HEARTBEAT (ägaren 11-30 i källaren: "den är lite fladdrig nu. Kanske bättre att
+    // effekten styr även nivån? och skippar heartbeat, som vi sa innan när den är låst"). Andning: frasens tak (upp på uppMs, ner på
+    // slowMs) × pulsen, nej-vägen förbi heartbeat. NIVÅ (ingen takt): fullt ljus, och heartbeat lägger på låtens energi (taket ×
+    // förväntan, dropen lyfter mot 1). Lotus bryr sig bara om takt och energi, inte om vers eller refräng.
+    // TAKET FÖLJER LÅTENS ENERGI (ägaren 11-30: "jag vill ju att taket skall följa låtens energi", "nu känns ljusets tak statiskt och
+    // bara takten läggs på"): basens energi slår med varje kick, så taket följer dess MEDEL (ANDNING.medelMs), inte toppen - en
+    // topphållning över 2,5 s stod nästan alltid högst upp. Medlet går upp på uppMs och ner högst på slowMs; förväntan och dropen
+    // lyfter som förut.
+    this._ceilMedel = this._ceilMedel <= 0 ? ceil : this._ceilMedel + (ceil - this._ceilMedel) * Math.min(1, tickMs / ANDNING.medelMs);
+    // SPRIDNINGEN: basens energi rör sig mest mellan ~0,5 och ~0,8; taket räknas från golvet (ANDNING.golv = släckt tak) så att
+    // låtens upp och ner syns i ljuset.
+    { const _g = ANDNING.golv, _m = this._ceilMedel > _g ? (this._ceilMedel - _g) / (1 - _g) : 0;
+      const _c = Math.max(0.001, _m * _build); this._effCeil = this._effCeil <= 0 ? _c : this._effCeil + (_c - this._effCeil) * Math.min(1, tickMs / (_c > this._effCeil ? ANDNING.uppMs : ANDNING.slowMs)); }
+    let tak = this._effCeil;
+    if (this.dropBoost > 0) tak += this.dropBoost * (1 - tak);
+    if (tak > 1) tak = 1; else if (tak < 0) tak = 0;
+    const form = w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w);
+    let energi = ceil * _build;
     if (this.dropBoost > 0) energi += this.dropBoost * (1 - energi);
     if (energi > 1) energi = 1; else if (energi < 0) energi = 0;
 
-    // HEARTBEAT PÅ/AV: andelen av ljuset som kommer från effekter med heartbeat av (0 när alla är på -> heartbeat exakt 1).
-    const av = (cal.heartbeatAndning === false ? w : 0) + (cal.heartbeatNiva === false ? 1 - w : 0);
+    // HEARTBEAT PÅ/AV: andningen (låst takt) hoppar alltid över heartbeat; nivå använder det (cal.heartbeatNiva false = av).
+    const av = w + (cal.heartbeatNiva === false ? 1 - w : 0);
     const ut = this.ut;
     ut.ljus.form = form; ut.ljus.energi = energi; ut.ljus.tyst = tyst; ut.ljus.takt = w;
     ut.heartbeat = 1 - av;

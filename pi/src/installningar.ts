@@ -185,7 +185,7 @@ export interface LightCalibration {
   fallMinMs: number; fallTopBpm: number; riseMinMs: number;
   /** HEARTBEAT PÅ/AV PER EFFEKT (ritningen 11-29, "effekten får stänga av den"): false = effektens ljus går förbi heartbeat
    *  ("Nej"-vägen, effektFallMs verkar inte). Standard på. */
-  heartbeatAndning: boolean; heartbeatNiva: boolean;
+  heartbeatNiva: boolean;
   /** Långsam automatisk centrering av dB-ankaret. */
   autoAnchor: number;
   autoAnchorSec: number;
@@ -264,7 +264,7 @@ const DEFAULT_CAL: LightCalibration = {
   effektFallMs: 0,           // effektens fall vid hogst 80 BPM (hjartslaget); av tills det trimmats in
   fallTopBpm: 120,           // tempot dar effektens fall natt 0 (= effekternas egna fall)
   fallMinMs: 0, riseMinMs: 0,   // outputs skydd mot strobe (konstanter); av
-  heartbeatAndning: true, heartbeatNiva: true,   // heartbeat efter effekten, på för alla (ritningen 11-29)
+  heartbeatNiva: true,   // heartbeat efter effekten för nivå (andningen hoppar alltid över, ägaren 11-30)
   autoAnchor: 1,
   autoAnchorSec: 60,
   anchorOffsetDb: 4.5,       // (p95−p50) + 0.08×windowDb, korrigerat mot uppmätt p50
@@ -287,7 +287,7 @@ const DROPPED_CAL_KEYS = [
   'lightScale', 'centerAdaptSeconds',
   'maxRisePerSec', 'maxFallPerSec', 'saturation',
   'peakBoost',
-  'refrangInMs', 'refrangUtMs', 'heartbeatRefrang',   // effekten REFRANG borttagen 11-29 (ägaren: nivå och andning, nycklar)
+  'refrangInMs', 'refrangUtMs', 'heartbeatRefrang', 'heartbeatAndning',   // effekten REFRANG borttagen 11-29 (ägaren: nivå och andning, nycklar)
   // TAKTBESLUTEN UR MOTORN 11-30 (tempots oktav, halvslag och ettan = analysatorns): oktavregeln, energidelningen och dess
   // energiberoende fade (neutral 1/1 på Pi:n).
   'beatOctaveRule', 'energySubdiv', 'subdivHiOn', 'subdivHiOff', 'subdivMinHoldMs', 'fadeEnergyCalm', 'fadeEnergyIntense',
