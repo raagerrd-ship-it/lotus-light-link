@@ -1,5 +1,26 @@
 # Modulerna och deras regler
 
+## Reglerna (ägaren 2026-11-30, gäller före allt annat i den här filen)
+
+Ritningen: `docs/kedjan/agarens-ritning-motor-20261129.jpg` i pi-dmx.
+
+1. **Input** tar in låten, rå.
+2. **Analysatorn** berättar om låten.
+3. **Dirigenten** väljer effekt.
+4. **Effekten** formar ljuset.
+5. **Heartbeat** tonar ner, om effekten vill det.
+6. **Output** anpassar bara till vad lamporna och rökmaskinen klarar.
+7. **Motorn** kör delarna i ordning.
+
+Ordningen: INPUT → GRUNDANALYS → SNABB → EFFEKT → HEARTBEAT (eller nej-vägen) → OUTPUT, och GRUNDANALYS → LÅNGSAM → DIRIGENT → EFFEKT.
+Effekten får läsa den långsamma informationen direkt. Blocken anropar aldrig varandra, utan motorn för svaren vidare.
+Analysatorn, motorn, dirigenten, effektdelen och heartbeat är samma filer i båda systemen. Det som skiljer är vilka effekter som
+finns, och input och output (hårdvaran). Output har bara kalibreringen: lampornas mappning och diodens gränser, och rökmaskinens
+gränser (längsta puff, paus, uppvärmning). Inga beslut och ingen ljusform ligger där.
+
+*Allt nedan är äldre (2026-09-23) och gäller bara där det inte strider mot reglerna ovan. Kedjebilden nedan, med heartbeat som
+sidoberäkning, är ersatt av ritningen.*
+
 *Ägarens krav 2026-09-23: "alla moduler har tydliga regler för vad de får göra och inte — då kan vi ha exakt samma moduler på vissa
 ställen, för två olika input och två olika output." Den här filen ligger identiskt i `lotus-light-link/ARKITEKTUR.md` och
 `dmx-control/pi-dmx/ARKITEKTUR.md`. Ändras den, ändras den på båda ställena.*
