@@ -1,0 +1,63 @@
+diff -ru src/installningar.ts .arena/stamning1/a2/src/installningar.ts
+--- src/installningar.ts	2026-11-30 16:57:49.071574100 +0100
++++ .arena/stamning1/a2/src/installningar.ts	2026-11-30 17:45:34.590131200 +0100
+@@ -197,6 +197,9 @@
+   /** FÄRG-TILT: hur mycket spektralbalansen får värma/kyla palett-färgen.
+    *  0 = ren palett, 0.25 = default mild. Påverkar ALDRIG brightness. */
+   colorSpectralTilt: number;
++  /** MJUKHETSVREDET (ägaren 11-30): 0 = hårdast (tydlig puls, snabbt fall), 1 = mjukast. Styr effektens utgångsfilter
++   *  (effekt.ts UTFILTER): fallets tidskonstant och hysteresen mot små vändningar. Standard 0,5. */
++  mjukhet: number;
+   [key: string]: any;
+ }
+ 
+@@ -270,6 +273,7 @@
+   shapeSmoothUpMs: 25,       // känsligaste ratten: 250 kväver allt, 15 → strobe, 0 → fladder
+   shapeSmoothDownMs: 150,
+   colorSpectralTilt: 0.25,
++  mjukhet: 0.5,              // mjukhetsvredet: 0 hårdast, 1 mjukast (effektens utgångsfilter)
+ };
+ 
+ 
+diff -ru src/kedjan/effekt.ts .arena/stamning1/a2/src/kedjan/effekt.ts
+--- src/kedjan/effekt.ts	2026-11-30 17:19:04.850046500 +0100
++++ .arena/stamning1/a2/src/kedjan/effekt.ts	2026-11-30 17:45:45.938316400 +0100
+@@ -471,7 +471,8 @@
+       const _bpm = _f && _f.bpm > 40 ? _f.bpm : 128;
+       const _tauS = Math.max(cal.fadeTauMin ?? 0.12, Math.min(cal.fadeTauMax ?? 1.2, (cal.fadeIntervalK ?? 1.5) * 60 / _bpm));
+       this._nPn = Math.max(_pn, this._nPn * Math.exp(-tickMs / (_tauS * 1000))); }
+-    const form = w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w) * effektAndning(tak, info.tc.beatDepth, this._nPn);
++    const form = this.utfilter(w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w) * effektAndning(tak, info.tc.beatDepth, this._nPn),
++                               tyst, cal, tickMs);
+     const energi = tak;
+ 
+     // HEARTBEAT: båda effekterna hoppar över (nej-vägen); effekten styr nivån själv.
+@@ -481,4 +482,28 @@
+     ut.heartbeat = 1 - av;
+     return ut;
+   }
++
++  // ── UTGÅNGSFILTRET (sist i effekten, ägaren 11-30: "'mjukhet' är viktigt så den inte fladdrar när den ändrar nivå.. Tex.
++  // 86,85,84,85,83,78,80,79,78,77.. utan jämn kurva men ändå i takt"). Effekternas form är orörd; filtret tar bara bort fladdret.
++  //   FALLET     uppgångar släpps igenom direkt (slagens topp ligger kvar), fall jämnas med tidskonstanten UTFILTER.fallMs × mjukhet.
++  //   SPÄRREN    riktningsmedveten hysteres: ljuset vänder aldrig för en liten vändning. Går det nedåt och formen vänder upp mindre än
++  //              hPct (lampans procent) står ljuset still; först när vändningen är större följer det, och då är varje sväng >= hPct.
++  //   Tystnad = släck direkt (filtret nollas).
++  private _fy = -1; private _fz = -1; private _fdir = 0;
++  private utfilter(x: number, tyst: boolean, cal: any, tickMs: number): number {
++    if (tyst || this._fy < 0 || !(x === x)) { this._fy = x; this._fz = x; this._fdir = 0; return x; }
++    const m = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5) || 0));
++    const tauF = UTFILTER.fallMs * m;
++    if (x >= this._fy || tauF <= 0) this._fy = x;
++    else this._fy += (x - this._fy) * (1 - Math.exp(-tickMs / tauF));
++    const y = this._fy, d = y - this._fz, h = (UTFILTER.hPct + UTFILTER.hMjukPct * m) / 95;
++    if (d !== 0) {
++      const sg = d > 0 ? 1 : -1;
++      if ((sg === this._fdir) || Math.abs(d) >= h) { this._fz = y; this._fdir = sg; }
++    }
++    return this._fz;
++  }
+ }
++
++/** Utgångsfiltrets tidskonstanter (mjukhetsvredet skalar dem): fallets EMA vid mjukhet 1, hysteresen i lampans procent. */
++export const UTFILTER = { fallMs: 240, hPct: 4.2, hMjukPct: 1.8 };

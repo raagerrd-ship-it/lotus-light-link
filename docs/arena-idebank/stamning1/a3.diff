@@ -1,0 +1,108 @@
+diff -ru src/installningar.ts .arena/stamning1/a3/src/installningar.ts
+--- src/installningar.ts	2026-11-30 16:57:49.071574100 +0100
++++ .arena/stamning1/a3/src/installningar.ts	2026-11-30 17:48:09.354363200 +0100
+@@ -193,6 +193,9 @@
+   lightRiseMs: number;
+   shapeSmoothUpMs: number;
+   shapeSmoothDownMs: number;
++  /** MJUKHETSVREDET (ägaren 11-30): 0 = hårdast (djup puls, snabbt fall) .. 1 = mjukast (grund puls, långsamt fall). Effekterna
++   *  andning och nivå läser det (kedjan/effekt.ts mjuk()). */
++  mjukhet: number;
+ 
+   /** FÄRG-TILT: hur mycket spektralbalansen får värma/kyla palett-färgen.
+    *  0 = ren palett, 0.25 = default mild. Påverkar ALDRIG brightness. */
+@@ -269,6 +272,7 @@
+   lightRiseMs: 0,
+   shapeSmoothUpMs: 25,       // känsligaste ratten: 250 kväver allt, 15 → strobe, 0 → fladder
+   shapeSmoothDownMs: 150,
++  mjukhet: 0.5,              // mjukhetsvredet 0..1 (ägaren 11-30), mitten = standard
+   colorSpectralTilt: 0.25,
+ };
+ 
+diff -ru src/kedjan/effekt.ts .arena/stamning1/a3/src/kedjan/effekt.ts
+--- src/kedjan/effekt.ts	2026-11-30 17:19:04.850046500 +0100
++++ .arena/stamning1/a3/src/kedjan/effekt.ts	2026-11-30 17:48:46.224996900 +0100
+@@ -67,6 +67,24 @@
+ export const ANDNING = { medelMs: 1000, golv: 0.45, uppMs: 200, slowMs: 2500, fasMs: 20 };
+ export const effektAndning = (tak: number, djup: number, pn: number): number => tak * ((1 - djup) + djup * pn);
+ /**
++ * MJUKHETSVREDET (cal.mjukhet 0..1, ägaren 11-30: "ett vred för att öka minska 'mjukheten'", "behövs inte då den skall ju styras av
++ * [vredet]"): vredet styr pulsens FALL och DJUP i båda effekterna. Fallets tidskonstant = fallK × slaget, fallK = fallK0 × fallBas^m
++ * (0,45 / 0,9 / 1,8 slag vid 0 / 0,5 / 1); djupet = beatDepth × (djup0 − djupLutning × m), högst djupMax.
++ */
++export const MJUK = { fallK0: 0.45, fallBas: 4, djup0: 1.1, djupLutning: 0.3, djupMax: 0.95 };
++export const mjukhet = (cal: { mjukhet?: number }): number => { const m = +(cal.mjukhet ?? 0.5); return m > 0 ? (m < 1 ? m : 1) : 0; };
++export const mjukFallK = (cal: { mjukhet?: number }): number => MJUK.fallK0 * Math.pow(MJUK.fallBas, mjukhet(cal));
++export const mjukDjup = (cal: { mjukhet?: number }, beatDepth: number): number =>
++  Math.min(MJUK.djupMax, beatDepth * (MJUK.djup0 - MJUK.djupLutning * mjukhet(cal)));
++/**
++ * HÖRS PULSEN (ägaren 11-30: "hörs ingen puls vill jag inte se en puls men den skall ju fortfarande 'räkna' i bakgrunden"): hur tydligt
++ * pulsen hörs mäts ur analysatorns ram - basenergins sväng (topp − dal av frame.bassEnergy) över de senaste fonsterMs (facken à
++ * fackMs). Svängen under tyst = hörs inte, över hors = hörs fullt, mjukt (smoothstep) emellan; graden glider (uppMs/nerMs) så pulsen
++ * tonar in och ut i stället för att slå av. Pulsen räknas alltid: det som syns är hors × pulsen + (1 − hors) × pulsens medel
++ * (bakgrundMs), så ljusets nivå står still när pulsen tonar bort.
++ */
++export const HORS = { fackMs: 250, fack: 3, tyst: 0.15, hors: 0.30, uppMs: 400, nerMs: 200, bakgrundMs: 1500 };
++/**
+  * PULSEN I EFFEKTEN ANDNING (ägaren 11-30 "Starta"; förr gridpulsen i piEngine: band-ramens krok + ppTick/PulseTrack). Pulsen är en
+  * FUNKTION AV TIDEN: varje tick räknas den för paketets visningsögonblick (info.visasMs) ur analysatorns klocka (frame.bpm och
+  * frame.beatPhaseMs = slagens tid och intervall) - ingen trigger från band-ramen, inget eget slagindex, ingen egen klocka.
+@@ -123,7 +141,7 @@
+     if (tyst) { this.nollstall(); return 0; }
+     const p = this.p;
+     p.riseMs = this.riseMs; p.riseHoldK = cal.onsetRiseHoldK ?? 2.0; p.fadeMode = cal.fadeMode ?? 0;
+-    p.fadeTauMin = cal.fadeTauMin ?? 0.12; p.fadeTauMax = cal.fadeTauMax ?? 1.2; p.fadeIntervalK = cal.fadeIntervalK ?? 0.35;
++    p.fadeTauMin = cal.fadeTauMin ?? 0.12; p.fadeTauMax = cal.fadeTauMax ?? 1.2; p.fadeIntervalK = mjukFallK(cal);
+     const t = info.visasMs;
+     if (!takt) {
+       this.harTakt = false;
+@@ -217,6 +235,13 @@
+   private _effCeil = 0;
+   private _ceilMedel = 0;
+   private _nHi = -1; private _nLo = 0; private _nPn = 0;   // nivåns energipuls: kickarnas spann och pulsens fall
++  // ── hörs pulsen (HORS): basenergins topp/dal per fack, graden och pulsens medel ──
++  private readonly _hMax = new Float64Array(HORS.fack).fill(-1);
++  private readonly _hMin = new Float64Array(HORS.fack).fill(2);
++  private _hFack = 0; private _hFackMs = 0;
++  /** Hur tydligt pulsen hörs 0..1 (utjämnad), diagnostik. */
++  hors = 1;
++  private _pnBg = -1;
+   /** Alltid 1 (ingen sektionsskala sedan 11-30), kvar för diagnostiken i show.ts. */
+   readonly secScale = 1;
+   dropIdx = 0;
+@@ -441,7 +466,6 @@
+     const _mot = val.effekt === 'niva' ? 0 : 1;
+     this.effW += (_mot - this.effW) * glid(tickMs, _mot ? cal.dirigentInMs : cal.dirigentUtMs);
+     const w = this.effW < 0.001 ? 0 : this.effW;
+-    const pnEff = Math.min(1, puls / PULSE_NOMINAL);
+     // ANDNING STYR NIVÅN SJÄLV OCH HOPPAR ÖVER HEARTBEAT (ägaren 11-30 i källaren: "den är lite fladdrig nu. Kanske bättre att
+     // effekten styr även nivån? och skippar heartbeat, som vi sa innan när den är låst"). Andning: frasens tak (upp på uppMs, ner på
+     // slowMs) × pulsen, nej-vägen förbi heartbeat. NIVÅ (ingen takt): fullt ljus, och heartbeat lägger på låtens energi (taket ×
+@@ -469,9 +493,25 @@
+       const _sp = this._nHi - this._nLo;
+       const _pn = _sp > 0.02 ? Math.min(1, Math.max(0, (ceil - this._nLo) / _sp)) : 0.5;
+       const _bpm = _f && _f.bpm > 40 ? _f.bpm : 128;
+-      const _tauS = Math.max(cal.fadeTauMin ?? 0.12, Math.min(cal.fadeTauMax ?? 1.2, (cal.fadeIntervalK ?? 1.5) * 60 / _bpm));
++      const _tauS = Math.max(cal.fadeTauMin ?? 0.12, Math.min(cal.fadeTauMax ?? 1.2, mjukFallK(cal) * 60 / _bpm));
+       this._nPn = Math.max(_pn, this._nPn * Math.exp(-tickMs / (_tauS * 1000))); }
+-    const form = w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w) * effektAndning(tak, info.tc.beatDepth, this._nPn);
++    // HÖRS PULSEN: basenergins sväng över de senaste facken -> graden (se HORS).
++    { const be = _f ? _f.bassEnergy : 0, i0 = this._hFack;
++      if (be > this._hMax[i0]) this._hMax[i0] = be;
++      if (be < this._hMin[i0]) this._hMin[i0] = be;
++      this._hFackMs += tickMs;
++      if (this._hFackMs >= HORS.fackMs) { this._hFackMs -= HORS.fackMs; this._hFack = (i0 + 1) % HORS.fack; this._hMax[this._hFack] = -1; this._hMin[this._hFack] = 2; }
++      let hi = -1, lo = 2;
++      for (let i = 0; i < HORS.fack; i++) { if (this._hMax[i] > hi) hi = this._hMax[i]; if (this._hMin[i] < lo) lo = this._hMin[i]; }
++      const x = hi >= lo ? Math.min(1, Math.max(0, (hi - lo - HORS.tyst) / (HORS.hors - HORS.tyst))) : 0;
++      const h = tyst ? 0 : x * x * (3 - 2 * x);
++      this.hors += (h - this.hors) * Math.min(1, tickMs / (h < this.hors ? HORS.nerMs : HORS.uppMs)); }
++    // PULSEN (andningens ur klockan, nivåns ur energin, normerad så att toppen når 1) och dess medel i bakgrunden.
++    const pnA = Math.min(1, puls / (PULSE_NOMINAL * (1 - Math.exp(-(cal.onsetRiseHoldK ?? 2)))));
++    const pnUt = w * pnA + (1 - w) * this._nPn;
++    this._pnBg = this._pnBg < 0 ? pnUt : this._pnBg + (pnUt - this._pnBg) * Math.min(1, tickMs / HORS.bakgrundMs);
++    const pnSyns = this.hors * pnUt + (1 - this.hors) * this._pnBg;
++    const form = effektAndning(tak, mjukDjup(cal, info.tc.beatDepth), pnSyns);
+     const energi = tak;
+ 
+     // HEARTBEAT: båda effekterna hoppar över (nej-vägen); effekten styr nivån själv.

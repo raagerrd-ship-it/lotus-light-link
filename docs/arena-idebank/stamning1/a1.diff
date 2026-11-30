@@ -1,0 +1,179 @@
+diff -ru src/installningar.ts .arena/stamning1/a1/src/installningar.ts
+--- src/installningar.ts	2026-11-30 16:57:49.071574100 +0100
++++ .arena/stamning1/a1/src/installningar.ts	2026-11-30 17:58:37.102646600 +0100
+@@ -197,6 +197,9 @@
+   /** FÄRG-TILT: hur mycket spektralbalansen får värma/kyla palett-färgen.
+    *  0 = ren palett, 0.25 = default mild. Påverkar ALDRIG brightness. */
+   colorSpectralTilt: number;
++  /** MJUKHETSVREDET (ägaren 11-30): 0 = hårdast (djup puls, snabbt fall till nästa slag), 1 = mjukast (grund puls, långsamt fall).
++   *  Styr slagens envelope i effekten (djupet och fallets form), båda effekterna. */
++  mjukhet: number;
+   [key: string]: any;
+ }
+ 
+@@ -270,6 +273,7 @@
+   shapeSmoothUpMs: 25,       // känsligaste ratten: 250 kväver allt, 15 → strobe, 0 → fladder
+   shapeSmoothDownMs: 150,
+   colorSpectralTilt: 0.25,
++  mjukhet: 0.5,              // mjukhetsvredet (11-30): 0 hård puls, 1 mjukast
+ };
+ 
+ 
+diff -ru src/kedjan/effekt.ts .arena/stamning1/a1/src/kedjan/effekt.ts
+--- src/kedjan/effekt.ts	2026-11-30 17:19:04.850046500 +0100
++++ .arena/stamning1/a1/src/kedjan/effekt.ts	2026-11-30 18:00:14.836642400 +0100
+@@ -160,6 +160,50 @@
+   }
+ }
+ 
++/**
++ * STÄMNINGSLJUSET (arenan stämning1, ägaren 11-30): "ljuset ligger på en nivå som följer ljudets energi, ... och varje slag lägger en
++ * topp ovanpå som stiger snabbt och faller lite långsammare", "jämn kurva men ändå i takt", "hörs ingen puls vill jag inte se en puls".
++ * Ljuset är EN ENVELOPE PER SLAG (SlagEnvelope), lika för andning (klockans slag) och nivå (energins kickar):
++ *   STIG   från ljuset just nu till slagets topp över H (= riseHoldK × andningens stigtid, toppen där den alltid legat)
++ *   FALL   från toppen mot slagets bas med exp(−fall × u), u = 0..1 fram till nästa slag (vredet: fallHard..fallMjuk)
++ *   TAKET  låses när slaget börjar: topp = bas + tak × djup × hörbarhet, bas = tak × (1 − djup) + tak × djup × mitt × (1 − hörbarhet).
++ *          Taket kan alltså bara ändras i stigningen (upp) eller i fallet (ner): varje slag är en jämn kurva utan små vändningar.
++ *   TYST   hörs ingen puls (hörbarhet 0) står ljuset på pulsens mittnivå och följer bara taket; slagen räknas ändå i bakgrunden.
++ *          En puls som skulle bli under minPct procent visas inte (den blir bara fladder).
++ * Vredet cal.mjukhet (0..1) glider djupet djupHard..djupMjuk och fallet fallHard..fallMjuk.
++ */
++export const STAMNING = {
++  takMs: 400, horMs: 1500, horLo: 0.20, horHi: 0.35, mitt: 0.35, minPct: 4, toppMs: 15, kickSteg: 0.25,
++  djupHard: 0.75, djupMjuk: 0.5, fallHard: 3.5, fallMjuk: 1.2,
++};
++const STIG_NORM = 1 - Math.exp(-2);
++export class SlagEnvelope {
++  /** Slagets start (visningstid, ms), NaN = inget slag än. */
++  start = NaN;
++  /** Ljuset denna tick (0..1). */
++  L = 0;
++  private per = 469; private H = 96; private L0 = 0; private bas = 0; private topp = 0;
++  nollstall(): void { this.start = NaN; this.L = 0; }
++  /** Nytt slag vid t: tak, djup och hörbarhet låses för hela slaget. */
++  slag(t: number, per: number, H: number, tak: number, djup: number, hor: number, fall: number): void {
++    this.start = t; this.per = per; this.H = Math.max(1, H); this.L0 = this.L;
++    let A = tak * djup * hor;
++    this.bas = tak * (1 - djup) + tak * djup * STAMNING.mitt * (1 - hor);
++    // 95 = lampans procent ovanför släckgränsen (output.ts): en puls under minPct procent blir bara fladder.
++    if (A * 95 * (1 - Math.exp(-fall)) < STAMNING.minPct) { this.bas += A * STAMNING.mitt; A = 0; }
++    this.topp = this.bas + A;
++  }
++  varde(t: number, fall: number): number {
++    if (!(this.start === this.start)) return this.L;
++    const dt = t - this.start;
++    if (dt < 0) return this.L;
++    this.L = dt < this.H
++      ? this.L0 + (this.topp - this.L0) * (1 - Math.exp(-2 * dt / this.H)) / STIG_NORM
++      : this.bas + (this.topp - this.bas) * Math.exp(-fall * (dt - this.H) / Math.max(1, this.per - this.H));
++    return this.L;
++  }
++}
++
+ /** INGEN SKILLNAD MELLAN LÅTENS DELAR (ägaren 11-30 i källaren: "i källaren behöver effekten inte köra refräng" och "i refräng kom
+  *  dynamik, så kör bara den i effekten"): effekten beter sig alltid som i refrängen, och lotus
+  *  bryr sig bara om takt och energi ("vi skulle ju inte bry oss om vers eller inte i lotus"). Energin = frame.bassEnergy och bärs av
+@@ -214,9 +258,18 @@
+   // ── taket och effekterna ──
+   private readonly _psOut: PulseSplitOut = { p: 0, pn: 0, one: 0 };
+   private _pbShape = 0;
+-  private _effCeil = 0;
+   private _ceilMedel = 0;
+-  private _nHi = -1; private _nLo = 0; private _nPn = 0;   // nivåns energipuls: kickarnas spann och pulsens fall
++  /** Slagens envelope: andningens (klockans slag) och nivåns (energins kickar). */
++  readonly envA = new SlagEnvelope(); readonly envN = new SlagEnvelope();
++  private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469;   // nivåns kickar: dalen sedan förra kicken, dess tid, intervallet
++  private readonly _hT = new Float64Array(256); private readonly _hE = new Float64Array(256); private _hPos = 0;   // basenergin, horMs bakåt
++  /** Basenergins sväng (topp - dal) över STAMNING.horMs, mappad horLo..horHi -> 0..1. */
++  private horbarhet(t: number, e: number): number {
++    this._hT[this._hPos] = t; this._hE[this._hPos] = e; this._hPos = (this._hPos + 1) & 255;
++    let hi = e, lo = e;
++    for (let i = 0; i < 256; i++) { if (this._hT[i] > 0 && this._hT[i] >= t - STAMNING.horMs && this._hT[i] <= t) { const v = this._hE[i]; if (v > hi) hi = v; if (v < lo) lo = v; } }
++    return Math.max(0, Math.min(1, (hi - lo - STAMNING.horLo) / (STAMNING.horHi - STAMNING.horLo)));
++  }
+   /** Alltid 1 (ingen sektionsskala sedan 11-30), kvar för diagnostiken i show.ts. */
+   readonly secScale = 1;
+   dropIdx = 0;
+@@ -238,7 +291,7 @@
+   }
+ 
+   /** Ny session (play/anslutning): formen och pulsen börjar om. TV-ankaret behålls (09-21). */
+-  nollstallSession(): void { this.puls.nollstall(); this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
++  nollstallSession(): void { this.puls.nollstall(); this.envA.nollstall(); this.envN.nollstall(); this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
+   /** Ny tickperiod/initiering (initOnsetBuffer). */
+   nollstallForm(): void { this._wlevelSm = undefined; this._bassSm = undefined; this._wdbSlow = undefined; this.shapeSm = undefined; }
+   sanera(): void {
+@@ -441,37 +494,50 @@
+     const _mot = val.effekt === 'niva' ? 0 : 1;
+     this.effW += (_mot - this.effW) * glid(tickMs, _mot ? cal.dirigentInMs : cal.dirigentUtMs);
+     const w = this.effW < 0.001 ? 0 : this.effW;
+-    const pnEff = Math.min(1, puls / PULSE_NOMINAL);
+     // ANDNING STYR NIVÅN SJÄLV OCH HOPPAR ÖVER HEARTBEAT (ägaren 11-30 i källaren: "den är lite fladdrig nu. Kanske bättre att
+     // effekten styr även nivån? och skippar heartbeat, som vi sa innan när den är låst"). Andning: frasens tak (upp på uppMs, ner på
+     // slowMs) × pulsen, nej-vägen förbi heartbeat. NIVÅ (ingen takt): fullt ljus, och heartbeat lägger på låtens energi (taket ×
+     // förväntan, dropen lyfter mot 1). Lotus bryr sig bara om takt och energi, inte om vers eller refräng.
+     // TAKET FÖLJER LÅTENS ENERGI (ägaren 11-30: "jag vill ju att taket skall följa låtens energi", "nu känns ljusets tak statiskt och
+-    // bara takten läggs på"): basens energi slår med varje kick, så taket följer dess MEDEL (ANDNING.medelMs), inte toppen - en
+-    // topphållning över 2,5 s stod nästan alltid högst upp. Medlet går upp på uppMs och ner högst på slowMs; förväntan och dropen
+-    // lyfter som förut.
+-    this._ceilMedel = this._ceilMedel <= 0 ? ceil : this._ceilMedel + (ceil - this._ceilMedel) * Math.min(1, tickMs / ANDNING.medelMs);
+-    // SPRIDNINGEN: basens energi rör sig mest mellan ~0,5 och ~0,8; taket räknas från golvet (ANDNING.golv = släckt tak) så att
+-    // låtens upp och ner syns i ljuset.
++    // bara takten läggs på"): basens energi slår med varje kick, så taket följer dess MEDEL över STAMNING.takMs, räknat från golvet
++    // (ANDNING.golv = släckt tak) så att låtens upp och ner syns. Ingen egen glidning upp/ner: taket LÅSES per slag i envelopen
++    // (SlagEnvelope) och ändras bara i takt med den, så det kan inte fladdra mellan slagen. Förväntan och dropen lyfter som förut.
++    this._ceilMedel = this._ceilMedel <= 0 ? ceil : this._ceilMedel + (ceil - this._ceilMedel) * Math.min(1, tickMs / STAMNING.takMs);
++    let tak: number;
+     { const _g = ANDNING.golv, _m = this._ceilMedel > _g ? (this._ceilMedel - _g) / (1 - _g) : 0;
+-      const _c = Math.max(0.001, _m * _build); this._effCeil = this._effCeil <= 0 ? _c : this._effCeil + (_c - this._effCeil) * Math.min(1, tickMs / (_c > this._effCeil ? ANDNING.uppMs : ANDNING.slowMs)); }
+-    let tak = this._effCeil;
++      tak = Math.max(0.001, _m * _build); }
+     if (this.dropBoost > 0) tak += this.dropBoost * (1 - tak);
+     if (tak > 1) tak = 1; else if (tak < 0) tak = 0;
+-    // NIVÅ (takten osäker = ren energi). Ägaren 11-30: "målet är ju att båda Andning och Nivå skall se så lika ut det bara går.
+-    // Ljusstyrke mässigt och fadning". Nivå har därför andningens form (samma tak, samma djup); bara pulsen kommer från energin i stället
+-    // för klockan: var basens energi ligger i kickarnas spann (topp/dal som följs på ANDNING.slowMs), med samma fall som andningens puls
+-    // (fadeIntervalK × slaget ur analysatorns tempo, fadeTauMin..Max). Ingen heartbeat.
+-    { const _kf = Math.exp(-tickMs / ANDNING.slowMs);
+-      if (this._nHi < 0) { this._nHi = ceil; this._nLo = ceil; }
+-      this._nHi = Math.max(ceil, this._nHi * _kf + ceil * (1 - _kf));
+-      this._nLo = Math.min(ceil, this._nLo * _kf + ceil * (1 - _kf));
+-      const _sp = this._nHi - this._nLo;
+-      const _pn = _sp > 0.02 ? Math.min(1, Math.max(0, (ceil - this._nLo) / _sp)) : 0.5;
+-      const _bpm = _f && _f.bpm > 40 ? _f.bpm : 128;
+-      const _tauS = Math.max(cal.fadeTauMin ?? 0.12, Math.min(cal.fadeTauMax ?? 1.2, (cal.fadeIntervalK ?? 1.5) * 60 / _bpm));
+-      this._nPn = Math.max(_pn, this._nPn * Math.exp(-tickMs / (_tauS * 1000))); }
+-    const form = w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w) * effektAndning(tak, info.tc.beatDepth, this._nPn);
++    // HÖRS PULSEN (ägaren: "hörs ingen puls vill jag inte se en puls men den skall ju fortfarande 'räkna' i bakgrunden"): basenergins
++    // sväng (topp - dal) över STAMNING.horMs; under horLo syns ingen puls, över horHi full puls. Envelopen räknar slagen ändå.
++    const hor0 = this.horbarhet(info.visasMs, _f ? _f.bassEnergy : 0), hor = tyst ? 0 : hor0;
++    // VREDET (cal.mjukhet 0..1): djupet och fallets form, samma för båda effekterna.
++    const mj = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5)));
++    const djup = STAMNING.djupHard + (STAMNING.djupMjuk - STAMNING.djupHard) * mj;
++    const kk = STAMNING.fallHard + (STAMNING.fallMjuk - STAMNING.fallHard) * mj;
++    const t = info.visasMs;
++    // Slagets tider ur andningens puls (fade in och lead ur tempot, oförändrade) - toppen landar där den alltid gjort.
++    const per = info.bpm > 40 ? 60000 / info.bpm : this._kIntervall;
++    const H = this.puls.riseMs * (cal.onsetRiseHoldK ?? 2.0);
++    // ANDNING: ett slag per klockslag (analysatorns klocka, ANDNING.fasMs som förut). Utan takt: tysta slag i bakgrunden.
++    if (info.takt && _f && !tyst) {
++      const ankare = _f.beatPhaseMs - ANDNING.fasMs, lead = this.puls.leadMs - STAMNING.toppMs;
++      const sk = ankare + Math.floor((t + lead - ankare) / per) * per - lead;
++      if (!(this.envA.start === this.envA.start) || sk - this.envA.start > per / 2) this.envA.slag(sk, per, H, tak, djup, hor, kk);
++    } else if (!(this.envA.start === this.envA.start) || t - this.envA.start > per) this.envA.slag(t, per, H, tak, djup, 0, kk);
++    const La = this.envA.varde(t, kk);
++    // NIVÅ (takten osäker): SAMMA envelope, bara slaget kommer från basenergins kickar (ett språng över STAMNING.kickSteg från dalen
++    // sedan förra kicken). Ägaren: "målet är ju att båda Andning och Nivå skall se så lika ut det bara går. Ljusstyrke mässigt och fadning".
++    { const raw = _f ? _f.bassEnergy : 0;
++      if (raw < this._kLo) this._kLo = raw;
++      if (!tyst && raw - this._kLo > STAMNING.kickSteg && t - this._kSen > 0.6 * per) {
++        const d = t - this._kSen; if (d > 0 && d < 2000) this._kIntervall += 0.2 * (d - this._kIntervall);
++        this._kSen = t; this._kLo = raw;
++        this.envN.slag(t, per, H, tak, djup, hor, kk);
++      } else if (!(this.envN.start === this.envN.start) || t - this.envN.start > 1.5 * per) this.envN.slag(t, per, H, tak, djup, 0, kk);
++    }
++    const Ln = this.envN.varde(t, kk);
++    const form = w * La + (1 - w) * Ln;
+     const energi = tak;
+ 
+     // HEARTBEAT: båda effekterna hoppar över (nej-vägen); effekten styr nivån själv.
