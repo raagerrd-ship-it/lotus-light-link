@@ -170,11 +170,15 @@ export class AndningPuls {
  *          Taket kan alltså bara ändras i stigningen (upp) eller i fallet (ner): varje slag är en jämn kurva utan små vändningar.
  *   TYST   hörs ingen puls (hörbarhet 0) står ljuset på pulsens mittnivå och följer bara taket; slagen räknas ändå i bakgrunden.
  *          En puls som skulle bli under minPct procent visas inte (den blir bara fladder).
- * Vredet cal.mjukhet (0..1) glider djupet djupHard..djupMjuk och fallet fallHard..fallMjuk.
+ * Vredet cal.mjukhet (0..1) glider djupet djupHard..djupMjuk och fallet fallHard..fallMjuk upp till 0,5 = BRYGGKVÄLL (j4, standard).
+ * Över 0,5 glider det mot LUGN KVÄLL vid 1 (ägaren 11-30: "detta läget är mer för bryggkväll. sen vill jag lägga till lugnt kväll då
+ * fade out är lugnare"): j5:s mjuka ände - fallet 0,4 per slag (ljuset hinner falla en tredjedel av pulsen före nästa slag), djupet
+ * 0,5, taket följer energin över takMs + takLugnMs och ljuset × (1 − ljusLugn) så att det inte blir ljusare av att falla mindre.
  */
 export const STAMNING = {
   takMs: 400, horMs: 1500, horLo: 0.20, horHi: 0.35, mitt: 0.35, minPct: 4, toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
   djupHard: 0.75, djupMjuk: 0.6, fallHard: 3.5, fallMjuk: 1.2,
+  djupLugn: 0.5, fallLugn: 0.4, takLugnMs: 400, ljusLugn: 0.15,
   // JOKERN (j1): ljus = takets skala (ljuset tillbaka till basens medelnivå, ägaren ville inte ha mörkare ljus); hystPct = minsta
   // vändning i lampans procent (a2:s riktningsspärr, men 2,5 % i stället för 4,2-6 % så att den aldrig syns som trappsteg).
   ljus: 1.2, hystPct: 2.5,
@@ -510,19 +514,21 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     // bara takten läggs på"): basens energi slår med varje kick, så taket följer dess MEDEL över STAMNING.takMs, räknat från golvet
     // (ANDNING.golv = släckt tak) så att låtens upp och ner syns. Ingen egen glidning upp/ner: taket LÅSES per slag i envelopen
     // (SlagEnvelope) och ändras bara i takt med den, så det kan inte fladdra mellan slagen. Förväntan och dropen lyfter som förut.
-    this._ceilMedel = this._ceilMedel <= 0 ? ceil : this._ceilMedel + (ceil - this._ceilMedel) * Math.min(1, tickMs / STAMNING.takMs);
+    // VREDET (cal.mjukhet 0..1): upp till 0,5 bryggkväll (djupet och fallets form), över 0,5 mot lugn kväll (lugn = 0..1).
+    const mj = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5))), mh = Math.min(mj, 0.5), lugn = Math.max(0, 2 * mj - 1);
+    this._ceilMedel = this._ceilMedel <= 0 ? ceil : this._ceilMedel + (ceil - this._ceilMedel) * Math.min(1, tickMs / (STAMNING.takMs + STAMNING.takLugnMs * lugn));
     let tak: number;
     { const _g = ANDNING.golv, _m = this._ceilMedel > _g ? (this._ceilMedel - _g) / (1 - _g) : 0;
-      tak = Math.max(0.001, _m * _build * STAMNING.ljus); }
+      tak = Math.max(0.001, _m * _build * STAMNING.ljus * (1 - STAMNING.ljusLugn * lugn)); }
     if (this.dropBoost > 0) tak += this.dropBoost * (1 - tak);
     if (tak > 1) tak = 1; else if (tak < 0) tak = 0;
     // HÖRS PULSEN (ägaren: "hörs ingen puls vill jag inte se en puls men den skall ju fortfarande 'räkna' i bakgrunden"): basenergins
     // sväng (topp - dal) över STAMNING.horMs; under horLo syns ingen puls, över horHi full puls. Envelopen räknar slagen ändå.
     const hor0 = this.horbarhet(info.visasMs, _f ? _f.bassEnergy : 0), hor = tyst ? 0 : hor0;
-    // VREDET (cal.mjukhet 0..1): djupet och fallets form, samma för båda effekterna.
-    const mj = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5)));
-    const djup = STAMNING.djupHard + (STAMNING.djupMjuk - STAMNING.djupHard) * mj;
-    const kk = STAMNING.fallHard + (STAMNING.fallMjuk - STAMNING.fallHard) * mj;
+    // VREDET: djupet och fallets form, samma för båda effekterna (lugn = 0 ger exakt bryggkvällens värden).
+    let djup = STAMNING.djupHard + (STAMNING.djupMjuk - STAMNING.djupHard) * mh;
+    let kk = STAMNING.fallHard + (STAMNING.fallMjuk - STAMNING.fallHard) * mh;
+    if (lugn > 0) { djup += (STAMNING.djupLugn - djup) * lugn; kk += (STAMNING.fallLugn - kk) * lugn; }
     const t = info.visasMs;
     // Slagets tider ur andningens puls (fade in och lead ur tempot, oförändrade) - toppen landar där den alltid gjort.
     const per = info.bpm > 40 ? 60000 / info.bpm : this._kIntervall;
