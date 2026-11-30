@@ -19,12 +19,15 @@ Domaren bygger (tools/arena/bygg.sh) det som saknar dist/, kör det som saknar u
    bara går. Ljusstyrke mässigt och fadning"                                    i de låsta partierna: |median|+|p10|+|p90| + 5x(|fall|+|stig|) (ned)
  6 (struken: "behövs inte då den skall ju styras av 7")
  7 "ett vred för att öka minska 'mjukheten'"                        vred      cal.mjukhet 0 / 0,5 / 1. Alla mått räknas som medel över de tre
-                                                                     lägena (lika bara på 0,5). SPÄRR (skärpt 11-30, ägaren: "mjukt är långsamt fall, ju mjukare, ju
-                                                                     mindre skall man reagera på ledlisten"): vid mjukhet 1 fall högst 0,6 x
-                                                                     fallet vid 0 OCH puls högst 0,85 x pulsen vid 0.
+                                                                     lägena (lika bara på 0,5). SPÄRR: vredet måste märkas (fall eller puls minst 15 % lägre vid 1 än vid 0).
+                                                                     MÅTT vred (sedan 11-30, ägaren: "mjukt är långsamt fall, ju mjukare, ju
+                                                                     mindre skall man reagera på ledlisten" och "gör det inte hårt krav, utan
+                                                                     ge dom möjligheten att förbättra"): 0,5 x fall(1)/fall(0) + 0,5 x
+                                                                     puls(1)/puls(0), lägre är bättre (bas = 1,0).
 Hörs pulsen: basenergins sväng (topp - dal) i 2 s-fönstret >= 0,35 = hörs, < 0,20 = hörs inte (analysatorns bassEnergy).
 POÄNG = 100 x summa vikt x relativ förbättring mot bas (varje rad klipps till +-1):
-  tak_korr 0,10  tak_spann 0,10  puls 0,20  tyst 0,15  hack 0,25  lika 0,20.
+  tak_korr 0,10  tak_spann 0,10  puls 0,20  tyst 0,15  hack 0,25  lika 0,20. vred visas men ger ingen poäng (ägaren 11-30: "vredet är
+  mer något vi kan jobba på sen").
 SPÄRRAR (DISK): topp > 15 ms från bas; taket följer energin sämre än bas - 0,05 (tak_korr; inlagd 11-30 efter runda 1, ägaren:
 "jag är öppen för förslag, men takten och energin är ju ofta hand i hand, men inte alltid"); vredet verkar inte; fel i riggen; ändrade filer utanför src/kedjan/effekt.ts och
 src/installningar.ts.
@@ -46,8 +49,8 @@ MANGD = {
                  (K, 'v-135733'), (K, 'v-141837'), (K, 'v-143325'), (K, 'v-143749')],
 }
 KNOBS = [0.0, 0.5, 1.0]
-VIKT = {'tak_korr': 0.10, 'tak_spann': 0.10, 'puls': 0.20, 'tyst': 0.15, 'hack': 0.25, 'lika': 0.20}
-UPP = {'tak_korr': True, 'tak_spann': True, 'puls': True, 'tyst': False, 'hack': False, 'lika': False}
+VIKT = {'tak_korr': 0.10, 'tak_spann': 0.10, 'puls': 0.20, 'tyst': 0.15, 'hack': 0.25, 'lika': 0.20}   # vred: bara info (ägaren 11-30: "vredet är mer något vi kan jobba på sen")
+UPP = {'tak_korr': True, 'tak_spann': True, 'puls': True, 'tyst': False, 'hack': False, 'lika': False, 'vred': False}
 TILLATNA = {os.path.join('kedjan', 'effekt.ts'), 'installningar.ts'}
 START_MS = 15000
 
@@ -171,6 +174,9 @@ def matt(vdir, mangd):
     rows['lika'] = st.mean(lika_fil(os.path.join(vdir, 'ut', mangd, f'{f}-m50.json'), os.path.join(vdir, 'ut', mangd, f'{f}-m50-niva.json'))
                            for d, f in MANGD[mangd])
     rows['topp'] = per_knob[0.5]['topp']; rows['medel'] = per_knob[0.5]['medel']
+    # VREDET (mått sedan 11-30): mjukt = långsamt fall och mindre reaktion -> medel av fall(1)/fall(0) och puls(1)/puls(0), lägre bättre
+    h_, m_ = per_knob[0.0], per_knob[1.0]
+    rows['vred'] = 0.5 * (m_['fall'] / max(1e-6, h_['fall'])) + 0.5 * (m_['puls'] / max(1e-6, h_['puls']))
     return rows, per_knob, fel
 
 def andrade(vdir, basdir):
@@ -245,8 +251,7 @@ def main2():
         if rows['tak_korr'] < B['tak_korr'] - 0.05: disk.append(f"taket följer energin {rows['tak_korr']:.3f} < bas {B['tak_korr']:.3f} - 0,05")
         if i != 'bas':
             hard, mjuk = pk[0.0], pk[1.0]
-            if not (mjuk['fall'] <= 0.6 * hard['fall'] and mjuk['puls'] <= 0.85 * hard['puls']):
-                disk.append(f"vredet: mjukt ska falla långsamt och reagera mindre (fall {hard['fall']:.2f} -> {mjuk['fall']:.2f}, puls {hard['puls']:.1f} -> {mjuk['puls']:.1f})")
+            if not (mjuk['fall'] <= 0.85 * hard['fall'] or mjuk['puls'] <= 0.85 * hard['puls']): disk.append('vredet verkar inte')
             fl = [f for f in andrade(os.path.join(K_, i), bas) if f not in TILLATNA]
             if fl: disk.append('ändrade filer: ' + ', '.join(fl[:4]))
         if fel: disk.append(f'{fel} fel i riggen')
@@ -254,12 +259,12 @@ def main2():
                    'knobs': {str(k): v for k, v in pk.items()}})
     ut.sort(key=lambda x: (bool(x['disk']), -x['poang']))
     json.dump(ut, open(os.path.join(K_, f'ranking-{a.mangd}{"-alla" if a.las else ""}.json'), 'w', encoding='utf-8'), indent=1, ensure_ascii=False)
-    hdr = '| id | poäng | tak_korr | tak_spann | puls | tyst | hack/s | lika | topp ms | medel | spärr |'
-    L = [f'# Lotus-domaren, {a.mangd}', '', hdr, '|' + '---|' * 11]
+    hdr = '| id | poäng | tak_korr | tak_spann | puls | tyst | hack/s | lika | vred | topp ms | medel | spärr |'
+    L = [f'# Lotus-domaren, {a.mangd}', '', hdr, '|' + '---|' * 12]
     for x in ut:
         r = x['rows']
         L.append(f"| {x['id']} | {x['poang']:+.1f} | {r['tak_korr']:.3f} | {r['tak_spann']:.1f} | {r['puls']:.1f} | {r['tyst']:.2f} | "
-                 f"{r['hack']:.2f} | {r['lika']:.1f} | {r['topp']:.0f} | {r['medel']:.0f} | {'DISK: ' + '; '.join(x['disk']) if x['disk'] else 'OK'} |")
+                 f"{r['hack']:.2f} | {r['lika']:.1f} | {r['vred']:.2f} | {r['topp']:.0f} | {r['medel']:.0f} | {'DISK: ' + '; '.join(x['disk']) if x['disk'] else 'OK'} |")
     L += ['', 'Per vredläge (mjukhet 0 / 0,5 / 1): fall median per 20 ms, puls', '']
     for x in ut:
         L.append(f"- {x['id']}: " + ' / '.join(f"{v['fall']:.2f}, {v['puls']:.1f}" for v in x['knobs'].values()))
