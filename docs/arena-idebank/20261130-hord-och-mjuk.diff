@@ -1,0 +1,50 @@
+diff --git a/pi/src/kedjan/effekt.ts b/pi/src/kedjan/effekt.ts
+index 80545505..3aaf53ba 100644
+--- a/pi/src/kedjan/effekt.ts
++++ b/pi/src/kedjan/effekt.ts
+@@ -64,7 +64,7 @@ export const heartbeatFallMs = (ljus: LotusLjus, info: LotusInfo): number => {
+  *  partier syns utan flimmer). Ingen nivå per slag, förväntan eller drop ovanpå.
+  *  11-11 SNABBT UPP (ägaren: "har det varit tyst och en punch kommer så syns inte det"): taket stiger över uppMs, faller som förut
+  *  över slowMs. Mätt live: fönstret (shape) tillbaka på 0,5 s efter tystnad, ljuset på 90 % först efter 4,3-5,7 s. */
+-export const ANDNING = { medelMs: 1000, golv: 0.45, uppMs: 200, slowMs: 2500, fasMs: 20 };
++export const ANDNING = { medelMs: 1000, golv: 0.45, hordLag: 0.15, hordHog: 0.35, uppMs: 200, slowMs: 2500, fasMs: 20 };
+ export const effektAndning = (tak: number, djup: number, pn: number): number => tak * ((1 - djup) + djup * pn);
+ /**
+  * PULSEN I EFFEKTEN ANDNING (ägaren 11-30 "Starta"; förr gridpulsen i piEngine: band-ramens krok + ppTick/PulseTrack). Pulsen är en
+@@ -216,6 +216,10 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
+   private _pbShape = 0;
+   private _effCeil = 0;
+   private _ceilMedel = 0;
++  /** Hur tydligt pulsen hörs 0..1 (diagnostik). */
++  hord = 1;
++  private _prPrev = 0; private _formPrev = -1;
++  private _hHi = -1; private _hLo = 0;
+   private _nHi = -1; private _nLo = 0; private _nPn = 0;   // nivåns energipuls: kickarnas spann och pulsens fall
+   /** Alltid 1 (ingen sektionsskala sedan 11-30), kvar för diagnostiken i show.ts. */
+   readonly secScale = 1;
+@@ -471,7 +475,24 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
+       const _bpm = _f && _f.bpm > 40 ? _f.bpm : 128;
+       const _tauS = Math.max(cal.fadeTauMin ?? 0.12, Math.min(cal.fadeTauMax ?? 1.2, (cal.fadeIntervalK ?? 1.5) * 60 / _bpm));
+       this._nPn = Math.max(_pn, this._nPn * Math.exp(-tickMs / (_tauS * 1000))); }
+-    const form = w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w) * effektAndning(tak, info.tc.beatDepth, this._nPn);
++    // HÖRS PULSEN? (ägaren 11-30: "hörs ingen puls vill jag inte se en puls men den skall ju fortfarande 'räkna' i bakgrunden"): hur mycket
++    // basens energi svänger mellan slagen (kickarnas spann ovan). Svänger den inte (break, liggande bas) blir pulsen grund; klockan räknar
++    // vidare oavsett. Spannet = basens energi (analysatorn) topp - dal, följda på slowMs. Full puls vid >= hordHog, ingen vid <= hordLag.
++    { const _be = _f ? _f.bassEnergy : 0, _kh = Math.exp(-tickMs / ANDNING.slowMs);
++      if (this._hHi < 0) { this._hHi = _be; this._hLo = _be; }
++      this._hHi = Math.max(_be, this._hHi * _kh + _be * (1 - _kh));
++      this._hLo = Math.min(_be, this._hLo * _kh + _be * (1 - _kh)); }
++    const _hord = Math.max(0, Math.min(1, (this._hHi - this._hLo - ANDNING.hordLag) / (ANDNING.hordHog - ANDNING.hordLag)));
++    const djup = info.tc.beatDepth * _hord;
++    this.hord = _hord;
++    let form = w * effektAndning(tak, djup, pnEff) + (1 - w) * effektAndning(tak, djup, this._nPn);
++    // MJUKT (ägaren 11-30: "'mjukhet' är viktigt så den inte fladdrar när den ändrar nivå.. Tex. 86,85,84,85,83,78,80,79,78,77.. utan
++    // jämn kurva men ändå i takt"): mellan slagen får ljuset bara stå still eller falla. En höjning (taket, energin) tas först när pulsen
++    // stiger på nästa slag. Hörs ingen puls (_hord < 0,3) stiger det mjukt som taket.
++    { const _pr = w * pnEff + (1 - w) * this._nPn, _stiger = _pr > this._prPrev + 1e-4;
++      this._prPrev = _pr;
++      if (form > this._formPrev && !_stiger && _hord >= 0.3 && this._formPrev >= 0) form = this._formPrev;
++      this._formPrev = form; }
+     const energi = tak;
+ 
+     // HEARTBEAT: båda effekterna hoppar över (nej-vägen); effekten styr nivån själv.
