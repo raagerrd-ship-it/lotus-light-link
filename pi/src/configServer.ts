@@ -1069,53 +1069,6 @@ export function startConfigServer(port = 3050): void {
   });
 
 
-
-  // ─── Auto-tune anti-flicker ───
-  // Mäter pct-rörelser i N sekunder och föreslår maxFallPerSec + flickerDeadband
-  // baserat på faktisk insignal-jitter. Användaren spelar musik under tiden.
-  app.post('/api/autotune/start', (req, res) => {
-    const engine = requireEngine(res);
-    if (!engine) return;
-    const ms = Math.max(2000, Math.min(120_000, Number(req.body?.durationMs) || 30_000));
-    const r = engine.startAutoTune(ms);
-    console.log(`[Config] Auto-tune started (${r.durationMs}ms, cap=${r.capacity})`);
-    res.json({ ...r, isPlaying: (engine as any).playing === true });
-  });
-
-  app.get('/api/autotune/status', (_req, res) => {
-    const engine = getEngine();
-    if (!engine) return res.status(503).json({ error: 'Engine ej redo' });
-    res.json(engine.getAutoTuneStatus());
-  });
-
-  app.post('/api/autotune/cancel', (_req, res) => {
-    const engine = requireEngine(res);
-    if (!engine) return;
-    engine.cancelAutoTune();
-    res.json({ ok: true });
-  });
-
-  // Skriver suggestion in i den globala kalibreringen.
-  // Klienten skickar {tickEnergyFloor, onsetEnergyFloor} så användaren kan
-  // välja att inte tillämpa båda.
-  app.post('/api/autotune/apply', (req, res) => {
-    const engine = requireEngine(res);
-    if (!engine) return;
-    const { tickEnergyFloor, onsetEnergyFloor } = req.body ?? {};
-    const patch: Record<string, number> = {};
-    if (Number.isFinite(tickEnergyFloor)) patch.tickEnergyFloor = Math.max(0, Math.min(0.20, tickEnergyFloor));
-    if (Number.isFinite(onsetEnergyFloor)) patch.onsetEnergyFloor = Math.max(0, Math.min(0.20, onsetEnergyFloor));
-    if (Object.keys(patch).length === 0) {
-      return res.status(400).json({ error: 'Need tickEnergyFloor and/or onsetEnergyFloor' });
-    }
-    const merged = { ...getJson<Record<string, unknown>>('light-calibration', {}), ...patch };
-    setItem('light-calibration', JSON.stringify(merged));
-    engine.reloadCalibration();
-    console.log(`[Config] Auto-tune applied: ${JSON.stringify(patch)}`);
-    res.json({ ok: true, calibration: merged });
-  });
-
-
   // --- Raw mode (for gain calibration) ---
   app.put('/api/raw-mode', (req, res) => {
     const engine = requireEngine(res);

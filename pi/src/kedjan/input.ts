@@ -40,8 +40,6 @@ export interface LotusInfo {
   show: (pct: number) => number;
   /** Showens färgtvätt mot vitt (0..1), -1 = ingen. */
   showTvatt: () => number;
-  /** Drop-blixten (processDrop) är aktiv denna tick. */
-  dropBlixt: boolean;
   /** Klapp-läget: blixt på (onset inom 150 ms). */
   klappPa: boolean;
 }

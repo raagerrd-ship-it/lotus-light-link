@@ -20,8 +20,7 @@ type Cal = {
   brightnessFloor: number; punchWhiteThreshold: number; transientGain: number;
   colorSpectralTilt: number;
   onsetEnergyFloor: number; tickEnergyFloor: number; flickerDeadband: number;
-  beatCutoffHz: number; dropEnabled: boolean; dropSensitivity: number;
-  dropFlashMs: number; beatLeadMs: number;
+  beatCutoffHz: number; beatLeadMs: number;
   shapeExpand: number;
   windowDb: number; lightBassWeight: number;
   anchorOffsetDb: number; beatDepth: number; fadeIntervalK: number;
@@ -34,8 +33,7 @@ const DEFAULT_CAL: Cal = {
   colorSpectralTilt: 0.25,
 
   onsetEnergyFloor: 0.025, tickEnergyFloor: 0.025, flickerDeadband: 0,
-  beatCutoffHz: 150, dropEnabled: false, dropSensitivity: 0.64,
-  dropFlashMs: 320, beatLeadMs: 132,
+  beatCutoffHz: 150, beatLeadMs: 132,
   shapeExpand: 1.0,
   // windowDb är LÅST på 10 — inget reglage (ett svep hade förstört tuningen).
   windowDb: 10, lightBassWeight: 0.25,
@@ -781,9 +779,6 @@ export default function PiMobile() {
         tickEnergyFloor: cal.tickEnergyFloor,
         flickerDeadband: cal.flickerDeadband,
         beatCutoffHz: cal.beatCutoffHz,
-        dropEnabled: cal.dropEnabled,
-        dropSensitivity: cal.dropSensitivity,
-        dropFlashMs: cal.dropFlashMs,
         beatLeadMs: cal.beatLeadMs,
         shapeExpand: cal.shapeExpand,
         windowDb: cal.windowDb,
@@ -857,9 +852,6 @@ export default function PiMobile() {
         tickEnergyFloor: c?.tickEnergyFloor ?? DEFAULT_CAL.tickEnergyFloor,
         flickerDeadband: c?.flickerDeadband ?? DEFAULT_CAL.flickerDeadband,
         beatCutoffHz: c?.beatCutoffHz ?? DEFAULT_CAL.beatCutoffHz,
-        dropEnabled: c?.dropEnabled ?? DEFAULT_CAL.dropEnabled,
-        dropSensitivity: c?.dropSensitivity ?? DEFAULT_CAL.dropSensitivity,
-        dropFlashMs: c?.dropFlashMs ?? DEFAULT_CAL.dropFlashMs,
         beatLeadMs: c?.beatLeadMs ?? DEFAULT_CAL.beatLeadMs,
         shapeExpand: c?.shapeExpand ?? DEFAULT_CAL.shapeExpand,
         windowDb: c?.windowDb ?? DEFAULT_CAL.windowDb,

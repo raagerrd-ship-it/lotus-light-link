@@ -46,7 +46,6 @@ export const bleStats = {
   tickAbortNoChangeCount: 0,
   tickAbortNoDeviceCount: 0,
   deadbandBlockedCount: 0,        // anti-flicker deadband held last value (no write generated)
-  dropCount: 0,                   // antal detekterade drops (lång-horisont bas-explosion → vit punch)
 
   writeSyncMaxMs: 0,          // längsta SYNKRONA tid i native writeAsync (event-loop-blockering)
   writeSyncSlowCount: 0,      // antal writes där den synkrona delen tog >50ms

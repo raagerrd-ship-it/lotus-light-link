@@ -8,7 +8,7 @@
  *   STROBESKYDD slutnivån faller aldrig snabbare än cal.fallMinMs och stiger aldrig snabbare än cal.riseMinMs (0 = av).
  *   LAMPFYSIK   avrundning, golv, anti-fladder-dödband (cal.flickerDeadband, perceptuellt skalat), färgkalibreringen (gamma/offset-LUT).
  *   [FÄRGEN]    palettens färg med 3 s-tvining, showens tvätt mot vitt, färg-tilt på spektralbalansen (vilar i effektens tystnad),
- *               drop-blixten och klapp-läget. Hör inte till ritningen (ritningen har ingen färg), ligger här för att de skriver på
+ *               och klapp-läget. Hör inte till ritningen (ritningen har ingen färg), ligger här för att de skriver på
  *               samma paket.
  *   SÄNDNING    sendToBLE (1-plats-slot) + frame-tap.
  */
@@ -136,11 +136,6 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
       this.color[0] = this.colorTarget[0];
       this.color[1] = this.colorTarget[1];
       this.color[2] = this.colorTarget[2];
-    }
-    // Drop-blixten: full punch (pct=100) förbi dödbandet.
-    if (info.dropBlixt) {
-      pct = 100;
-      this.lastSentPct = 100;
     }
     // Bara punchWhiteThreshold (peak-detektorn) tvingar vitt.
     let isPunch = (cal.punchWhiteThreshold < 100 && pct >= cal.punchWhiteThreshold);

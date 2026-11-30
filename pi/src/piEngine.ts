@@ -18,10 +18,8 @@ import { renderShow, lastRenderedColors, DEFAULT_SHOW, SHOW_STEP_MS } from './sh
 import { renderBegin, renderEnd } from './perfStats.js';   // GC/tick/loop alltid på, GET /api/perf (10-18, samma fil som dmx-control)
 import { getHeapStatistics, getHeapSpaceStatistics } from 'v8';
 import { constants as perfConstants } from 'node:perf_hooks';
-import { getLatestBands, getLatestFrame, getLatestFrameAt, resetFluxState, onFluxReady, stopMic, setBeatCutoffHz, getAnalyserBeatErr, hintAnalyserTrackChange, FRAME_MS, getLightRawRms, audioClockMs, onLandmarks as micOnLandmarks, resetLandmarks, startFineEnergy, stopFineEnergy, getRecentKicks, getLatestKickAt } from './alsaMic.js';
-import type { Frame } from './audio-analyser/index.js';
+import { getLatestBands, getLatestFrame, resetFluxState, onFluxReady, stopMic, setBeatCutoffHz, getAnalyserBeatErr, hintAnalyserTrackChange, FRAME_MS, getLightRawRms, audioClockMs, onLandmarks as micOnLandmarks, resetLandmarks, startFineEnergy, stopFineEnergy, getRecentKicks, getLatestKickAt } from './alsaMic.js';
 import { sendToBLE, clearQueuedWrite, flushQueuedWriteNow, hasQueuedWrite, setIdleColor, setSlotLeaseMs, startKeepAlive, stopKeepAlive } from './ble-driver/protocol.js';
-import { bleStats as bleStatsState } from './ble-driver/state.js';
 import { triggerIdleDisconnect, getHardcodedConnected } from './ble-driver/connect.js';
 import { isControllerDrainAttached, getOutstandingPackets } from './ble-driver/controllerDrain.js';
 import { nextRasterEventAt, getRasterStats, resetRasterWindow, NOMINAL_PERIOD_MS } from './ble-driver/raster.js';
@@ -248,12 +246,6 @@ export interface LightCalibration {
   beatSource: 'bass' | 'full';
   /** Lågpass-brytfrekvens (Hz) för beat-detektionen: onset lyssnar på flux UNDER denna frekvens. Default 150 Hz. */
   beatCutoffHz: number;
-  /** Drop-detektor på/av. Default true. */
-  dropEnabled: boolean;
-  /** Drop-känslighet 0.5–3.0 (lägre = lättare att trigga). Default 1.0. */
-  dropSensitivity: number;
-  /** Varaktighet (ms) för drop-blixten. Default 320. */
-  dropFlashMs: number;
   /** Försprång (ms) på grid-pulsen — kompenserar BLE-skrivlatens (~40–60 ms). */
   beatLeadMs: number;
   /** Mätt kedjelatens ljud→ljus (ms), bara dokumentation/rapport — kompenseras inte. */
@@ -264,9 +256,6 @@ export interface LightCalibration {
   beatBpmKeep: number;
   /** PLL: andel av fasfelet som korrigeras per kick (0 = av). */
   beatSyncStrength: number;
-  /** Drop-källa: 'analyser' = analysatorns novelty/kropp-baserade dropCount (faller
-   *  tillbaka på bas-svackan när takten inte är låst), 'bass' = bara egen svacka. */
-  dropSource: 'analyser' | 'bass';
   /** Extra pulsstyrka på ettan när taktfasen (barShift) är känd. 1.0 = av. */
   barAccent: number;
   /** Onset-envelopens stigtid i ms. 0 = instant attack, >0 = EMA (default 40). */
@@ -382,9 +371,6 @@ const DEFAULT_CAL: LightCalibration = {
   tickEnergyFloor: 0.01,
   beatSource: 'bass',
   beatCutoffHz: 150,
-  dropEnabled: false,
-  dropSensitivity: 1.0,
-  dropFlashMs: 320,
   beatLeadMs: 72,            // = FADE-IN (2 x onsetRiseMs), inget annat (2026-09-21). Kedjans latens kompenseras INTE: nivakanalen ar
                              // reaktiv och landar beat + chainLatencyMs, pulsens topp ska landa pa samma stalle sa de staplar.
   chainLatencyMs: 30,        // MATT 2026-09-21 (klapp-lage + 240 fps-video): ljud i mic -> ljus = 29-33 ms, LED < 4 ms. Dokumenterad
@@ -396,7 +382,6 @@ const DEFAULT_CAL: LightCalibration = {
                              // skena till 224 BPM; OBS tick-sparningen skriver hela cal-objektet, sa ett semantikbyte (BPM -> andel)
                              // forgiftas av den sparade filen (20 lastes som 2000 %).
   beatSyncStrength: 0.2,     // 09-18: 0,1 (k 0,17) holl inte emot tempodriften; 0,2 (k 0,34) med I-gain 8 (var 0.10)
-  dropSource: 'analyser',
   barAccent: 1,              // ettans accent AV (agaren 11-11 "kanns mycket battre"): andningen klipper pulsen vid full hojd, sa 1,6 gjorde ettan bredare (slag 1+2 smalte ihop), inte hogre. Forr 1,6.
   onsetRiseK: 0,             // fade in som andel av slaget (0,10 = 48 ms vid 125 BPM = det godkanda laget 11-05); 0 = av
   onsetRiseMs: 40,           // 0 gav uppsteg median 26 enheter = strobe; 40 → median 2
@@ -463,6 +448,9 @@ const DROPPED_CAL_KEYS = [
   // energiberoende fade (neutral 1/1 på Pi:n).
   'beatOctaveRule', 'energySubdiv', 'subdivHiOn', 'subdivHiOff', 'subdivMinHoldMs', 'fadeEnergyCalm', 'fadeEnergyIntense',
   'beatGridPulse',   // pulsen i effekten andning (11-30): den går alltid med analysatorns klocka (ppTick läste aldrig fältet)
+  // DROP-BLIXTEN BORTTAGEN 11-30 (egen basdetektor som skrev full styrka förbi kedjan; av live). Analysatorns drop (frame.dropCount)
+  // och låtminnets drops i effekten är kvar.
+  'dropEnabled', 'dropSensitivity', 'dropFlashMs', 'dropSource',
 ];
 
 
@@ -507,7 +495,7 @@ function saveCalibration(cal: LightCalibration): void {
  *  under 'tv-calibration' sa musikens 'light-calibration' aldrig fororenas. */
 export const TV_CAL_DEFAULTS: Partial<LightCalibration> = {
   bassWeight: 0.5, releaseAlpha: 0.85, attackAlpha: 1.0, tickEnergyFloor: 0.0008,
-  transientGain: 1.0, flickerDeadband: 0.004, dropEnabled: false,
+  transientGain: 1.0, flickerDeadband: 0.004,
   punchWhiteThreshold: 100, brightnessFloor: 40,
   // agaren 10-03: 'fade in lite langre och fade out mycket langre' (fore: upp ~direkt, ner ~70 ms)
   tvFadeInMs: 150, tvFadeOutMs: 1200,
@@ -652,23 +640,10 @@ export class PiLightEngine {
     pos: (): number | null => this._clock.state(Date.now()).positionMs,
     show: (pct: number): number => this.showSteg(pct),
     showTvatt: (): number => this.showTvatt(),
-    dropBlixt: false, klappPa: false,
+    klappPa: false,
   };
   private readonly _inp = new LotusInput(this._info);
   private readonly _motor = new Motor<LotusInfo, DirigentVal, LotusLjus>(this._inp, this._dir, this._eff, this._hb, this._out);
-
-  // ── Auto-tune sampler ──
-  // När aktiv: sparar varje tick (postSlew, preDeadband) som rå pct (0..100)
-  // tillsammans med tickMs. Används av analyzeAutoTuneSamples() för att
-  // föreslå maxFallPerSec och flickerDeadband. Ringbuffer med fast tak.
-  private autoTuneActive = false;
-  private autoTuneStartedAt = 0;
-  private autoTuneDurationMs = 0;
-  private autoTuneSamples: Float32Array = new Float32Array(0);
-  private autoTuneTickMs: Float32Array = new Float32Array(0);
-  private autoTunePos = 0;
-  private autoTuneCount = 0;
-  private autoTuneCap = 0;
 
   /** Synkprov: nar vi senast skrev en rad (throttlas till 10 Hz). */
   private _syncLogAt = 0;
@@ -753,17 +728,6 @@ export class PiLightEngine {
   private _recTarget = 0;
   private _recT0 = 0;
 
-
-  // ── Drop-detektor (lång tidshorisont, @75Hz på bas-energi) ──
-  // Drops är en struktur över sekunder: breakdown/uppbyggnad → plötslig bas-explosion.
-  private bassFast = 0;          // EMA ~150ms — aktuell bas-nivå
-  private bassSlow = 0;          // EMA ~2.5s — baslinje
-  private breakdownFrames = 0;   // antal frames bassFast legat lågt (i förhållande till baslinjen)
-  private dropFrameCounter = 0;   // räknar varje processDrop-anrop (@75Hz)
-  private dropLastFrameIdx = -100000; // refractory-räknare (frames @75Hz)
-  private dropFlashUntil = 0;    // performance.now()-tidsstämpel då vit blixt slutar
-  private _analyserDropCount = -1;         // flankreferens mot frame.dropCount (-1 = ej seedad)
-  private _dropSourceActive: 'analyser' | 'bass' = 'bass';   // telemetri: vem triggade senast
 
   private _reacqUntil = 0;             // vidgat re-lås-fönster efter låtbyte
 
@@ -850,14 +814,6 @@ export class PiLightEngine {
 
   private initOnsetBuffer(): void {
     this._eff.nollstallForm();
-    // Drop-detektor-state
-    this.bassFast = 0;
-    this.bassSlow = 0;
-    this.breakdownFrames = 0;
-    this.dropFrameCounter = 0;
-    this.dropLastFrameIdx = -100000;
-    this.dropFlashUntil = 0;
-    this._analyserDropCount = -1;   // ny flankreferens mot analysatorns dropCount
   }
 
   /**
@@ -1300,7 +1256,7 @@ export class PiLightEngine {
     locked: boolean; bpm: number; confidence: number; phase: number;
     nextBeatMs: number; beatErr: number; gridPulses: number; leadMs: number; chainMs: number;
     subdivLevel: number; energySm: number; trust: number; shapeSm?: number;
-    dropSrc: 'analyser' | 'bass'; coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; nycklar: Record<string, boolean>;} {
+    coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; nycklar: Record<string, boolean>;} {
     const now = Date.now();
     const pu = this._eff.puls, lead = pu.leadMs;
     // Analysatorns klocka (samma läsning som INPUT): låst = tempo > 40, ankare och konfidens >= MIN_BEAT_CONFIDENCE.
@@ -1324,103 +1280,9 @@ export class PiLightEngine {
       shapeSm: this._eff.shapeSm,
       leadMs: lead,
       chainMs: this.cal.chainLatencyMs ?? 30,
-      dropSrc: this._dropSourceActive,
       coasting: false,   // klockan rullar sjalv (analysatorn); motorn har ingen egen utrullning langre
       reacquiring: now < this._reacqUntil,
     };
-  }
-
-  /**
-   * Drop-detektor @75Hz på bas-energi. Drops är en lång-horisont-struktur:
-   * breakdown/uppbyggnad (lugnt parti) → plötslig bas-explosion. Skiljer sig
-   * från onset (70ms-transient) genom att kräva ett föregående nedbrutet parti.
-   * Triggar en stor vit punch-blixt (dropFlashUntil) som overridas i tickInner.
-   */
-  private processDrop(bassRms: number, frame: Frame | null): void {
-    if (!this.cal.dropEnabled) return;
-    // KOR EN FORINSPELAD SHOW? Da ager showen ljuset, hela vagen.
-    //
-    // Livedetektorn gjorde en EXPRESS-SKRIVNING till BLE med full styrka sa
-    // fort micen horde en drop, och tvingade sedan pct=100 i dropFlashMs —
-    // forbi showen, som satts EFTERAT i tickInner och alltsa forlorade.
-    //
-    // Resultatet var precis vad agaren rapporterade: showen svartar ner strax
-    // FORE dropen, och landar livedetektorns blixt i den svartningen far man en
-    // full ljuspuff nagra hundra ms for tidigt. Det lases som "dropen kom for
-    // tidigt", och morkret som blir ljust lases som "ljusstyrkan ar inverterad".
-    //
-    // Tva sanningar om samma dropp kan inte bada galla. Den inspelade ar den
-    // battre: den VET nar dropen kommer och kan bygga upp mot den, medan
-    // livedetektorn per definition upptacker den forst efterat.
-    // (grindas nedan vid AVFYRNINGEN, inte har — detektorns glidande medel
-    //  maste halla sig varma sa den inte fyrar falskt nar en OKAND lat tar vid.)
-    this.dropFrameCounter++;
-
-    // Tidsbaserade EMA:er (dt-konstanterna är 100 Hz-kalibrerade, se M4): fast ~150ms, slow ~2.5s.
-    const FAST_ALPHA = 0.064;
-    const SLOW_ALPHA = 0.004;
-    if (this.bassSlow <= 0) {
-      this.bassFast = bassRms;
-      this.bassSlow = bassRms;
-    } else {
-      this.bassFast += FAST_ALPHA * (bassRms - this.bassFast);
-      this.bassSlow += SLOW_ALPHA * (bassRms - this.bassSlow);
-    }
-
-    const sens = this.cal.dropSensitivity > 0 ? this.cal.dropSensitivity : 1.0;
-    const BREAKDOWN_RATIO = 0.6;          // bassFast < 60% av baslinjen = lugnt parti
-    const MIN_BREAKDOWN_FRAMES = 40;      // ≥400ms lugnt innan ett drop kan triggas
-    const JUMP_FACTOR = 1.8 * sens;       // bassFast måste överstiga baslinjen så mycket
-    const ABS_BASS_FLOOR = 0.06;          // absolut energi → ingen drop i tystnad
-    const REFRACTORY_FRAMES = 400;        // ~4s mellan drops
-
-    // Spåra/erodera breakdown-minnet (också när analysatorn driver dropen — den
-    // egna detektorn måste vara varm den sekund taktlåset tappas).
-    if (this.bassFast < this.bassSlow * BREAKDOWN_RATIO) {
-      if (this.breakdownFrames < 1000) this.breakdownFrames++;
-    } else if (this.breakdownFrames > 0) {
-      this.breakdownFrames -= 2; // erodera över ~1s när det blir högt igen
-      if (this.breakdownFrames < 0) this.breakdownFrames = 0;
-    }
-
-    // ANALYSATORNS DROP (steg 1): dropCount är MONOTON, så en flankjämförelse mot
-    // vårt eget senaste värde kan aldrig missa ett drop även om vi läser glesare.
-    // Den detektorn är novelty/kropp-baserad och ser drops utan bastapp, vilket
-    // bas-svackan nedan per definition inte gör. Kräver taktlås — utan bpm är
-    // analysatorns strukturlogik inte varm, och då är bas-svackan bättre än inget.
-    const analyserOwns = this.cal.dropSource !== 'bass' && frame != null && frame.bpm > 40;
-    let isDrop: boolean;
-    if (analyserOwns) {
-      const dc = frame!.dropCount;
-      if (this._analyserDropCount < 0) { this._analyserDropCount = dc; }
-      isDrop = dc > this._analyserDropCount &&
-        (this.dropFrameCounter - this.dropLastFrameIdx) >= REFRACTORY_FRAMES;
-      this._analyserDropCount = dc;
-    } else {
-      this._analyserDropCount = -1;   // ny flankreferens när/om analysatorn tar över igen
-      isDrop =
-        this.breakdownFrames >= MIN_BREAKDOWN_FRAMES &&
-        this.bassFast >= ABS_BASS_FLOOR &&
-        this.bassFast >= this.bassSlow * JUMP_FACTOR &&
-        (this.dropFrameCounter - this.dropLastFrameIdx) >= REFRACTORY_FRAMES;
-    }
-    this._dropSourceActive = analyserOwns ? 'analyser' : 'bass';
-
-    if (isDrop && !this._show) {
-      this.dropLastFrameIdx = this.dropFrameCounter;
-      this.breakdownFrames = 0;
-      const _now = performance.now();
-      // White INSTANTLY on drop — no black dip first (no dip branch exists).
-      this.dropFlashUntil = _now + (this.cal.dropFlashMs);
-      bleStatsState.dropCount++;
-      // Express-write: max brightness omedelbart, behåll palette-färgen
-      // (2026-07-22: ingen vit tvingning — drop förstärker aktuell färg).
-      if (this._bleOwner === 'active') {
-        const c = this._out.color, r = c[0] | 0, g = c[1] | 0, b = c[2] | 0;
-        const result = sendToBLE(r, g, b, 100);
-        if (result === 'sent') this._out.lastSentPct = 100;
-      }
-    }
   }
 
 
@@ -1727,26 +1589,14 @@ export class PiLightEngine {
     if (this._running) return;
     this._running = true;
 
-    // Band-ramen: klapp-läget, tempofacit, drop-detektorn och analys-tapen. Ticken går på radiorastret (scheduleSyncTick).
+    // Band-ramen: klapp-läget, tempofacit och analys-tapen. Ticken går på radiorastret (scheduleSyncTick).
     onFluxReady(() => {
       const flux = getLatestBands().flux;   // samma tal som alsaMic forr skickade som argument (satt strax fore anropet)
       if (this._clapMode) this.clapDetect(flux);
       if (this._loopActive && this.playing && this._bleOwner === 'active') {
-        // Energy gate (2026-05-02): låt inte den adaptiva tröskeln skala ner
-        // till brusgolvet och flasha i tysta partier. Hämtar bands EN gång
-        // och delar med dynamicCenter-uppdateringen nedan.
         const bands = getLatestBands();
-        // Analysatorns frame används bara när den är FÄRSK (<60 ms, samma guard
-        // som PLL:en). Är den gammal faller varje steg nedan tillbaka på den
-        // egna FFT-vägen i stället för att styra ljuset på inaktuell struktur.
-        const frame = Date.now() - getLatestFrameAt() < 60 ? getLatestFrame() : null;
         // Tempofacit och inlärning (statistik, styr inget ljus). Takten och pulsen räknas i blocken ur analysatorns klocka.
         this.tempoFacit();
-        // Drop-detektor @75Hz (analysatorns dropCount med bas-svackan som fallback).
-        if (bands) this.processDrop(bands.bassRms, frame);
-        // (Dirigenten v2 2026-08-25: inget dynamicCenter. Brightness-formen
-        //  kommer från analyser-intensity; rå amplitud är bara loudness-skala.)
-
         // Analys-tap: rapportera RÅ band/flux (oförvrängd källa) @75Hz till recorder.
         if (this._analysisTap && bands) {
           this._analysisTap(bands.bassRms, bands.midHiRms, bands.totalRms, flux);
@@ -1970,9 +1820,6 @@ export class PiLightEngine {
     if (!Number.isFinite(this.ampEnv)) this.ampEnv = 0;
     this._eff.sanera();
     this._out.sanera();
-    // A4: drop-EMA:erna kunde låsa till NaN permanent (togs inte av saneraren).
-    if (!Number.isFinite(this.bassFast)) this.bassFast = 0;
-    if (!Number.isFinite(this.bassSlow)) this.bassSlow = 0;
   }
 
   getDiagnostics(): DiagSnapshot { return _diag; }
@@ -1988,174 +1835,6 @@ export class PiLightEngine {
     if (on) this.forceIdleNow();
   }
   isMicSafeMode(): boolean { return this._micSafeMode; }
-
-
-  // ── Auto-tune API ──
-  /** Starta sampling av rå pct (post-slew, pre-deadband) i `durationMs`.
-   *  Endast en session i taget — ny start avbryter pågående. */
-  startAutoTune(durationMs: number): { ok: boolean; durationMs: number; capacity: number } {
-    const dur = Math.max(2000, Math.min(120_000, durationMs | 0));
-    // Kapacitet: tickMs (min 5ms) → reservera dur/tickMs + 20% safety
-    const tm = Math.max(5, this.tickMs);
-    const cap = Math.ceil((dur / tm) * 1.2) + 64;
-    this.autoTuneSamples = new Float32Array(cap);
-    this.autoTuneTickMs = new Float32Array(cap);
-    this.autoTunePos = 0;
-    this.autoTuneCount = 0;
-    this.autoTuneCap = cap;
-    this.autoTuneDurationMs = dur;
-    this.autoTuneStartedAt = Date.now();
-    this.autoTuneActive = true;
-    return { ok: true, durationMs: dur, capacity: cap };
-  }
-
-  cancelAutoTune(): void {
-    this.autoTuneActive = false;
-    this.autoTuneSamples = new Float32Array(0);
-    this.autoTuneTickMs = new Float32Array(0);
-    this.autoTuneCount = 0;
-    this.autoTunePos = 0;
-    this.autoTuneCap = 0;
-  }
-
-  getAutoTuneStatus(): {
-    active: boolean;
-    elapsedMs: number;
-    durationMs: number;
-    sampleCount: number;
-    progress: number; // 0..1
-    done: boolean;
-    suggestion?: {
-      tickEnergyFloor: number;
-      onsetEnergyFloor: number;
-      silenceRms: number;
-      musicRms: number;
-      silenceRatio: number;        // andel ticks tolkade som tysta (0..1)
-      separation: number;          // music/silence-ratio, högt = tydligt gap
-      samplesUsed: number;
-      sampleRateHz: number;
-      isPlaying: boolean;
-      hasSilentSection: boolean;   // true om vi sett < 0.02 i någon del
-    };
-    current?: { tickEnergyFloor: number; onsetEnergyFloor: number };
-  } {
-    const elapsed = this.autoTuneStartedAt ? Date.now() - this.autoTuneStartedAt : 0;
-    const dur = this.autoTuneDurationMs || 1;
-    const progress = Math.max(0, Math.min(1, elapsed / dur));
-    const inProgress = this.autoTuneActive && elapsed < dur;
-
-    if (this.autoTuneActive && elapsed >= dur) {
-      this.autoTuneActive = false;
-    }
-
-    const result: any = {
-      active: inProgress,
-      elapsedMs: elapsed,
-      durationMs: dur,
-      sampleCount: this.autoTuneCount,
-      progress,
-      done: !this.autoTuneActive && this.autoTuneCount > 0,
-      current: {
-        tickEnergyFloor: this.cal.tickEnergyFloor,
-        onsetEnergyFloor: this.cal.onsetEnergyFloor,
-      },
-    };
-    if (!this.autoTuneActive && this.autoTuneCount > 32) {
-      const s = this.analyzeAutoTuneSamples();
-      result.suggestion = { ...s, isPlaying: this.playing };
-    }
-    return result;
-  }
-
-  /** Analys: hittar tystnads-partier (brusgolv) och musik-nivå i mic-RMS-loggen.
-   *  - silenceRms = p10 av samples (representerar tysta partier / mellan-låt-glapp)
-   *  - musicRms   = p70 av samples (representerar typisk musik-nivå)
-   *  - tickEnergyFloor föreslås halvvägs mellan dem (geometriskt medel) men aldrig
-   *    > 80% av musicRms — så musik aldrig gatas bort.
-   *  - onsetEnergyFloor sätts något högre (×1.4) — beat-detektorn är känsligare.
-   *  - hasSilentSection = true om vi sett samples ≤ 0.015 (rumsbrus-nivå). */
-  private analyzeAutoTuneSamples(): {
-    tickEnergyFloor: number;
-    onsetEnergyFloor: number;
-    silenceRms: number;
-    musicRms: number;
-    silenceRatio: number;
-    separation: number;
-    samplesUsed: number;
-    sampleRateHz: number;
-    hasSilentSection: boolean;
-  } {
-    const N = this.autoTuneCount;
-    const cap = this.autoTuneCap;
-    const buf = this.autoTuneSamples;
-    const tms = this.autoTuneTickMs;
-    const start = N < cap ? 0 : this.autoTunePos;
-    const lin = new Float32Array(N);
-    let totalDt = 0;
-    for (let i = 0; i < N; i++) {
-      const idx = (start + i) % cap;
-      lin[i] = buf[idx];
-      totalDt += tms[idx];
-    }
-    // Hoppa warmup (första 5 samples), sortera resten
-    const skip = Math.min(5, N - 1);
-    const sorted = Array.from(lin.slice(skip)).sort((a, b) => a - b);
-    const pctile = (arr: number[], p: number): number =>
-      arr.length === 0 ? 0 : arr[Math.min(arr.length - 1, Math.max(0, Math.floor(arr.length * p)))];
-
-    const silenceRms = pctile(sorted, 0.10);
-    const musicRms = pctile(sorted, 0.70);
-
-    // Geometriskt medel mellan brusgolv och musik = robust separator.
-    // Faller tillbaka till silenceRms*1.5 om gap saknas (ingen tystnad samplad).
-    const gm = silenceRms > 0 && musicRms > silenceRms
-      ? Math.sqrt(silenceRms * musicRms)
-      : silenceRms * 1.5;
-    const cap80 = musicRms * 0.8;
-    const tickRaw = Math.min(gm, cap80);
-    const tickEnergyFloor = Math.round(Math.max(0.005, Math.min(0.20, tickRaw)) * 1000) / 1000;
-    const onsetRaw = tickEnergyFloor * 1.4;
-    const onsetEnergyFloor = Math.round(Math.max(0.005, Math.min(0.20, onsetRaw)) * 1000) / 1000;
-
-    // Andel samples under tickEnergyFloor (= det som skulle ha gatats)
-    let belowCount = 0;
-    for (let i = skip; i < N; i++) if (lin[i] < tickEnergyFloor) belowCount++;
-    const silenceRatio = N > skip ? belowCount / (N - skip) : 0;
-
-    const separation = silenceRms > 0 ? Math.round((musicRms / silenceRms) * 10) / 10 : 0;
-    const hasSilentSection = silenceRms <= 0.015 || sorted[0] <= 0.010;
-
-    const avgDt = N > 0 ? totalDt / N : this.tickMs;
-    const sampleRateHz = avgDt > 0 ? Math.round(10000 / avgDt) / 10 : 0;
-
-    return {
-      tickEnergyFloor,
-      onsetEnergyFloor,
-      silenceRms: Math.round(silenceRms * 1000) / 1000,
-      musicRms: Math.round(musicRms * 1000) / 1000,
-      silenceRatio: Math.round(silenceRatio * 100) / 100,
-      separation,
-      samplesUsed: N - skip,
-      sampleRateHz,
-      hasSilentSection,
-    };
-  }
-
-  /** Intern: kallas från tickInner med bands.totalRms (rå mic-energi). */
-  private recordAutoTuneSample(rms: number): void {
-    if (!this.autoTuneActive) return;
-    const elapsed = Date.now() - this.autoTuneStartedAt;
-    if (elapsed >= this.autoTuneDurationMs) {
-      this.autoTuneActive = false;
-      return;
-    }
-    const cap = this.autoTuneCap;
-    if (cap === 0) return;
-    this.autoTuneSamples[this.autoTunePos] = rms;
-    this.autoTuneTickMs[this.autoTunePos] = this.tickMs;
-    this.autoTunePos = (this.autoTunePos + 1) % cap;
-    if (this.autoTuneCount < cap) this.autoTuneCount++;
-  }
 
 
   // ── KVAR I LOTUS-RAMEN (inte block i ritningen än - ägaren avgör, se LAGET.md 11-29) ──
@@ -2245,8 +1924,6 @@ export class PiLightEngine {
       inf.tv = this._tvMode; inf.klapp = this._clapMode;
       // När paketet visas: radions nästa händelse (tick-synken). Effekten räknar pulsen för det ögonblicket.
       { const pn = performance.now(); inf.visasMs = Date.now() + (nextRasterEventAt(pn, this._guardMs) - pn); }
-      // Drop-blixten: en blixt som hann sättas innan showen laddades får inte overrida den efteråt.
-      inf.dropBlixt = !this._show && this.dropFlashUntil > _tickStart;
       inf.klappPa = this._clapMode && this._clapLastMs > 0 && (_tickStart >= 0 ? Date.now() - this._clapLastMs : 1e9) < 150;
 
       // ── MOTORN: INPUT → (analysatorn) → DIRIGENT → EFFEKT → HEARTBEAT → OUTPUT ──
@@ -2272,9 +1949,6 @@ export class PiLightEngine {
       const floorN = this.tc.brightnessFloor / 100;
       _diag.loudness = ampEnv;
       _diag.ceiling = floorN + (1 - floorN) * ampEnv;
-
-      // Auto-tune sampler: registrera RÅ mic-RMS så analysen kan separera tysta partier (rumsbrus) från musik-nivå.
-      if (this.autoTuneActive) this.recordAutoTuneSample(bands.totalRms);
 
       // ── FRAME_RECORDER — sann utsignal, en rad per faktiskt skickad ram (~53 Hz).
       // HTTP-pollning duger inte: för glest samplat för pulsformen, OCH 33 Hz-polling
