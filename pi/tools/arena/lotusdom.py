@@ -19,8 +19,9 @@ Domaren bygger (tools/arena/bygg.sh) det som saknar dist/, kör det som saknar u
    bara går. Ljusstyrke mässigt och fadning"                                    i de låsta partierna: |median|+|p10|+|p90| + 5x(|fall|+|stig|) (ned)
  6 (struken: "behövs inte då den skall ju styras av 7")
  7 "ett vred för att öka minska 'mjukheten'"                        vred      cal.mjukhet 0 / 0,5 / 1. Alla mått räknas som medel över de tre
-                                                                     lägena (lika bara på 0,5). SPÄRR: mjukhet 1 måste vara mjukare än 0
-                                                                     (fallet median minst 15 % långsammare eller pulsen minst 15 % lägre).
+                                                                     lägena (lika bara på 0,5). SPÄRR (skärpt 11-30, ägaren: "mjukt är långsamt fall, ju mjukare, ju
+                                                                     mindre skall man reagera på ledlisten"): vid mjukhet 1 fall högst 0,6 x
+                                                                     fallet vid 0 OCH puls högst 0,85 x pulsen vid 0.
 Hörs pulsen: basenergins sväng (topp - dal) i 2 s-fönstret >= 0,35 = hörs, < 0,20 = hörs inte (analysatorns bassEnergy).
 POÄNG = 100 x summa vikt x relativ förbättring mot bas (varje rad klipps till +-1):
   tak_korr 0,10  tak_spann 0,10  puls 0,20  tyst 0,15  hack 0,25  lika 0,20.
@@ -244,7 +245,8 @@ def main2():
         if rows['tak_korr'] < B['tak_korr'] - 0.05: disk.append(f"taket följer energin {rows['tak_korr']:.3f} < bas {B['tak_korr']:.3f} - 0,05")
         if i != 'bas':
             hard, mjuk = pk[0.0], pk[1.0]
-            if not (mjuk['fall'] <= 0.85 * hard['fall'] or mjuk['puls'] <= 0.85 * hard['puls']): disk.append('vredet verkar inte')
+            if not (mjuk['fall'] <= 0.6 * hard['fall'] and mjuk['puls'] <= 0.85 * hard['puls']):
+                disk.append(f"vredet: mjukt ska falla långsamt och reagera mindre (fall {hard['fall']:.2f} -> {mjuk['fall']:.2f}, puls {hard['puls']:.1f} -> {mjuk['puls']:.1f})")
             fl = [f for f in andrade(os.path.join(K_, i), bas) if f not in TILLATNA]
             if fl: disk.append('ändrade filer: ' + ', '.join(fl[:4]))
         if fel: disk.append(f'{fel} fel i riggen')
