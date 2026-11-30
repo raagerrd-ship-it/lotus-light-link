@@ -1,8 +1,9 @@
-# Modulerna och deras regler
+# Kedjan och dess regler
 
-## Reglerna (ägaren 2026-11-30, gäller före allt annat i den här filen)
+*Gäller både lotus (`lotus-light-link`) och ladan (`dmx-control/pi-dmx`). Filen är identisk i båda repona. Ändras den, ändras den
+på båda ställena. Omskriven 2026-11-30 efter ägarens ritning. Den äldre versionen (2026-09-23) ligger i `docs/arkiv/`.*
 
-Ritningen: `docs/kedjan/agarens-ritning-motor-20261129.jpg` i pi-dmx.
+## De sju reglerna (ägaren 2026-11-30)
 
 1. **Input** tar in låten, rå.
 2. **Analysatorn** berättar om låten.
@@ -12,93 +13,48 @@ Ritningen: `docs/kedjan/agarens-ritning-motor-20261129.jpg` i pi-dmx.
 6. **Output** anpassar bara till vad lamporna och rökmaskinen klarar.
 7. **Motorn** kör delarna i ordning.
 
-Ordningen: INPUT → GRUNDANALYS → SNABB → EFFEKT → HEARTBEAT (eller nej-vägen) → OUTPUT, och GRUNDANALYS → LÅNGSAM → DIRIGENT → EFFEKT.
-Effekten får läsa den långsamma informationen direkt. Blocken anropar aldrig varandra, utan motorn för svaren vidare.
-Analysatorn, motorn, dirigenten, effektdelen och heartbeat är samma filer i båda systemen. Det som skiljer är vilka effekter som
-finns, och input och output (hårdvaran). Output har bara kalibreringen: lampornas mappning och diodens gränser, och rökmaskinens
-gränser (längsta puff, paus, uppvärmning). Inga beslut och ingen ljusform ligger där.
+## Ritningen
 
-*Allt nedan är äldre (2026-09-23) och gäller bara där det inte strider mot reglerna ovan. Kedjebilden nedan, med heartbeat som
-sidoberäkning, är ersatt av ritningen.*
-
-*Ägarens krav 2026-09-23: "alla moduler har tydliga regler för vad de får göra och inte — då kan vi ha exakt samma moduler på vissa
-ställen, för två olika input och två olika output." Den här filen ligger identiskt i `lotus-light-link/ARKITEKTUR.md` och
-`dmx-control/pi-dmx/ARKITEKTUR.md`. Ändras den, ändras den på båda ställena.*
-
-Kedjan är densamma i båda systemen:
+Bild: `pi-dmx/docs/kedjan/agarens-ritning-motor-20261129.jpg`.
 
 ```
-INPUT  →  ANALYS (snabb | långsam)  →  DIRIGENT  →  OUTPUT
-                     └──── HEART-BEAT / ENERGI ────┘   (sidoberäkning: två globala tal)
+                       ┌─> LÅNGSAM ──> DIRIGENT ─┐
+INPUT ──> GRUNDANALYS ─┤        ┆                 ▼
+                       └─> SNABB ───────────> EFFEKT ──> HEARTBEAT ──> OUTPUT
+                                                  └──── nej-vägen ────┘
+└──────────────────────────────── MOTOR (ramen) ────────────────────────────────┘
 ```
 
-| Modul | lotus (BLE-remsa) | pi-dmx (DMX-rigg) | Kod |
-|---|---|---|---|
-| INPUT | ALSA/mic | aux/mic (codec) | `pi/src/alsaMic.ts` · `src/audio.ts` |
-| ANALYS | **identisk** | **identisk** | `audio-analyser/` (kopieras fil för fil) |
-| DIRIGENT | en effekt ("uniform") | 43 effekter + val | `piEngine` (implicit) · `src/effects.ts` + `effects/*.ts` |
-| HEART-BEAT/ENERGI | **identisk** | **identisk** | `heartbeat/heartbeat.ts` + `contract.ts` |
-| OUTPUT | 1 lampa, BLE-paket på radions raster | N fixturer, DMX-ram 40 Hz | `piEngine` steg 6/7 + `ble-driver/` · `postprocess.ts` + `dmx.ts` |
+- Den prickade linjen: effekten får läsa den långsamma informationen direkt, inte bara dirigentens val.
+- **Motorn** ensam styr ordningen. Blocken anropar aldrig varandra. De får information, lämnar ett svar, och motorn för det vidare.
+- Två takter: i ljudets takt (varje hopp) kör motorn grundanalysen och den snabba vägen. Den långsamma vägen räknar i en egen tråd,
+  och motorn tar dess senaste svar utan att vänta. I lampans takt kör motorn dirigent → effekt → heartbeat → output.
 
-Regeln för "identisk": samma fil, samma innehåll, kopierad — aldrig lokalt lappad. Sedan 2026-09-24 ÄR analysatorn en fil: `analyser.ts`, `split.ts`, `slowWorker.ts`, `tempoTracker.ts` och inspelaren `recorder/recorder.ts` är byte-identiska i båda repona (md5-manifest `ANALYSER_SHARED.md5`; båda deployskripten vägrar deploya vid avvikelse). Systemskillnader bor BARA i `analyserProfile.ts` (env-prefix + standardvärden). Ändra i lotus, kopiera till DMX, `analyser_shared.py --write` i båda, bevisa med `analyserParity.mjs` (0 avvikande hop per system) eller bänk. Inspelaren är en egen modul (INPUT → recorder, läser Frame), analysatorn vet inte att den finns. Bevis: `splitProof.mjs` (analys), `heartbeatProof.mjs`
-(heart-beat). En förbättring som bevisas i det ena systemet flyttas till det andra som fil, inte som idé.
+## Vad varje block får och inte får göra
 
----
+| Block | Får | Får inte |
+|---|---|---|
+| **Input** | Ta in ljudet rått (mic eller linje) och lämna det till analysatorn | Förstärka, jämna ut eller tolka för ljusets skull |
+| **Analysatorn** | Ge all information om låten: nivå mot referens, bas, kick, tempo, klocka, etta, tillit, sektion, drop/minidrop, låtgräns, tystnad, låtminne | Forma ljus. Inga tal valda för hur ljuset ser ut (uttoning, spann, kurvor, hålltider för ögat). Ingen utjämning av signalen för ljusets skull |
+| **Dirigenten** | Välja effekt ur systemets effektlista med nyckelknippor (alla nycklar krävs, hålltid per nyckel), och läsa analysatorns information | Räkna egen låtinformation eller läsa effektens interna räknare |
+| **Effekten** | Forma ljuset: nivå, puls, uppgång, utjämning, färg och palett, rörelse. Säga om heartbeat ska användas (nej-vägen). Läsa snabb och långsam information | Mäta ljudet själv (rå mic-RMS, råspektrum) eller ha en egen klocka bredvid analysatorns |
+| **Heartbeat** | Tona ner efter effekten: upp direkt, ner högst med fallets tid. Fallets tid är systemets inställning | Ligga före effekten. Göra något när effekten valt nej-vägen |
+| **Output** | Kalibrering mot hårdvaran: lampornas mappning, diodens gränser (tändpunkt, flimmer, minsta på-tid), rökmaskinens gränser (längsta puff, paus, uppvärmning), sändningen | Ljusform, färgval, sektionstak, ramp, TV-läge, beslut om när det ska röka |
+| **Motorn** | Köra blocken i ordning, i rätt takt, och föra svaren vidare | Räkna något på ljuset eller låten |
 
-## INPUT
-**Får:** läsa hårdvaran, leverera 375 Hz-hop (128 sampel @ 48 kHz) med en monoton ljudklocka; sköta gain så att analysen får en
-signal i rätt storleksordning (lärd gain per volym i lotus).
-**Får inte:** tolka musiken (inget onset, ingen nivå-till-ljus, ingen bandviktning som betyder något för ljuset). Ljusets nivåkanal tas
-ur ANALYS, inte ur INPUT — spektral viktning i INPUT var rotorsaken till lotus nivå-r 0,28 (agent L 09-23).
-**Ut:** `Float32Array(128)` per hop + `audioClockMs`.
+## Samma filer i båda systemen
 
-## ANALYS
-**Får:** allt som handlar om att förstå ljudet: FFT, band, onset, kick, nivå/energi, drop, tempo, gridfas, sektion, minne inom låten,
-förutsägelse. Två trådar: **snabb** (per hop, latenskritisk: FFT, band, onset, kick, nivå, drop) och **långsam** (worker på egen kärna:
-tempo, gridfas, sektion, upprepning, förutsägelse), sammanbundna av `split.ts` (SAB-ring, kommandon som flaggor i recordet).
-**Får inte:** veta något om lampor, effekter, kalibrering eller hårdvara; ändra beteende beroende på vilket system som kör (bara env-flaggor
-som är dokumenterade i filen); lära mellan spelningar (låtminnet är avstängt med avsikt — minnet gäller INOM spelningen).
-**Lär sig:** bara på PC:n mot facit (korpus, bänk, agenter); det som vinner på test mot båda faciten deployas som kod.
-**Ut:** `Frame` — level/energy/flux/kick, bpm + beatAnchorMs/beatPhaseMs, dropCount/buildUp/inRiser, section + sectionTier/sectionBars/
-prevSection, expectHighInMs, levelVsHighDb, repeatSim, profile (punch/bass/bright/beat/bassline), spec/onset/drum.
+| Delat (samma fil, md5-manifest och deployspärr) | Eget per system |
+|---|---|
+| Analysatorn (i dag 15 filer, `ANALYSER_SHARED.md5`) | Input (lotus: mikrofonen via ALSA; ladan: linjeingången) |
+| Motorn (`kedjan/motor.ts`) | Effektlistan (lotus: nivå och andning; ladan: looks och effekter) |
+| Dirigenten (`kedjan/dirigent.ts`) | Output (lotus: en BLE-list; ladan: åtta DMX-lampor och rökmaskinen) |
+| Effektdelen (hur en effekt kopplas in) | Kalibreringen av hårdvaran |
+| Heartbeat (`kedjan/heartbeat.ts`) | |
 
-## DIRIGENT
-**Får:** välja VAD som visas: vilken effekt (DMX) och när det byts; läsa hela `Frame` (sektion, tier, förutsägelse, basgång, karaktär);
-deklarera per effekt vilka globala modulatorer som ska gälla (`modulate: { energy, pulse }`) och skriva över effektens standard
-(t.ex. puls av vid låg tillit, energi på i lugnt parti).
-**Får inte:** sätta absoluta ljusnivåer, räkna egna nivå- eller pulskurvor, läsa kalibreringen, känna till fixturernas golv/max eller
-protokoll. Effekternas utdata är AVSIKT: färg + relativ intensitet 0–1 per lampa.
-**Ut:** `Intent { lamps: [{ rgb, level }], modulate }`.
-**Mått:** effektmix (`tools/effectMix.mjs`: hur många effekter, hur jämnt, uppehåll), likhet mellan effekter (`effectSimilarity.mjs`).
+## Läget (2026-11-30)
 
-## HEART-BEAT / ENERGI
-**Får:** räkna två GLOBALA tal per tick ur ANALYS + kalibreringens rattar: `ceiling` (energitaket: nivå × sektionsreferens × uppbyggnad,
-drop lyfter mot 1) och `pulse` + `pulseDepth` (pulskurvan ur taktklockan, prediktiv mot visningsögonblicket; djup = tillit × sektionens
-pulsvikt × kalibrerat djup).
-**Får inte:** veta något om lampor, effekter, färger eller protokoll; röra avsikten; känna till hur många lampor som finns.
-**Ut:** `Envelope { ceiling, pulse, pulseDepth }`.
-**Mått:** taket mot ljudet (`ceilR` i facit-tjänsten), pulsen mot slagen (on-beat-andel).
-
-## OUTPUT
-**Får:** komponera: `ljus_i = kal_i( level_i × (energy ? ceiling : 1) × (pulse ? 1 − d + d·pulse : 1) )`; tystnadsgrinden (ingen musik →
-mörkt, gäller ALLA effekter även de som skippar energin); kalibrering per lampa (golv/max, gamma, tändtröskel LAMP_MIN); ballistik som
-hör till lampan (attack/release som kompenserar lampans egen tröghet); kodning och tidsättning mot hårdvaran (BLE-paket i fas med
-radions raster; DMX-universum 40 Hz).
-**Får inte:** välja effekt, tolka musiken, räkna puls eller energi; ändra betydelsen av ett sparat kalibreringsfält.
-**DMX (lampkontraktet 2026-11-08):** `engine/src/output.ts` är ENDA stället med lampfysik - kurva (`cal.gamma`), tak (`cal.top`),
-tändpunkt/dödzon (`cal.on*`), minsta tända nivå, ljusmatchning mellan kulörer, bikanalsgrind. Effekter, dirigent och stunder ger 0..1 per
-kanal och lampa; där motorn menar ljus (energins andel, uttoningens tidskonstant) frågar den output per lampa (`lampLevel`, `lampFadeK`).
-**Mått:** ljud→ljus-latens (klapp + 240 fps-video: 30 ms, accepterad, ej kompenserad), stigtid, paketluckor.
-
----
-
-## Regler som gäller alla moduler
-1. **Kontrakt i typer, inte i prosa.** `heartbeat/contract.ts` (Intent, Envelope, ModulateFlags, composeLamp) och `Frame` i
-   `audio-analyser/analyser.ts` är gränssnitten. En modul importerar bara sina grannars typer.
-2. **Ingen modul vet vilket system den kör i.** Skillnader uttrycks som konfiguration (antal lampor, kalibrering, env-flaggor), aldrig som
-   `if (lotus)`.
-3. **Bevis före beteendeändring.** Utbrytning/flytt = bit-identiskt (proof-skript). Beteendeändring = bänk mot facit (analys), mixmått
-   (dirigent), eller ögat i ladan/källaren (heart-beat, output) — och alltid opt-in-flagga först så gamla vägen finns att jämföra med.
-4. **Latenskritiskt stannar i den snabba tråden**: allt som ska påverka ljuset inom ett paket (kick, nivå, drop, puls, output). Allt som
-   får ta sekunder (tempo, sektion, minne, förutsägelse) går i workern.
-5. **Hemligheter** (lösenord, molnnycklar) finns bara i miljön, aldrig i kod, commits eller rapporter.
+- **Lotus** följer ritningen (`pi/src/kedjan/`, utlagd 11-30). Kvar utanför ritningen: färgen, TV-läget och klappläget ligger i output,
+  och showen ligger i `show.ts`.
+- **Ladan** följer inte ritningen än: allt efter analysatorn ligger i `EffectEngine` (`engine/src/effects.ts`). Stegplanen står i
+  `pi-dmx/docs/kedjan/dmx-mot-ritningen-20261130.md`, och läget i `pi-dmx/LAGET.md`.
