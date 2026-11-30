@@ -19,14 +19,15 @@
  * HEARTBEAT PÅ/AV PER EFFEKT (ägaren: "effekten får stänga av den"): cal.heartbeatAndning / heartbeatNiva
  * (standard på). Ut-värdet heartbeat = 1 − (summan av vikterna för effekter med heartbeat av), alltså exakt 1 när alla är på.
  */
-import { ceilingFrom, composeEnergy, pulseSplit, pulseEnvelope, pulseAmpFor, PULSE_NOMINAL, type PulseSplitOut, type PulseShapeParams } from '../heartbeat/heartbeat.js';
+import { ceilingFrom, pulseSplit, pulseEnvelope, pulseAmpFor, PULSE_NOMINAL, type PulseSplitOut, type PulseShapeParams } from '../heartbeat/heartbeat.js';
 import type { EffektBlock, EffektUt } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { DirigentVal, EffektVal, Nyckel } from './dirigent.js';
 
 /** Ljuset genom lotus-kedjan: formen 0..1, effektens tystnad (output låter färg-tilten vila i tystnad) och hur stor del av ljuset
  *  som kommer från takteffekterna (heartbeatets fall väljs ur den). */
-export interface LotusLjus { form: number; tyst: boolean; takt: number }
+/** form = effektens fulla ljus (0..1, utan låtens energi), energi = låtens energi just nu (0..1), som HEARTBEAT lägger på. */
+export interface LotusLjus { form: number; energi: number; tyst: boolean; takt: number }
 
 /**
  * LOTUS EFFEKTER - listan dirigenten väljer ur, med nycklar (ägaren 11-29: "nivå och andning kan ju finnas kvar, och det kan ju
@@ -58,8 +59,7 @@ export const heartbeatFallMs = (ljus: LotusLjus, info: LotusInfo): number => {
   return (+cal.effektFallMs || 0) * ((1 - w) * 0.5 + w * (1 - Math.max(0, Math.min(1, (info.bpm - 80) / Math.max(1, (+cal.fallTopBpm || 120) - 80)))));
 };
 
-/** Effekt NIVA: ljuset följer musikens styrka (tak × sektionsskala × förväntan, dropen lyfter mot 1). Ingen puls. */
-export const effektNiva = (ceil: number, secScale: number, build: number, dropBoost: number): number => composeEnergy(ceil, secScale, build, 0, 0, dropBoost);
+/** Effekt NIVA: fullt ljus (1); låtens energi läggs på av heartbeat (11-30). Ingen puls. */
 /** Effekt ANDNING I TAKT (11-10): klockans puls med fast djup på FRASENS tak (glidande över slowMs, aldrig per slag, så lugna/starka
  *  partier syns utan flimmer). Ingen nivå per slag, förväntan eller drop ovanpå.
  *  11-11 SNABBT UPP (ägaren: "har det varit tyst och en punch kommer så syns inte det"): taket stiger över uppMs, faller som förut
@@ -160,26 +160,11 @@ export class AndningPuls {
   }
 }
 
-/** Sektionsminnets konsumenter (2026-09-21): förvarning före refräng och dynamik mot låtens egen refräng. */
-const EXPECT_LIFT_MS = Math.max(0, Number(process.env.LOTUS_EXPECT_LIFT_MS ?? 3000) || 0);
-const SECTION_DYN_DB = Math.max(0, Number(process.env.LOTUS_SECTION_DYN_DB ?? 12) || 0);
-const SECTION_DYN_FLOOR = Math.min(1, Math.max(0.1, Number(process.env.LOTUS_SECTION_DYN_FLOOR ?? 0.45) || 0.45));
-
-/**
- * SEKTIONSBETEENDE. Vilket ljus varje del av en låt ska ha (låtminnet).
- * Tabellen kommer från ägarens egen tidigare kod (sectionLighting.ts): modellen säger VAD som börjar, tabellen vad ljuset gör.
- * scale = tak på ljusstyrkan, pulse = hur djupt takten får modulera.
- */
-export const SECTION: Record<string, { scale: number; pulse: number }> = {
-  intro:  { scale: 0.55, pulse: 0.45 },
-  verse:  { scale: 0.75, pulse: 0.70 },
-  chorus: { scale: 1.00, pulse: 1.00 },
-  bridge: { scale: 0.65, pulse: 0.55 },
-  break:  { scale: 0.40, pulse: 0.25 },
-  inst:   { scale: 0.85, pulse: 0.85 },
-  solo:   { scale: 0.90, pulse: 0.90 },
-  outro:  { scale: 0.55, pulse: 0.45 },
-};
+/** INGEN SKILLNAD MELLAN LÅTENS DELAR (ägaren 11-30 i källaren: "i källaren behöver effekten inte köra refräng" och "i refräng kom
+ *  dynamik, så kör bara den i effekten"): effekten beter sig alltid som i refrängen, och lotus
+ *  bryr sig bara om takt och energi ("vi skulle ju inte bry oss om vers eller inte i lotus"). Energin = frame.bassEnergy och bärs av
+ *  heartbeat. Borta: basens partinivå (bassLevel), sektionsdynamiken mot refrängen (sectionLevelVsHighDb), förvarningen före refrängen (expectHighInMs) och sektionstabellen
+ *  ur låtminnet (tak och pulsdjup per del). */
 /**
  * UPPSPELNING: låtens EGEN energikurva driver taket (låtminnet). Offline är HELA låtens dynamik känd, så fönstret sätts mot låtens
  * egen 95-percentil - en gång, korrekt - i stället för att gissa taket ur de senaste sekunderna.
@@ -204,7 +189,7 @@ const BUILD_TOP = 0.35;  // hur högt det är precis före dropen
 export interface EffektDiag { wlevel?: number; wdb?: number; wdbSlow?: number; anchorDb?: number }
 
 export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLjus> {
-  private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 0, tyst: false, takt: 0 }, heartbeat: 1 };
+  private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 0, energi: 0, tyst: false, takt: 0 }, heartbeat: 1 };
   /** Andningens puls (SNABB), räknad här varje tick ur analysatorns klocka. */
   readonly puls = new AndningPuls();
   // ── övergången mellan effekterna (glider, så sista pulsen klingar ut i stället för att klippas) ──
@@ -230,15 +215,13 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   private readonly _psOut: PulseSplitOut = { p: 0, pn: 0, one: 0 };
   private _pbShape = 0;
   private _effCeil = 0;
-  secScale = 1;
-  private _secPulse = 1;
+  /** Alltid 1 (ingen sektionsskala sedan 11-30), kvar för diagnostiken i show.ts. */
+  readonly secScale = 1;
   dropIdx = 0;
   dropBoost = 0;
   // ── låtminnet (sätts vid låtbyte) ──
   private _parts: any[] | undefined;
   private _drops: any[] | undefined;
-  private _secNormS = 1;
-  private _secNormP = 1;
   private _pbEnergy: number[] | null = null;   // 0..255, 100 ms-raster
   private _pbRef = 0;                          // låtens 95-percentil
 
@@ -263,20 +246,10 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   }
   /** Låtbyte: nollställ låtminnets del; hit = minnesposten (null = okänd låt). */
   nyLat(hit: any | null): void {
-    this.secScale = 1; this._secPulse = 1;
-    this._secNormS = 1; this._secNormP = 1;
     this._pbEnergy = null; this._pbRef = 0; this._pbShape = 0;
     this.dropIdx = 0; this.dropBoost = 0;
     this._parts = hit?.parts; this._drops = hit?.drops;
     if (!hit) return;
-    // NORMALISERA SEKTIONERNA MOT LÅTENS EGEN TOPP: tabellens värden är relativa; den starkaste sektionen ger fullt ljus.
-    let mS = 0, mP = 0;
-    for (const p of (hit.parts ?? [])) {
-      const sp = SECTION[p.label];
-      if (sp) { if (sp.scale > mS) mS = sp.scale; if (sp.pulse > mP) mP = sp.pulse; }
-    }
-    this._secNormS = mS > 0 ? 1 / mS : 1;
-    this._secNormP = mP > 0 ? 1 / mP : 1;
     // Referensnivå ur låtens EGEN fördelning (95-percentilen, inte maxvärdet).
     const e: number[] | undefined = hit.energy;
     if (e && e.length > 50) {
@@ -291,11 +264,10 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     // ── 1. FORMEN ──
     let shape: number;
     if (!info.tv) {
-      // BASEN UR ANALYSATORN (11-29): shape = frame.bassEnergy (basens tryck 0..1 mot frasens tak) × frame.bassLevel (partiets
-      // bastak mot refrängens, 1 i refrängen). Samma storheter som DMX läser. Uppgången (lightRiseMs) och utjämningen nedåt
-      // (lightSmoothMs) är effektens.
+      // BASEN UR ANALYSATORN: energin = frame.bassEnergy (basens tryck 0..1 mot frasens tak), utan partinivån sedan 11-30.
+      // Uppgången (lightRiseMs) och utjämningen nedåt (lightSmoothMs) är effektens.
       const _fb = info.frame;
-      const raw = _fb ? _fb.bassEnergy * _fb.bassLevel : 0;   // analysatorn ger 0 i tystnad
+      const raw = _fb ? _fb.bassEnergy : 0;   // analysatorn ger 0 i tystnad; låtens energi, som heartbeat lägger på (11-30, ingen bassLevel)
       const downMs = Math.max(1, cal.lightSmoothMs ?? 60);
       const upMs = cal.lightRiseMs ?? 0;
       const rising = this._bassSm !== undefined && raw > this._bassSm;
@@ -399,11 +371,7 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     const { one } = pulseSplit(0, puls, cal.barAccent ?? 1, this._psOut);
     // buildUp OCH ettan höjer TAKET (adderas inte ovanpå — då klampar de bort pulsen)
     const _f = info.frame;
-    let bu = (_f && (_f as any).buildUp) ? (_f as any).buildUp : 0;
-    // FÖRVARNING (2026-09-21, sektionsminnet): expectHighInMs = ms tills nästa refräng väntas; de sista EXPECT_LIFT_MS lyfts taket
-    // som en riser så ljuset "gasar" IN i refrängen. LOTUS_EXPECT_LIFT_MS=0 = av.
-    const _ex = _f ? ((_f as any).expectHighInMs ?? -1) : -1;
-    if (EXPECT_LIFT_MS > 0 && _ex > 0 && _ex <= EXPECT_LIFT_MS) { const l = 1 - _ex / EXPECT_LIFT_MS; if (l > bu) bu = l; }
+    const bu = (_f && (_f as any).buildUp) ? (_f as any).buildUp : 0;
     // UPPSPELNING: taket ur låtens egen energikurva (låtminnet). Faller tillbaka på micen så fort klockan tappar.
     let shapeUse = shapeSm;
     if (this._pbEnergy) {
@@ -427,33 +395,8 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
         }
       }
     }
-    // TAKET (heartbeat/heartbeat.ts ceilingFrom): nivåform × uppbyggnad, ettan lyfter, sedan SEKTIONSDYNAMIK (2026-09-21):
-    // levelVsHighDb = blockets dB mot senaste refrängens medel - LÅTENS EGEN referens. Tystare än refrängen -> taket ×
-    // (1 + dB/SECTION_DYN_DB), golv SECTION_DYN_FLOOR. 0 = av.
-    const _lv = _f ? ((_f as any).sectionLevelVsHighDb ?? 0) : 0;
-    const ceil = ceilingFrom(shapeUse, bu, cal.buildUpGain ?? 0, one, cal.barAccentLift ?? 0.30, _lv, SECTION_DYN_DB, SECTION_DYN_FLOOR);
-
-    // SEKTIONSBETEENDE (låtminnet): kräver att vi VET var i låten vi är; annars tabellens neutrala 1/1.
-    let _tgtScale = 1, _tgtPulse = 1;
-    const _parts = this._parts;
-    if (_parts && _parts.length) {
-      const _pos = info.pos();
-      if (_pos != null) {
-        let _lab = '';
-        for (let i = _parts.length - 1; i >= 0; i--) {
-          if (_pos >= _parts[i].t) { _lab = _parts[i].label; break; }
-        }
-        const _sp = SECTION[_lab];
-        if (_sp) {
-          _tgtScale = Math.min(1, _sp.scale * this._secNormS);
-          _tgtPulse = Math.min(1, _sp.pulse * this._secNormP);
-        }
-      }
-    }
-    // Glid, hoppa inte: ~2 s = ungefär en fras.
-    const _secA = Math.min(1, tickMs / 2000);
-    this.secScale += (_tgtScale - this.secScale) * _secA;
-    this._secPulse += (_tgtPulse - this._secPulse) * _secA;
+    // TAKET (heartbeat/heartbeat.ts ceilingFrom): nivåform × uppbyggnad, ettan lyfter. Ingen sektionsdynamik (11-30).
+    const ceil = ceilingFrom(shapeUse, bu, cal.buildUpGain ?? 0, one, cal.barAccentLift ?? 0.30, 0, 0, 1);
 
     // DROPS UR MINNET: fyras DROP_PRE_MS före sin tidpunkt. Index går bara framåt; hoppar positionen bakåt (seek) söks det om.
     const _drops = this._drops;
@@ -497,14 +440,19 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     this.effW += (_mot - this.effW) * glid(tickMs, _mot ? cal.dirigentInMs : cal.dirigentUtMs);
     const w = this.effW < 0.001 ? 0 : this.effW;
     const pnEff = Math.min(1, puls / PULSE_NOMINAL);
-    { const _c = ceil * this.secScale; this._effCeil = this._effCeil <= 0 ? _c : this._effCeil + (_c - this._effCeil) * Math.min(1, tickMs / (_c > this._effCeil ? ANDNING.uppMs : ANDNING.slowMs)); }
-    const energyForm = w * effektAndning(this._effCeil, info.tc.beatDepth * this._secPulse, pnEff)
-      + (1 - w) * effektNiva(ceil, this.secScale, _build, this.dropBoost);
+    // EFFEKTEN KÖR FULLT, HEARTBEAT LÄGGER PÅ ENERGIN (ägaren 11-30: "så effekten skall köra fullt, sen heartbeat på output, så vi
+    // får med när låten går upp och ner i energi"). form = effektens ljus utan låtens energi: andningens puls på fullt tak, nivå = fullt.
+    // energi = låtens energi (andningen: frasens tak, upp på uppMs och ner på slowMs; nivå: taket × förväntan, dropen lyfter mot 1).
+    { const _c = ceil; this._effCeil = this._effCeil <= 0 ? _c : this._effCeil + (_c - this._effCeil) * Math.min(1, tickMs / (_c > this._effCeil ? ANDNING.uppMs : ANDNING.slowMs)); }
+    const form = w * effektAndning(1, info.tc.beatDepth, pnEff) + (1 - w);
+    let energi = w * this._effCeil + (1 - w) * ceil * _build;
+    if (this.dropBoost > 0) energi += this.dropBoost * (1 - energi);
+    if (energi > 1) energi = 1; else if (energi < 0) energi = 0;
 
     // HEARTBEAT PÅ/AV: andelen av ljuset som kommer från effekter med heartbeat av (0 när alla är på -> heartbeat exakt 1).
     const av = (cal.heartbeatAndning === false ? w : 0) + (cal.heartbeatNiva === false ? 1 - w : 0);
     const ut = this.ut;
-    ut.ljus.form = energyForm; ut.ljus.tyst = tyst; ut.ljus.takt = w;
+    ut.ljus.form = form; ut.ljus.energi = energi; ut.ljus.tyst = tyst; ut.ljus.takt = w;
     ut.heartbeat = 1 - av;
     return ut;
   }
