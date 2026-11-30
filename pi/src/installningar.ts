@@ -197,6 +197,9 @@ export interface LightCalibration {
   /** FÄRG-TILT: hur mycket spektralbalansen får värma/kyla palett-färgen.
    *  0 = ren palett, 0.25 = default mild. Påverkar ALDRIG brightness. */
   colorSpectralTilt: number;
+  /** MJUKHETSVREDET (ägaren 11-30): 0 = hårdast (djup puls, snabbt fall till nästa slag), 1 = mjukast (grund puls, långsamt fall).
+   *  Styr slagens envelope i effekten (djupet och fallets form), båda effekterna. */
+  mjukhet: number;
   [key: string]: any;
 }
 
@@ -270,6 +273,7 @@ const DEFAULT_CAL: LightCalibration = {
   shapeSmoothUpMs: 25,       // känsligaste ratten: 250 kväver allt, 15 → strobe, 0 → fladder
   shapeSmoothDownMs: 150,
   colorSpectralTilt: 0.25,
+  mjukhet: 0.5,              // mjukhetsvredet (11-30): 0 hård puls, 1 mjukast
 };
 
 
