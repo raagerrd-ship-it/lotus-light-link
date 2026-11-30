@@ -458,7 +458,9 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     if (this.dropBoost > 0) tak += this.dropBoost * (1 - tak);
     if (tak > 1) tak = 1; else if (tak < 0) tak = 0;
     const form = w * effektAndning(tak, info.tc.beatDepth, pnEff) + (1 - w);
-    let energi = ceil * _build;
+    // NIVÅ (takten osäker = ren energi, ägaren 11-30 "vade vi inte kvar att när takt var osäker kör på ren energi?"): samma energi som
+    // andningens tak (medlet från golvet, förväntan, dropen), och heartbeat bär fallet. Förr basens energi direkt = toppen vid varje kick.
+    let energi = (this._ceilMedel > ANDNING.golv ? (this._ceilMedel - ANDNING.golv) / (1 - ANDNING.golv) : 0) * _build;
     if (this.dropBoost > 0) energi += this.dropBoost * (1 - energi);
     if (energi > 1) energi = 1; else if (energi < 0) energi = 0;
 
