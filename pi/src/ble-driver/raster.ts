@@ -14,7 +14,7 @@
  * (PLL mot rastret, som taktklockan mot musiken — kristallerna driver några ppm).
  *
  * Alltid PÅ som mätare (write→kvitto-latens, periodjitter) så före/efter kan jämföras;
- * motorn lägger sin tick i fas bara med LOTUS_TICK_SYNC=1 (piEngine).
+ * motorn lägger alltid sin tick i fas med rastret (piEngine, tick-synken; förr bara med LOTUS_TICK_SYNC=1).
  */
 
 import { getNoble } from './noble-singleton.js';

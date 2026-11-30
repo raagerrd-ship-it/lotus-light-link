@@ -2,9 +2,7 @@
  * PiLightEngine — headless audio→light pipeline for Raspberry Pi.
  * 
  * EVENT-DRIVEN ARCHITECTURE:
- * Instead of a timer polling latestBands, the ALSA mic fires onFFTReady
- * which triggers the engine immediately (if tickMs has elapsed).
- * This eliminates up to tickMs of latency from the mic→BLE path.
+ * Ticken går i fas med radions anslutningshändelser (TICK-SYNK nedan); band-ramen uppdaterar bara analysatorns underlag.
  * 
  * Pipeline: Mic PCM → FFT → [event] → Engine tick → BLE write
  * Latency: ~5.8ms (audio buffer) + <1ms (processing) + ~25ms (BLE) ≈ 31ms
@@ -20,50 +18,38 @@ import { renderShow, lastRenderedColors, DEFAULT_SHOW, SHOW_STEP_MS } from './sh
 import { renderBegin, renderEnd } from './perfStats.js';   // GC/tick/loop alltid på, GET /api/perf (10-18, samma fil som dmx-control)
 import { getHeapStatistics, getHeapSpaceStatistics } from 'v8';
 import { constants as perfConstants } from 'node:perf_hooks';
-import { getLatestBands, getLatestFrame, getLatestFrameAt, resetFluxState, onFFTReady, onFluxReady, stopMic, setBeatCutoffHz, setAnalyserBeatGrid, getAnalyserBeatErr, hintAnalyserTrackChange, FRAME_MS, getLightRawRms, audioClockMs, onLandmarks as micOnLandmarks, resetLandmarks, startFineEnergy, stopFineEnergy, getRecentKicks, getLatestKickAt } from './alsaMic.js';
+import { getLatestBands, getLatestFrame, getLatestFrameAt, resetFluxState, onFluxReady, stopMic, setBeatCutoffHz, getAnalyserBeatErr, hintAnalyserTrackChange, FRAME_MS, getLightRawRms, audioClockMs, onLandmarks as micOnLandmarks, resetLandmarks, startFineEnergy, stopFineEnergy, getRecentKicks, getLatestKickAt } from './alsaMic.js';
 import type { Frame } from './audio-analyser/index.js';
-import { hasBeat, beatIndex, beatPhase, nextBeatIn, MIN_BEAT_CONFIDENCE, type Beat } from './audio-analyser/beatClock.js';
 import { sendToBLE, clearQueuedWrite, flushQueuedWriteNow, hasQueuedWrite, setIdleColor, setSlotLeaseMs, startKeepAlive, stopKeepAlive } from './ble-driver/protocol.js';
 import { bleStats as bleStatsState } from './ble-driver/state.js';
 import { triggerIdleDisconnect, getHardcodedConnected } from './ble-driver/connect.js';
 import { isControllerDrainAttached, getOutstandingPackets } from './ble-driver/controllerDrain.js';
 import { nextRasterEventAt, getRasterStats, resetRasterWindow, NOMINAL_PERIOD_MS } from './ble-driver/raster.js';
-import { PulseTrack, pulseEnvelope, pulseAmpFor, type PulseShapeParams } from './heartbeat/heartbeat.js';
 import { Motor } from './kedjan/motor.js';
-import { LotusInput, type LotusInfo, type LotusPuls } from './kedjan/input.js';
+import { LotusInput, type LotusInfo } from './kedjan/input.js';
 import { Dirigent, type DirigentVal } from './kedjan/dirigent.js';
-import { LotusEffekt, LOTUS_EFFEKTER, heartbeatFallMs, type LotusLjus, type LotusEffektNamn } from './kedjan/effekt.js';
+import { LotusEffekt, LOTUS_EFFEKTER, ANDNING, heartbeatFallMs, type LotusLjus, type LotusEffektNamn } from './kedjan/effekt.js';
+import { MIN_BEAT_CONFIDENCE } from './audio-analyser/beatClock.js';
 import { Heartbeat } from './kedjan/heartbeat.js';
 import { LotusOutput } from './kedjan/output.js';
 
 /**
- * TICK-SYNK (2026-09-21, opt-in LOTUS_TICK_SYNC=1): motorn tickar i fas med radions
- * anslutningshändelser (raster.ts) i stället för på band-ramen. Varje tick räknas klart
- * TICK_SYNC_GUARD_MS före nästa förutsagda radiohändelse på färskaste analysatorstate, så
- * paketet lämnar Pi:n utan att ligga och vänta 0–intervall. Band-ramen (BAND_EVERY_HOPS)
- * uppdaterar då bara bands; sätt LOTUS_BAND_EVERY_HOPS lågt (3 = 8 ms) så underlaget är färskt.
- * Tickperioden är då rastret (nominellt intervall × 1,25 ms); tickInners egna filter (nivå-EMA, ankare, shape)
- * räknas på TICK_PERIOD_MS. OBS: decayPulse (puls: rise/hold/decay) körs per BAND-RAM via onFluxReady
- * och ska räknas på FRAME_MS (8 ms vid BAND_EVERY_HOPS 3) — 09-21-buggen: 17,5 på 8 ms-ramar gav 2,2× för snabb fade.
+ * TICK-SYNK (2026-09-21; sedan 11-30 kod, inte opt-in - Pi:n körde LOTUS_TICK_SYNC=1): motorn tickar i fas med radions
+ * anslutningshändelser (raster.ts) i stället för på band-ramen. Varje tick räknas klart TICK_SYNC_GUARD_MS före nästa förutsagda
+ * radiohändelse på färskaste analysatorstate, så paketet lämnar Pi:n utan att ligga och vänta 0–intervall. Band-ramen
+ * (BAND_EVERY_HOPS) uppdaterar bara bands; LOTUS_BAND_EVERY_HOPS lågt (3 = 8 ms) håller underlaget färskt. Tickperioden är rastret
+ * (nominellt intervall × 1,25 ms); blockens filter räknas på TICK_PERIOD_MS.
+ * PULSEN (förr PREDIKTIV PULS, LOTUS_PULSE_PREDICT=1 på Pi:n) räknas i effekten andning för paketets visningsögonblick
+ * (info.visasMs = nästa radiohändelse), se kedjan/effekt.ts AndningPuls. Grenen utan synk/prediktion är borttagen 11-30.
  */
-export const TICK_SYNC = process.env.LOTUS_TICK_SYNC === '1';
 const TICK_SYNC_GUARD_MS = Math.max(1, Math.min(16, Number(process.env.LOTUS_TICK_SYNC_GUARD_MS) || 4));
 /** Självsökande guard (LOTUS_TICK_SYNC_ADAPT=0 stänger av): bergsklättring 1 ms/2 s-fönster på write→kvitto p50.
  *  Kurvan är en sågtand — för liten guard missar radiohändelsen och paketet tar nästa (+intervall). */
 const TICK_SYNC_ADAPT = process.env.LOTUS_TICK_SYNC_ADAPT !== '0';
-export const TICK_PERIOD_MS = TICK_SYNC ? NOMINAL_PERIOD_MS : FRAME_MS;
-/**
- * PREDIKTIV PULS (2026-09-21, opt-in LOTUS_PULSE_PREDICT=1, kräver TICK_SYNC). Gridpulsen tändes förut i band-ramen (8 ms) och
- * plockades upp av nästa tick (0–17,5 ms) = upp till ~25 ms jitter per pulstopp. Nu: ramen fattar alla BESLUT (subdiv, oktav,
- * accent, PLL) men sätter inte pulsen; varje slag blir en händelse {t = slagets väggtid − lead, amp} och ticken räknar pulsens
- * värde ANALYTISKT vid paketets visningsögonblick (nästa radiohändelse + LOTUS_PULSE_LAMP_MS). Ticken ser också slag som ramen
- * ännu inte hunnit se (look-ahead inom ett paket). Pulsloggen (notePulse) får slagets exakta tid → PC-facit mäter −lead exakt.
- */
-export const PULSE_PREDICT = TICK_SYNC && process.env.LOTUS_PULSE_PREDICT === '1';
+export const TICK_PERIOD_MS = NOMINAL_PERIOD_MS;
 /** KEDJAN EFTER ÄGARENS RITNING (2026-11-29): MOTOR (kedjan/motor.ts, generell) kör blocken INPUT → (analysatorn) → DIRIGENT →
  *  EFFEKT → HEARTBEAT → OUTPUT i kedjan/. Den här filen är lotus-ramen runt motorn: schemaläggningen av ticken, BLE-ägarskapet,
- *  taktklockan och pulsen (se "KVAR I LOTUS-RAMEN" vid tickInner), låtminnet och showen. Ljusets form räknas i blocken, inte här. */
-const PULSE_LAMP_MS = Math.max(0, Math.min(200, Number(process.env.LOTUS_PULSE_LAMP_MS) || 0));
+ *  låtminnet och showen. Ljuset, takten och pulsen räknas i blocken (takten = analysatorns klocka), inte här. */
 import { getItem, setItem, DATA_DIR } from './storage.js';
 import { resetSubsystem } from './ble/subsystem-state.js';
 import { writeFile, appendFileSync, writeFileSync } from 'node:fs';
@@ -140,8 +126,6 @@ const SYNC_MAX_MS = 3000;
  * satt LOTUS_SYNC_PROBE=1 nar den behovs.
  */
 const SYNC_PROBE_ON = process.env.LOTUS_SYNC_PROBE === '1';
-/** Klockans fas ligger 20 ms sen mot Beat This! (bank, 136 latar) - dras fran analysatorns ankare i updateBeatClock. */
-const PHASE_BIAS_MS = Number(process.env.LOTUS_PHASE_BIAS_MS ?? 20);
 
 /**
  * Var landmarkena for en pagaende inspelning laggs.
@@ -185,7 +169,6 @@ export function normalizeFixed(value: number): number {
 
 // --- Precomputed tick constants ---
 export interface TickConstants {
-  onsetDecayFft: number;
   gammaIsUnity: boolean;
   brightnessFloor: number;
   transientGain: number;
@@ -196,14 +179,6 @@ export interface TickConstants {
 }
 
 export function computeTickConstants(tickMs: number, cal: LightCalibration): TickConstants {
-  // fftMs = FRAME_MS: onset-alforna körs nu på sann 75 Hz-takt (var felaktigt hårdkodad 10 = 100 Hz-antagande).
-  const fftMs = FRAME_MS;   // decayPulse kors per BAND-RAM (onFluxReady), inte per tick - 09-21-buggen: 17,5 pa 8 ms-ramar = fade 2,2x for snabb
-
-
-  const fftRatio = fftMs / 125;
-  const fftSecRatio = fftMs / 1000;
-
-
   const gammaIsUnity = cal.gammaR === 1.0 && cal.gammaG === 1.0 && cal.gammaB === 1.0;
 
   const lutR = new Uint8Array(256);
@@ -224,7 +199,6 @@ export function computeTickConstants(tickMs: number, cal: LightCalibration): Tic
   }
 
   return {
-    onsetDecayFft: Math.pow(0.04, fftSecRatio),
     gammaIsUnity,
     brightnessFloor: cal.brightnessFloor,
     transientGain: cal.transientGain,
@@ -280,9 +254,6 @@ export interface LightCalibration {
   dropSensitivity: number;
   /** Varaktighet (ms) för drop-blixten. Default 320. */
   dropFlashMs: number;
-  /** Grid-driven puls: när takten är låst fyras pulsen av taktklockan i stället
-   *  för av onseten. Default true. */
-  beatGridPulse: boolean;
   /** Försprång (ms) på grid-pulsen — kompenserar BLE-skrivlatens (~40–60 ms). */
   beatLeadMs: number;
   /** Mätt kedjelatens ljud→ljus (ms), bara dokumentation/rapport — kompenseras inte. */
@@ -414,7 +385,6 @@ const DEFAULT_CAL: LightCalibration = {
   dropEnabled: false,
   dropSensitivity: 1.0,
   dropFlashMs: 320,
-  beatGridPulse: true,
   beatLeadMs: 72,            // = FADE-IN (2 x onsetRiseMs), inget annat (2026-09-21). Kedjans latens kompenseras INTE: nivakanalen ar
                              // reaktiv och landar beat + chainLatencyMs, pulsens topp ska landa pa samma stalle sa de staplar.
   chainLatencyMs: 30,        // MATT 2026-09-21 (klapp-lage + 240 fps-video): ljud i mic -> ljus = 29-33 ms, LED < 4 ms. Dokumenterad
@@ -492,6 +462,7 @@ const DROPPED_CAL_KEYS = [
   // TAKTBESLUTEN UR MOTORN 11-30 (tempots oktav, halvslag och ettan = analysatorns): oktavregeln, energidelningen och dess
   // energiberoende fade (neutral 1/1 på Pi:n).
   'beatOctaveRule', 'energySubdiv', 'subdivHiOn', 'subdivHiOff', 'subdivMinHoldMs', 'fadeEnergyCalm', 'fadeEnergyIntense',
+  'beatGridPulse',   // pulsen i effekten andning (11-30): den går alltid med analysatorns klocka (ppTick läste aldrig fältet)
 ];
 
 
@@ -675,21 +646,9 @@ export class PiLightEngine {
   private readonly _dir = new Dirigent<LotusInfo>(LOTUS_EFFEKTER, (i: LotusInfo): number => i.tickStart);
   private readonly _hb = new Heartbeat<LotusInfo, DirigentVal, LotusLjus>(heartbeatFallMs, (i: LotusInfo): number => i.tickMs || 18);
   private readonly _out = new LotusOutput();
-  /** Pulsen (Snabb) som effekten kör när den vet om det är tyst: nedtoning i tystnad + prediktiva pulsens tick (se KVAR I LOTUS-RAMEN). */
-  private readonly _puls: LotusPuls = {
-    boost: 0, pred: 0,
-    steg: (tyst: boolean): void => {
-      if (tyst) {
-        this.onsetBoost *= 0.5;
-        if (this.onsetBoost < 0.001) { this.onsetBoost = 0; this.onsetTarget = 0; }
-      }
-      if (PULSE_PREDICT) { if (tyst) this.ppClear(); else this.ppTick(); }
-      this._puls.boost = this.onsetBoost; this._puls.pred = this._ppOut;
-    },
-  };
   private readonly _info: LotusInfo = {
     frame: null, bands: null as any, level: 0, dtMs: 0, tickStart: 0, tickMs: 0, cal: null as any, tc: null as any,
-    tv: false, klapp: false, takt: false, bpm: 0, puls: this._puls,
+    tv: false, klapp: false, takt: false, bpm: 0, visasMs: 0,
     pos: (): number | null => this._clock.state(Date.now()).positionMs,
     show: (pct: number): number => this.showSteg(pct),
     showTvatt: (): number => this.showTvatt(),
@@ -728,7 +687,7 @@ export class PiLightEngine {
   private _songArtist = '';
   private _songTitle = '';
   private _songSaveOffset: ((artist: string, title: string, ms: number) => void) | null = null;
-  /** KATALOGTEMPO (09-18): publicerat BPM for aktuell lat (Deezer), 0 = inget. Se setMetaTempo + updateBeatClock. */
+  /** KATALOGTEMPO (09-18): publicerat BPM for aktuell lat (Deezer), 0 = inget. Se setMetaTempo + tempoFacit. */
   private _metaBpm = 0; private _metaSource = ''; private _metaRatio = 0; private _metaVerdict = ''; private _metaDrives = false;
   private _metaVerdictSaver: ((artist: string, title: string, verdict: string, analyserBpm: number, ratio: number) => void) | null = null;
   /** INLARNING (09-18): per lat samlas analysatorns bpm/konfidens (1 Hz) och kick-ringens intervall (var 5 s) och
@@ -736,8 +695,6 @@ export class PiLightEngine {
   private _learnBpm: number[] = []; private _learnConf: number[] = []; private _learnRing = new Map<number, number>();
   private _learnLastAt = 0; private _learnLastRingAt = 0; private _learnLastKick = 0; private _learnStartAt = 0;
   private _learnSaver: ((artist: string, title: string, summary: Record<string, number>) => void) | null = null;
-  /** Gridpulsernas fyrtider (Date.now vid ticken), ring 256 - for PC-analysens slagfas (events.pulses). */
-  private _pulseRing = new Float64Array(256); private _pulsePos = 0;
   /** Pagaende landmarkes-inspelning: bas i ljudklockan, slut, och det som samlats. */
   private _capBaseMs = -1;
   private _capUntilMs = -1;
@@ -751,12 +708,6 @@ export class PiLightEngine {
   private _capTime: number[] = [];
 
 
-  // Pulsens nedtoning (decayPulse)
-  private onsetBoost = 0;
-  private onsetTarget = 0;
-  private _prevTarget = 0;
-  private _riseHold = 0;
-  /** Utjämnad trust (0..1) — ersätter det binära hasBeat-beslutet. */
   private _quietSince = 0; private _musicSinceGc = false; private _lastQuietGc = -1e9;   // LOTUS_GC_QUIET_MS
   private _oldLive = 0; private _lastTrackGc = -1e9; private _gcObs: PerformanceObserver | null = null;   // LOTUS_GC_TRACK
   /** Låtbytesstädningen (se GC_TRACK_FRAC): anropas av index.ts vid varje nytt låtnamn. */
@@ -797,7 +748,6 @@ export class PiLightEngine {
       try { this.onQuietGc?.(); } catch { /* sparningen far aldrig falla motorn */ }
     });
   }
-  private _riseDyn = 0; private _leadDyn = 0;
   // FRAME_RECORDER — mätverktyget: en rad per faktiskt skickad BLE-ram.
   private _recBuf: string[] = [];
   private _recTarget = 0;
@@ -806,8 +756,6 @@ export class PiLightEngine {
 
   // ── Drop-detektor (lång tidshorisont, @75Hz på bas-energi) ──
   // Drops är en struktur över sekunder: breakdown/uppbyggnad → plötslig bas-explosion.
-  /** B4: återanvänd grid-objekt (enkeltrådad JS → säkert att mutera). */
-  private _gridScratch = { bpm: 0, anchorMs: 0 };
   private bassFast = 0;          // EMA ~150ms — aktuell bas-nivå
   private bassSlow = 0;          // EMA ~2.5s — baslinje
   private breakdownFrames = 0;   // antal frames bassFast legat lågt (i förhållande till baslinjen)
@@ -817,13 +765,6 @@ export class PiLightEngine {
   private _analyserDropCount = -1;         // flankreferens mot frame.dropCount (-1 = ej seedad)
   private _dropSourceActive: 'analyser' | 'bass' = 'bass';   // telemetri: vem triggade senast
 
-  // ── Taktklocka (beatClock) + PLL ──
-  private _beat: Beat | null = null;   // fas + tempo, knuffad av verkliga kicks
-  private _beatErr = 0;                // utsmetat fasfel (endast telemetri)
-  private _lastGridIdx = -1;           // senaste taktnummer som fyrade en puls
-  private _lastGridIdxH = -1;          // senaste HALVSLAG som fyrade en puls (auto-dubbel)
-  private _pulseIntervalMs = 0;
-  private _gridPulseCount = 0;
   private _reacqUntil = 0;             // vidgat re-lås-fönster efter låtbyte
 
   private cal: LightCalibration;
@@ -859,7 +800,7 @@ export class PiLightEngine {
     setBeatCutoffHz(this.cal.beatCutoffHz);
     this.initOnsetBuffer();
     this.tc = computeTickConstants(tickMs, this.cal);
-    setSlotLeaseMs(TICK_SYNC ? Math.round(TICK_PERIOD_MS * 0.6) : this.tickMs); // synk: leasen får aldrig blockera nästa rasterfasade write
+    setSlotLeaseMs(Math.round(TICK_PERIOD_MS * 0.6)); // synk: leasen får aldrig blockera nästa rasterfasade write
   }
 
   getPalette(): [number, number, number][] { return this._out.palette; }
@@ -870,7 +811,7 @@ export class PiLightEngine {
     this.tickMs = ms;
     this.initOnsetBuffer();
     this.tc = computeTickConstants(ms, this.cal);
-    setSlotLeaseMs(TICK_SYNC ? Math.round(TICK_PERIOD_MS * 0.6) : this.tickMs);
+    setSlotLeaseMs(Math.round(TICK_PERIOD_MS * 0.6));
   }
 
   setColor(rgb: [number, number, number]) {
@@ -908,10 +849,7 @@ export class PiLightEngine {
 
 
   private initOnsetBuffer(): void {
-    this.onsetBoost = 0;
-    this.onsetTarget = 0;
     this._eff.nollstallForm();
-    this._pulseIntervalMs = 0;
     // Drop-detektor-state
     this.bassFast = 0;
     this.bassSlow = 0;
@@ -922,64 +860,6 @@ export class PiLightEngine {
     this._analyserDropCount = -1;   // ny flankreferens mot analysatorns dropCount
   }
 
-  /** Pulsens nedtoning per band-ram (gridpulsens onsetTarget/onsetBoost: fade, RISE_HOLD). Den gamla anslagsdetektorn (B)
-   *  som stod här är borttagen 11-22 - den styrde inget sedan 11-10; analysatorns kick (kickAtMs) är bäst (onset-mätningen 11-22). */
-  private decayPulse(): void {
-    const tc = this.tc;
-    // Targeten släpps exakt en gång per frame. I Mode B skalar tau med grid-intervallet
-    // så en halv-/dubbelpuls hinner tona ut lagom långt, utan att attacken fördröjs.
-    let decay = tc.onsetDecayFft;
-    if ((this.cal.fadeMode ?? 0) === 2 && this._pulseIntervalMs > 0) {
-      const _fE = 1;
-      const tau = Math.max(this.cal.fadeTauMin ?? 0.12, Math.min(
-        this.cal.fadeTauMax ?? 1.2,
-        (this.cal.fadeIntervalK ?? 0.35) * (this._pulseIntervalMs / 1000) * _fE,
-      ));
-      decay = Math.exp(-(Math.log(tc.onsetDecayFft) / Math.log(0.04)) / tau);
-    }
-    // RISE_HOLD: med en rise jagade boosten ett FALLANDE mål (decay kördes i samma
-    // ram som uppgången) → boost p50 0.10 av 0.45. Håll målet stilla medan boosten
-    // klättrar. Hålltiden MÅSTE vara bunden — en EMA når aldrig riktigt fram.
-    const _riseMs = this._riseDyn;
-    if (_riseMs > 0) {
-      if (this.onsetTarget > (this._prevTarget ?? 0) + 1e-6)
-        this._riseHold = Math.ceil((_riseMs * (this.cal.onsetRiseHoldK ?? 2.0)) / FRAME_MS);   // band-ramar (8 ms vid BAND_EVERY_HOPS 3)
-      if (this._riseHold > 0) this._riseHold--;
-      else this.onsetTarget *= decay;
-    } else {
-      this.onsetTarget *= decay;
-    }
-    this._prevTarget = this.onsetTarget;
-
-
-    if (this.onsetBoost < this.onsetTarget) {
-      // INSTANT ATTACK: pulsen ska landa PÅ slaget, inte krypa dit. Samma princip som
-      // attackAlpha=1.0 på ljus-vägen. Stigtiden var uppmätt ~79 ms = hela beat-latensen.
-      // onsetRiseMs > 0 ger EMA-beteende igen (bakåtkompatibelt), 0 = instant.
-      const riseMs = this._riseDyn;
-      if (riseMs <= 0) {
-        this.onsetBoost = this.onsetTarget;
-      } else {
-        const a = 1 - Math.exp(-FRAME_MS / riseMs);
-        this.onsetBoost += a * (this.onsetTarget - this.onsetBoost);
-      }
-    } else {
-      this.onsetBoost *= decay;
-    }
-
-
-    if (this.onsetBoost < 0.001) { this.onsetBoost = 0; this.onsetTarget = 0; }
-  }
-
-  /**
-   * TAKTKLOCKAN — tempo från analysatorn, fas låst mot verkliga trumslag (PLL).
-   *
-   * Tempot om-ankras bara när det avviker >2 BPM (annars ankrar varje litet
-   * BPM-hopp om klockan och pulsen läses som stroboskop). Vid om-ankring bevaras
-   * fasen. PLL:en knuffar sedan ankaret cal.beatSyncStrength (10 %) av fasfelet
-   * per kick, adaptivt skalat med bpmConfidence, och en PI-frekvensterm nollar
-   * det permanenta laget när BPM-siffran ligger ett snäpp fel (bunden ±4 BPM).
-   */
   /**
    * LÅTBYTE (Sonos trackName ändrades, debouncat i index.ts).
    * En HINT, inte en reset: gatewayen kan rapportera 1-2 s sent och ett byte
@@ -1138,7 +1018,7 @@ export class PiLightEngine {
     this._learnLastAt = 0; this._learnLastRingAt = 0; this._learnLastKick = 0; this._learnStartAt = 0;
   }
   /** Katalogtempo for aktuell lat (async uppslag: ignoreras om laten redan bytt). Domen faller i
-   *  updateBeatClock nar analysatorn har ett sakert varde; tills dess galler katalogen provisoriskt. */
+   *  tempoFacit nar analysatorn har ett sakert varde; tills dess galler katalogen provisoriskt. */
   setMetaTempo(bpm: number, source: string, artist: string, title: string): void {
     if ((artist || '') !== this._songArtist || (title || '') !== this._songTitle) {
       console.log(`[tempo] katalogsvar for annan lat ignoreras (${artist} - ${title})`); return;
@@ -1146,28 +1026,8 @@ export class PiLightEngine {
     this._metaBpm = bpm > 0 ? bpm : 0; this._metaSource = source; this._metaRatio = 0; this._metaVerdict = bpm > 0 ? 'vantar' : '';
     if (bpm > 0) console.log(`[tempo] katalog ${source}: ${bpm.toFixed(1)} BPM for "${title}" (analysatorn just nu ${getLatestFrame()?.bpm ?? 0})`);
   }
-  /** Gridpulser fyrade sedan sinceMs, kronologiskt. Fyrtiden ar ticken; lampan lyser ~beatLeadMs + BLE-latens senare. */
-  getRecentPulses(sinceMs: number): number[] {
-    const out: number[] = [];
-    for (let i = 0; i < 256; i++) { const t = this._pulseRing[i]; if (t >= sinceMs) out.push(t); }
-    return out.sort((a, b) => a - b);
-  }
-  private notePulse(atMs = Date.now()): void { this._pulseRing[this._pulsePos] = atMs; this._pulsePos = (this._pulsePos + 1) & 255; }
-  // Prediktiv puls: de senaste slagen som händelser (väggtid för pulsstart = slag − lead, amplitud). Nyckel = slagindex (dedupe ram/tick).
-  // HEART-BEAT (2026-09-23): pulsringen och pulsens form bor i heartbeat/heartbeat.ts (PulseTrack, pulseEnvelope, pulseAmpFor) —
-  // utbrutet VERBATIM, bevisat bit-identiskt i pi/scripts/heartbeatProof.mjs. Motorn äger bara tidsbaserna och kalibreringen.
-  private _pp = new PulseTrack();
-  private _ppLastIdxTick = -1e9; private _ppOut = 0;
-  private ppPush(idxKey: number, tMs: number, amp: number): void { this._pp.push(idxKey, tMs, amp); }
-  // Samma objekt varje gang (skrapjakten 10-18: forr ett nytt objekt med tio tal per tick); lases direkt av pulseEnvelope, sparas aldrig.
-  private _ppPar: PulseShapeParams = { riseMs: 0, riseHoldK: 0, fadeMode: 0, pulseIntervalMs: 0, shapeRel: 0, fadeEnergyCalm: 0, fadeEnergyIntense: 0, fadeTauMin: 0, fadeTauMax: 0, fadeIntervalK: 0 };
-  private pulseParams(): PulseShapeParams {
-    const q = this._ppPar;
-    q.riseMs = this._riseDyn; q.riseHoldK = this.cal.onsetRiseHoldK ?? 2.0; q.fadeMode = this.cal.fadeMode ?? 0; q.pulseIntervalMs = this._pulseIntervalMs;
-    q.shapeRel = 1; q.fadeEnergyCalm = 1; q.fadeEnergyIntense = 1;
-    q.fadeTauMin = this.cal.fadeTauMin ?? 0.12; q.fadeTauMax = this.cal.fadeTauMax ?? 1.2; q.fadeIntervalK = this.cal.fadeIntervalK ?? 0.35;
-    return q;
-  }
+  /** Pulsstarter (väggtid = slaget − lead) sedan sinceMs, kronologiskt - räknade i effekten andning (events.pulses för PC-analysens slagfas). */
+  getRecentPulses(sinceMs: number): number[] { return this._eff.puls.pulser(sinceMs); }
   // KLAPP-LAGE (2026-09-21, matning ljud->ljus): bredbands-onset (flux) -> vit 100 % i 150 ms, annars 5 %. Inga grindar,
   // ingen takt, ingen nivakanal. Slow-mo-video av en klapp ger da: hander mots (bild) vs ljudspik (A/V-offset) vs lampans blixt.
   private _clapMode = false; private _clapLastMs = 0; private _clapAvg = 0;
@@ -1181,31 +1041,6 @@ export class PiLightEngine {
     const now = Date.now();
     if (flux > Math.max(0.01, 4 * this._clapAvg) && now - this._clapLastMs > 250) { this._clapLastMs = now; console.log(`[klapp] onset flux ${flux.toFixed(3)} (medel ${this._clapAvg.toFixed(3)})`); }
     this._clapAvg += (flux - this._clapAvg) * 0.02;
-  }
-  private ppClear(): void { this._pp.clear(); this._ppOut = 0; this._ppLastIdxTick = -1e9; }
-  /** Pulsens envelope vid dt ms efter pulsstart: EMA-stigning (onsetRiseMs) mot amp i hold = riseHoldK×rise, sedan exp-avklingning
-   *  med samma tau som decayPulse (fadeMode 2: fadeIntervalK × pulsintervall, annars 0,04 per s). */
-  private ppEnv(dt: number, amp: number): number { return pulseEnvelope(dt, amp, this.pulseParams()); }
-  /** Amplitud för slag idx enligt samma regler som ramen (fireBase/accent/subdiv) — 0 = inget slag presenteras. */
-  private ppAmpFor(idx: number): number {
-    return pulseAmpFor(idx, 0, this.cal.barAccent ?? 1, (getLatestFrame() as any)?.barShift ?? -1);
-  }
-  /** Ticken (synk): pulsvärdet vid paketets visningsögonblick + look-ahead på slag ramen inte sett än. */
-  private ppTick(): void {
-    if (!this.playing) { this._ppOut = 0; return; }
-    const perfNow = performance.now();
-    const tDisp = Date.now() + (nextRasterEventAt(perfNow, this._guardMs) - perfNow) + PULSE_LAMP_MS;
-    // TAPPAT TEMPO (11-10): inga nya slag, men den sista pulsen klingar ut med sin egen fade i stallet for att nollas pa en tick.
-    if (hasBeat(this._beat)) {
-      const lead = this._leadDyn; const per = 60000 / this._beat.bpm; const nowMs = tDisp + lead;
-      const idx = beatIndex(this._beat, nowMs);
-      if (idx > this._ppLastIdxTick) {
-        // Look-ahead: slaget faller inom detta paket men ramen har (kanske) inte sett det – syntetisera med nuvarande beslut.
-        this._ppLastIdxTick = idx;
-        const amp = this.ppAmpFor(idx); if (amp > 0) this.ppPush(idx, this._beat.anchorMs + idx * per - lead, amp);
-      }
-    }
-    this._ppOut = this._pp.valueAt(tDisp, this.pulseParams());
   }
   /** For /api/status: vad katalogen sa, hur det stamde med analysatorn, och om det driver gridet. */
   get metaTempo(): { bpm: number; source: string; ratio: number; verdict: string; drives: boolean } {
@@ -1437,19 +1272,15 @@ export class PiLightEngine {
     const now = Date.now();
     this._reacqUntil = now + 5000;
     hintAnalyserTrackChange(5000);
-    dlog('beat', `Track change → re-acquisition window 5s (guess ${Math.round(this._beat?.bpm ?? 0)} BPM)`);
+    dlog('beat', `Track change → re-acquisition window 5s (guess ${Math.round(getLatestFrame()?.bpm ?? 0)} BPM)`);
   }
 
-  /** MOTORNS TAKT = ANALYSATORNS KLOCKA (11-11, agaren: klockan in i analysatorn - samma klocka som DMX laser via cfg.beat).
-   *  Ramen bar klockans publicerade rutnat: bpm, bpmConfidence och beatPhaseMs (ankaret). Motorn raknar inget eget langre: ingen
-   *  tempomedian (12 s), ingen gridfas-foljare, ingen kick-PLL, ingen egen utrullning (klockan rullar sjalv genom break och slapper
-   *  efter 10 s tystnad), inget tempo ur latminne/katalog. Det enda motorn ager ar SLAGINDEXET: ankaret flyttas hela slag sa att
-   *  index + fas fortsatter (annars fyrar gridpulsen pa indexhoppet, 17:15-buggen). PHASE_BIAS_MS: klockans fas ligger 20 ms sent
-   *  mot Beat This! (bank, 136 latar). Bank (lotusbank 11-10, 'foljare raw' = detta, 'f1' = gamla foljaren): puls on-beat 0,97 mot
-   *  0,99, i fas 239 mot 240 latar, IQR 11 mot 13 ms, |offset| 9 mot 9 ms. Backup: backup/fore-klockan-ur-analysatorn-20261111. */
-  private updateBeatClock(): void {
+  /** KATALOGTEMPO SOM FACIT (09-18) och inlärningen (bara med felsökning, 2026-10-04): statistik per låt, styr inget ljus. Motorn har
+   *  ingen egen taktklocka sedan 11-30: takten är analysatorns klocka (frame.bpm, bpmConfidence, beatPhaseMs), som INPUT läser och
+   *  effekten andning räknar pulsen ur (förr updateBeatClock: eget slagindex + PHASE_BIAS_MS, nu effektens offset ANDNING.fasMs). */
+  private tempoFacit(): void {
     const frame = getLatestFrame();
-    // KATALOGTEMPO SOM FACIT (09-18): domen falls alltid (lardata i katalogcachen), katalogen driver aldrig rutnatet.
+    // Domen falls alltid (lardata i katalogcachen), katalogen driver aldrig rutnatet.
     if (this._metaBpm > 0 && this._metaVerdict === 'vantar') {
       const an = frame?.bpm ?? 0, ac = frame?.bpmConfidence ?? 0;
       if (an > 40 && ac >= 0.6) {
@@ -1461,21 +1292,7 @@ export class PiLightEngine {
         try { this._metaVerdictSaver?.(this._songArtist, this._songTitle, this._metaVerdict, an, r); } catch { /* cachen far aldrig falla motorn */ }
       }
     }
-    if (isDebugEnabled()) this.learnSample(frame);   // inlarningen (facit/statistik per lat) bara med felsokning (2026-10-04)
-    const bpm = frame?.bpm ?? 0, pm = frame?.beatPhaseMs ?? 0;
-    this._beatErr = getAnalyserBeatErr();
-    // Ingen klocka: takten slapps (hasBeat falskt via tilliten 0) men rutnatet ligger kvar, sa slagindexet fortsatter framat nar klockan ar tillbaka.
-    if (!(bpm > 40) || pm <= 0) { if (this._beat) this._beat.confidence = 0; setAnalyserBeatGrid(null); return; }
-    const per = 60000 / bpm, target = pm - PHASE_BIAS_MS, conf = frame?.bpmConfidence ?? 0;
-    if (!this._beat) this._beat = { anchorMs: target, bpm, confidence: conf };
-    else {
-      const nowMs = Date.now();
-      const n = Math.round((nowMs - this._beat.anchorMs) / (60000 / this._beat.bpm) - (nowMs - target) / per);   // hela slag mellan motorns index och klockans
-      this._beat.anchorMs = target - n * per; this._beat.bpm = bpm; this._beat.confidence = conf;
-    }
-    // Rutnatet tillbaka till analysatorn: barShift (ettan) uttrycks i motorns slagindex (publishPhase ref).
-    this._gridScratch.bpm = this._beat.bpm; this._gridScratch.anchorMs = this._beat.anchorMs;
-    setAnalyserBeatGrid(this._gridScratch);
+    if (isDebugEnabled()) this.learnSample(frame);
   }
 
   /** Taktklockans tillstånd — för /api/status och UI. */
@@ -1485,16 +1302,22 @@ export class PiLightEngine {
     subdivLevel: number; energySm: number; trust: number; shapeSm?: number;
     dropSrc: 'analyser' | 'bass'; coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; nycklar: Record<string, boolean>;} {
     const now = Date.now();
-    const lead = this._leadDyn;
+    const pu = this._eff.puls, lead = pu.leadMs;
+    // Analysatorns klocka (samma läsning som INPUT): låst = tempo > 40, ankare och konfidens >= MIN_BEAT_CONFIDENCE.
+    const f = getLatestFrame(), bpm = f && f.bpm > 40 ? f.bpm : 0;
+    const locked = bpm > 0 && f!.beatPhaseMs > 0 && f!.bpmConfidence >= MIN_BEAT_CONFIDENCE;
+    const per = bpm > 0 ? 60000 / bpm : 500;
+    const since = locked ? now - (f!.beatPhaseMs - ANDNING.fasMs) + lead : 0;
+    const phase = locked ? (((since % per) + per) % per) / per : 0;
     return {
-      locked: hasBeat(this._beat),
-      bpm: this._beat?.bpm ?? 0,
-      confidence: this._beat?.confidence ?? 0,
-      phase: beatPhase(this._beat, now, lead),
-      nextBeatMs: hasBeat(this._beat) ? nextBeatIn(this._beat, now, lead) : 0,
-      beatErr: this._beatErr,
-      gridPulses: this._gridPulseCount,
-      subdivLevel: this._pulseIntervalMs > 0 && this._beat && this._pulseIntervalMs < 45000 / this._beat.bpm ? 1 : 0,
+      locked,
+      bpm,
+      confidence: f?.bpmConfidence ?? 0,
+      phase,
+      nextBeatMs: locked ? (1 - phase) * per : 0,
+      beatErr: getAnalyserBeatErr(),
+      gridPulses: pu.antal,
+      subdivLevel: pu.perSlag - 1,
       trust: getLatestFrame()?.beatTrust ?? 0,   // analysatorns tillit (frame.beatTrust), samma tal som DMX-dirigenten laser
       effekt: this._dir.val.effekt as LotusEffektNamn, effektW: this._eff.effW, nycklar: this._dir.val.nycklar,
       energySm: this._eff.smoothed,
@@ -1747,11 +1570,8 @@ export class PiLightEngine {
       startKeepAlive();
       dlog(`[Engine] BLE connected → idle mode (keep-alive PÅ)`);
     } else {
-      // Ren start: rensa onset så första riktiga beat ger en tydlig
-      // puls istället för att blandas med stale state från senaste sessionen.
-      this.onsetBoost = 0;
-      this.onsetTarget = 0;
-      this.ppClear();
+      // Ren start: effektens puls och form börjar om, så första riktiga slaget ger en tydlig puls
+      // i stället för att blandas med gammalt tillstånd från förra sessionen.
       // Effektens form börjar om (TV-ankaret BEHALLS, 09-21: en ny sådd gav 6 min klättring vid varje paus/anslutning/omstart).
       this._eff.nollstallSession();
       this._out.nollstallSession();  // dödbandet + första fade efter play börjar från noll-elapsed
@@ -1808,10 +1628,7 @@ export class PiLightEngine {
     if (playing) this._idleColorPending = false;
 
     if (!playing) {
-      // active → idle: reset onset + force idle-färg, starta keep-alive.
-      this.onsetBoost = 0;
-      this.onsetTarget = 0;
-      this.ppClear();
+      // active → idle: effekten (puls och form) börjar om + force idle-färg, starta keep-alive.
       this._eff.nollstallSession();   // TV-ankaret behålls (se onBleConnected)
       this._out.nollstallSession();
       this._inp.nollstall();
@@ -1851,16 +1668,9 @@ export class PiLightEngine {
 
   /** Bas-kalibrering + ev. TV-overlay + ev. raw-override -> this.cal + tc.
    *  Enda vagen som satter this.cal, sa alla lagen komponeras pa samma satt. */
-  /** DIRIGENTENS VAL AV FADE IN + LEAD ur tempot (se cal.onsetRiseK). Utan takt eller med K = 0: kalibreringens varden rakt av. */
-  private tempoFade(): void {
-    const b = this.cal.onsetRiseMs ?? 0, K = +this.cal.onsetRiseK || 0;
-    this._riseDyn = K > 0 && hasBeat(this._beat) ? Math.max(b, Math.round(K * 60000 / this._beat!.bpm / 4) * 4) : b;
-    this._leadDyn = (this.cal.beatLeadMs ?? 0) + 2 * (this._riseDyn - b);
-  }
   private applyCal(): void {
     const base = loadCalibration();
     this.cal = this._tvMode ? ({ ...base, ...loadTvCalibration() } as LightCalibration) : base;
-    this.tempoFade();
     setBeatCutoffHz(this.cal.beatCutoffHz);
     if (this._rawMode) this.cal.transientGain = 0;
     this.tc = computeTickConstants(this.tickMs, this.cal);
@@ -1917,8 +1727,7 @@ export class PiLightEngine {
     if (this._running) return;
     this._running = true;
 
-    // Register for FFT-driven ticks (event-driven, not polling)
-    onFFTReady(() => this.onFFTFrame());
+    // Band-ramen: klapp-läget, tempofacit, drop-detektorn och analys-tapen. Ticken går på radiorastret (scheduleSyncTick).
     onFluxReady(() => {
       const flux = getLatestBands().flux;   // samma tal som alsaMic forr skickade som argument (satt strax fore anropet)
       if (this._clapMode) this.clapDetect(flux);
@@ -1931,55 +1740,8 @@ export class PiLightEngine {
         // som PLL:en). Är den gammal faller varje steg nedan tillbaka på den
         // egna FFT-vägen i stället för att styra ljuset på inaktuell struktur.
         const frame = Date.now() - getLatestFrameAt() < 60 ? getLatestFrame() : null;
-        const energyFloor = this.cal.onsetEnergyFloor;
-        const peakBand = bands ? Math.max(bands.bassRms, bands.midHiRms) : 0;
-        const passesEnergyGate =
-          energyFloor <= 0 ||
-          (bands != null && Number.isFinite(peakBand) && peakBand >= energyFloor);
-        // ANDNING I TAKT (agaren 11-10 'bygg effekten'): klockan driver pulsen sa fort analysatorn har ett tempo - ingen tillit, inget
-        // bevis, ingen hord-takt-vikt. Forr vaxlade lampan mellan anslag och raster (dubbelpuls, hopp) och beviset nollades i kallaren
-        // varje gang konfidensen dok till 0,2 (~10 s at gangen), sa rastret fick aldrig styra.
-        const gridDrives = this.cal.beatGridPulse !== false && hasBeat(this._beat);
-        if (passesEnergyGate) this.decayPulse();   // nedtoningen bara när energigrinden släpper igenom (som förr)
-        // Taktklocka: tempo från analysatorn, fas låst mot verkliga kicks (PLL).
-        this.updateBeatClock();
-        // Grid-pulsen med leadMs försprång → toppen landar PÅ slaget trots BLE-latensen.
-        if (gridDrives && passesEnergyGate) {
-          const nowMs = Date.now() + this._leadDyn;
-          const idx = beatIndex(this._beat, nowMs);
-          const bpmNow = this._beat?.bpm ?? 0;
-          const baseIntervalMs = bpmNow > 0 ? 60000 / bpmNow : 0;
-          // TAKTBESLUTEN ÄR BORTTAGNA (ägaren 11-30 "Starta"): tempots oktav, ettan och takten kommer från analysatorn (en källa).
-          // Borta: oktavregeln ur kick-ringen (beatOctaveRule, av på Pi:n), den lärda oktavledtråden per låt (parkerad sedan 09-20),
-          // energidelningen i halvslag (energySubdiv, trösklarna utom räckhåll) och halveringen. Kvar tills pulsen flyttar in i
-          // effekten: effektvalen pulser per slag (beatMultiplier, beatDoubleBelowBpm) och accent på ettan (barAccent).
-          const mult = this.cal.beatMultiplier ?? 1;
-          const dblBelow = this.cal.beatDoubleBelowBpm ?? 105;
-          const presentationDouble = mult >= 2 || (dblBelow > 0 && bpmNow > 0 && bpmNow < dblBelow);
-          if (idx !== this._lastGridIdx) {
-            this._lastGridIdx = idx;
-            const accent = this.cal.barAccent ?? 1;
-            const shift = frame?.barShift ?? -1;
-            const onOne = accent > 1 && shift >= 0 && ((((idx + shift) % 4) + 4) % 4) === 0;
-            const ampG = onOne ? Math.min(1, 0.45 * accent) : 0.45;
-            const tG = this._beat!.anchorMs + idx * baseIntervalMs - this._leadDyn;   // pulsstart = slaget − lead, exakt
-            if (PULSE_PREDICT) this.ppPush(idx, tG, ampG); else this.onsetTarget = ampG;
-            this._gridPulseCount++; this.notePulse(PULSE_PREDICT ? tG : Date.now());
-            this._pulseIntervalMs = baseIntervalMs > 0 ? baseIntervalMs / (presentationDouble ? 2 : 1) : 0;
-          }
-
-          // 2× pulses land on the half-grid. They are extra pulses, never one-accented.
-          if (presentationDouble && bpmNow > 0) {
-            const halfMs = 30000 / bpmNow;
-            const idxH = beatIndex(this._beat, nowMs + halfMs);
-            if (idxH !== this._lastGridIdxH) {
-              this._lastGridIdxH = idxH;
-              const tH = this._beat!.anchorMs + idxH * (60000 / bpmNow) - halfMs - this._leadDyn;
-              if (PULSE_PREDICT) this.ppPush(idxH + 0.5, tH, 0.45); else this.onsetTarget = 0.45;
-              this._gridPulseCount++; this.notePulse(PULSE_PREDICT ? tH : Date.now());
-            }
-          }
-        }
+        // Tempofacit och inlärning (statistik, styr inget ljus). Takten och pulsen räknas i blocken ur analysatorns klocka.
+        this.tempoFacit();
         // Drop-detektor @75Hz (analysatorns dropCount med bas-svackan som fallback).
         if (bands) this.processDrop(bands.bassRms, frame);
         // (Dirigenten v2 2026-08-25: inget dynamicCenter. Brightness-formen
@@ -2033,7 +1795,7 @@ export class PiLightEngine {
         // GUARD-SVEP (deterministiskt, 2026-09-21): håll guard 1..period−1 i tre 2 s-fönster var, median-p50 per guard,
         // välj minimum. Kurvan är en sågtand: för liten guard → paketet missar händelsen och w2n ≈ intervall; vid
         // catch-punkten faller w2n till ≈ guard. Svepet körs vid lås och görs om var 10:e minut (driftkontroll).
-        if (TICK_SYNC && TICK_SYNC_ADAPT && r.locked && r.w2n.n >= 40) {
+        if (TICK_SYNC_ADAPT && r.locked && r.w2n.n >= 40) {
           const lim = Math.max(2, Math.floor(r.periodMs - 1));
           if (this._sweepG === 0 && now - this._sweepDoneAt > 600_000) { this._sweepG = 1; this._sweepWin = []; this._sweepRes = []; this._guardMs = 1; }
           if (this._sweepG > 0) {
@@ -2055,7 +1817,7 @@ export class PiLightEngine {
         const logNow = now - _rasterLogAt >= 10_000;
         if (logNow) {
           _rasterLogAt = now;
-          const s = TICK_SYNC ? ` | synk ticks ${this._syncTicks} sena ${this._syncLate} (max ${this._syncLateMax.toFixed(1)} ms) guard ${this._guardMs}` : '';
+          const s = ` | synk ticks ${this._syncTicks} sena ${this._syncLate} (max ${this._syncLateMax.toFixed(1)} ms) guard ${this._guardMs}`;
           dlog(`[raster] period ${r.periodMs} ms jitter ${r.jitterMs} ms kvitton ${r.events} las ${r.locked ? 1 : 0} | write→kvitto p50 ${r.w2n.p50Ms} p90 ${r.w2n.p90Ms} max ${r.w2n.maxMs} ms (n ${r.w2n.n})${s}`);
           this._syncLate = 0; this._syncLateMax = 0;
         }
@@ -2148,21 +1910,7 @@ export class PiLightEngine {
     this._syncTimer = setTimeout(this._syncTickFn, Math.max(1, Math.round(target - now)));
   }
   getSyncDiag(): { on: boolean; guardMs: number; ticks: number; late: number; lateMaxMs: number; raster: ReturnType<typeof getRasterStats> } {
-    return { on: TICK_SYNC, guardMs: this._guardMs, ticks: this._syncTicks, late: this._syncLate, lateMaxMs: Math.round(this._syncLateMax * 10) / 10, raster: getRasterStats() };
-  }
-
-  private onFFTFrame(): void {
-    if (!this._loopActive) return;
-    if (TICK_SYNC) return;   // synk: band-ramen uppdaterar bara bands; ticken går på rastret
-
-    // EN tick för hela compute-kedjan: ljus-beslutet körs på VARJE FFT-frame
-    // (~75 Hz) — ingen nedsampling, ingen aliasing, beslutet alltid ≤13.33ms
-    // färskt. BLE-leveransen är frikopplad (1-plats-slot), så radions
-    // conn-interval styr sändtakten, inte compute-takten.
-    const now = performance.now();
-    this._nextTickDeadline = now + this.tickMs;
-    this._lastTickTime = now;
-    renderBegin(); this.tickInner(); renderEnd();
+    return { on: true, guardMs: this._guardMs, ticks: this._syncTicks, late: this._syncLate, lateMaxMs: Math.round(this._syncLateMax * 10) / 10, raster: getRasterStats() };
   }
 
   private startLoop(): void {
@@ -2171,7 +1919,7 @@ export class PiLightEngine {
     const now = performance.now();
     this._lastTickTime = now;
     this._nextTickDeadline = now + this.tickMs;
-    if (TICK_SYNC) this.scheduleSyncTick();
+    this.scheduleSyncTick();
   }
 
   private stopLoop(): void {
@@ -2184,7 +1932,6 @@ export class PiLightEngine {
     this.stopLoop();
     clearQueuedWrite();
     stopKeepAlive();
-    onFFTReady(null); // unregister callback
     onFluxReady(null);
     if (this.saveTimer) { clearInterval(this.saveTimer); this.saveTimer = null; }
     if (this.ownerTimer) { clearInterval(this.ownerTimer); this.ownerTimer = null; }
@@ -2222,7 +1969,6 @@ export class PiLightEngine {
   private sanitizeState(): void {
     if (!Number.isFinite(this.ampEnv)) this.ampEnv = 0;
     this._eff.sanera();
-    if (!Number.isFinite(this.onsetBoost)) { this.onsetBoost = 0; this.onsetTarget = 0; }
     this._out.sanera();
     // A4: drop-EMA:erna kunde låsa till NaN permanent (togs inte av saneraren).
     if (!Number.isFinite(this.bassFast)) this.bassFast = 0;
@@ -2413,11 +2159,10 @@ export class PiLightEngine {
 
 
   // ── KVAR I LOTUS-RAMEN (inte block i ritningen än - ägaren avgör, se LAGET.md 11-29) ──
-  //  * Taktklockan och pulsen (updateBeatClock, decayPulse, ppTick, gridpulsen i onFluxReady): pulsens form (stigning/hold/fade)
-  //    är ljusform och hör till effekten, men den är bunden till band-ramen och radiorastret. Effekten kör den via info.puls.
+  //  * (11-30: taktklockan och pulsen är inte kvar här - takten är analysatorns klocka och pulsen räknas i effekten andning.)
   //  * Showen (inspelad låtshow, useRecording - av live) och dess synkprov: krokar som OUTPUT anropar (showSteg/showTvatt).
   //  * Loudness-envelopen ampEnv: bara diagnostik (_diag.loudness/ceiling/ampEnv), ingen ljusväg.
-  //  * computeTickConstants: pulsens nedtoning, golvet, beatDepth och färg-LUT:en (lampfysik som OUTPUT läser).
+  //  * computeTickConstants: golvet, beatDepth och färg-LUT:en (lampfysik som OUTPUT läser).
 
   /** SHOWEN (krok i OUTPUT efter golvet): en färdigrenderad show ersätter pct när den finns och klockan vet var vi är.
    *  Allt i realtidsvägen har då räknats och kastas med flit - realtidsvägen är reserv när låten är okänd eller klockan tappar. */
@@ -2498,7 +2243,8 @@ export class PiLightEngine {
       const inf = this._info;
       inf.tickStart = _tickStart; inf.tickMs = this.tickMs; inf.cal = this.cal; inf.tc = this.tc;
       inf.tv = this._tvMode; inf.klapp = this._clapMode;
-      inf.takt = hasBeat(this._beat); inf.bpm = this._beat?.bpm || 0;
+      // När paketet visas: radions nästa händelse (tick-synken). Effekten räknar pulsen för det ögonblicket.
+      { const pn = performance.now(); inf.visasMs = Date.now() + (nextRasterEventAt(pn, this._guardMs) - pn); }
       // Drop-blixten: en blixt som hann sättas innan showen laddades får inte overrida den efteråt.
       inf.dropBlixt = !this._show && this.dropFlashUntil > _tickStart;
       inf.klappPa = this._clapMode && this._clapLastMs > 0 && (_tickStart >= 0 ? Date.now() - this._clapLastMs : 1e9) < 150;
@@ -2506,8 +2252,6 @@ export class PiLightEngine {
       // ── MOTORN: INPUT → (analysatorn) → DIRIGENT → EFFEKT → HEARTBEAT → OUTPUT ──
       if (!this._motor.tick()) return;
 
-      // DIRIGENTENS VAL AV FADE IN + LEAD ur tempot (pulsens tidsbaser, läses nästa band-ram/tick - som förr efter effekten).
-      this.tempoFade();
       const ef = this._eff, out = this._out, bands = inf.bands, level = inf.level, pct = out.pct, tyst = ef.tyst;
 
       // STÄDA I TYSTNADEN (ägaren 2026-09-30): med LOTUS_GC_QUIET_MS > 0 och node --expose-gc görs en full GC när det varit tyst
@@ -2540,11 +2284,10 @@ export class PiLightEngine {
         if (_rf > 0) {
           if (this._recTarget !== _rf) { this._recTarget = _rf; this._recBuf = []; this._recT0 = performance.now(); }
           if (this._recBuf.length < _rf) {
-            const _hb = hasBeat(this._beat);
-            const _ph = _hb ? beatPhase(this._beat, Date.now() + this._leadDyn) : -1;
+            const _ph = ef.puls.fas(inf, Date.now());
             this._recBuf.push([Math.round(performance.now() - this._recT0), pct, _ph,
-                               this._beat?.bpm ?? 0, getLatestFrame()?.beatTrust ?? 0, ef.shapeSm ?? 0,
-                               this.onsetBoost ?? 0].join(','));
+                               inf.bpm, getLatestFrame()?.beatTrust ?? 0, ef.shapeSm ?? 0,
+                               ef.puls.varde].join(','));
             if (this._recBuf.length === _rf) {
               const _csv = 'tms,pct,phase,bpm,trust,shape,boost\n' + this._recBuf.join('\n') + '\n';
               writeFile(join(DATA_DIR, 'frames.csv'), _csv, () => {});
@@ -2567,7 +2310,7 @@ export class PiLightEngine {
       _diag.shape = ef.shapeUt;
       _diag.energyForm = this._hb.form;
 
-      _diag.onsetBoost = Math.max(this.onsetBoost, this._ppOut);
+      _diag.onsetBoost = ef.puls.varde;
       _diag.brightnessPct = pct;
       _diag.bleScaleRaw = pct / 100;
       _diag.finalR = isPunch ? 255 : fc[0];

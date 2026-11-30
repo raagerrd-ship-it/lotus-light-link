@@ -3,22 +3,15 @@
  * senaste information och lämnar den OFÖRÄNDRAD till motorn - nivån klampas bara till 0..1 (tvåpunktsgainens skala).
  *
  * LotusInfo är det motorn skickar genom kedjan: analysatorns frame + band (Grund/Snabb/Långsam) och det lotus-ramen (piEngine)
- * fyller i före varje tick: kalibreringen, lägena (TV/klapp), taktklockan och pulsen (se "kvar i piEngine" i piEngine.ts), låt-
- * klockan och showens krokar.
+ * fyller i före varje tick: kalibreringen, lägena (TV/klapp), när paketet visas (radions nästa händelse), låtklockan och showens
+ * krokar. Takten (takt/bpm) läses ur analysatorns klocka (frame.bpm, bpmConfidence, beatPhaseMs) - motorn har ingen egen klocka.
  */
 import { getLatestBands, getLatestFrame, type BandResult } from '../alsaMic.js';
+import { MIN_BEAT_CONFIDENCE } from '../audio-analyser/beatClock.js';
 import type { Frame } from '../audio-analyser/index.js';
 import { bleStats } from '../ble-driver/state.js';
 import type { LightCalibration, TickConstants } from '../piEngine.js';
 import type { InputBlock } from './motor.js';
-
-/** Pulsen ur taktklockan (piEngine: gridpulsen/ppTick). steg(tyst) körs av effekten när den vet om det är tyst. */
-export interface LotusPuls {
-  steg(tyst: boolean): void;
-  /** Gridpulsens envelope (onsetBoost) och den prediktiva pulsen (_ppOut) efter steg(). */
-  boost: number;
-  pred: number;
-}
 
 export interface LotusInfo {
   // ── ur mikrofonen/analysatorn (INPUT) ──
@@ -35,10 +28,12 @@ export interface LotusInfo {
   tc: TickConstants;
   tv: boolean;
   klapp: boolean;
-  /** Taktklockan har tempo (hasBeat) och dess BPM (0 utan). */
+  /** Analysatorns klocka har ett pålitligt tempo (bpm > 40, ankare, konfidens >= MIN_BEAT_CONFIDENCE = det hasBeat kallar låst)
+   *  och dess BPM (0 utan klocka). */
   takt: boolean;
   bpm: number;
-  puls: LotusPuls;
+  /** Väggtid (Date.now-ms) då paketet som räknas nu visas: radions nästa händelse (tick-synken). Pulsen räknas för den. */
+  visasMs: number;
   /** Låtklockans position (ms) eller null. */
   pos: () => number | null;
   /** Inspelad show: ersätter pct om en show finns och drev ljuset (annars orört). */
@@ -65,6 +60,9 @@ export class LotusInput implements InputBlock<LotusInfo> {
     i.bands = bands;
     i.frame = getLatestFrame();
     i.level = Math.max(0, Math.min(1, bands.totalRms));
+    const f = i.frame;
+    i.bpm = f && f.bpm > 40 ? f.bpm : 0;
+    i.takt = i.bpm > 0 && f!.beatPhaseMs > 0 && f!.bpmConfidence >= MIN_BEAT_CONFIDENCE;
     const t = i.tickStart;
     i.dtMs = this._lastAt > 0 ? Math.min(250, t - this._lastAt) : i.tickMs;
     this._lastAt = t;

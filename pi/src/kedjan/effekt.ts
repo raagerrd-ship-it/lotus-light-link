@@ -14,11 +14,12 @@
  *   5. TAKET    ceilingFrom: nivåformen × uppbyggnad, ettan, sektionsdynamik; låtminnets energikurva, sektioner och drops (bara
  *               med useRecording och ett känt låtminne).
  *   6. EFFEKTERNA NIVA / ANDNING, övergången w glider mot dirigentens val. Ut: ljuset (0..1) och heartbeat (andel på).
+ * PULSEN (SNABB, andningens egen sedan 11-30, se AndningPuls): en funktion av tiden ur analysatorns klocka plus effektens lead och form.
  *
  * HEARTBEAT PÅ/AV PER EFFEKT (ägaren: "effekten får stänga av den"): cal.heartbeatAndning / heartbeatNiva
  * (standard på). Ut-värdet heartbeat = 1 − (summan av vikterna för effekter med heartbeat av), alltså exakt 1 när alla är på.
  */
-import { ceilingFrom, composeEnergy, pulseSplit, PULSE_NOMINAL, type PulseSplitOut } from '../heartbeat/heartbeat.js';
+import { ceilingFrom, composeEnergy, pulseSplit, pulseEnvelope, pulseAmpFor, PULSE_NOMINAL, type PulseSplitOut, type PulseShapeParams } from '../heartbeat/heartbeat.js';
 import type { EffektBlock, EffektUt } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { DirigentVal, EffektVal, Nyckel } from './dirigent.js';
@@ -63,8 +64,102 @@ export const effektNiva = (ceil: number, secScale: number, build: number, dropBo
  *  partier syns utan flimmer). Ingen nivå per slag, förväntan eller drop ovanpå.
  *  11-11 SNABBT UPP (ägaren: "har det varit tyst och en punch kommer så syns inte det"): taket stiger över uppMs, faller som förut
  *  över slowMs. Mätt live: fönstret (shape) tillbaka på 0,5 s efter tystnad, ljuset på 90 % först efter 4,3-5,7 s. */
-export const ANDNING = { uppMs: 200, slowMs: 2500 };
+export const ANDNING = { uppMs: 200, slowMs: 2500, fasMs: 20 };
 export const effektAndning = (tak: number, djup: number, pn: number): number => tak * ((1 - djup) + djup * pn);
+/**
+ * PULSEN I EFFEKTEN ANDNING (ägaren 11-30 "Starta"; förr gridpulsen i piEngine: band-ramens krok + ppTick/PulseTrack). Pulsen är en
+ * FUNKTION AV TIDEN: varje tick räknas den för paketets visningsögonblick (info.visasMs) ur analysatorns klocka (frame.bpm och
+ * frame.beatPhaseMs = slagens tid och intervall) - ingen trigger från band-ramen, inget eget slagindex, ingen egen klocka.
+ * Effektens egna delar (samma värden som förut):
+ *   LEAD OCH STIGNING  cal.beatLeadMs / onsetRiseMs, med FADE IN UR TEMPOT (onsetRiseK, ägaren 11-12): stigtiden = K × slaget, aldrig
+ *                      under onsetRiseMs, i 4 ms-steg; leaden följer med (lead = beatLeadMs + 2 × ökningen, par-regeln lead = 2 × rise).
+ *   FORMEN             heartbeat.ts pulseEnvelope: EMA-stigning, hållning riseHoldK × rise, fall med tau = fadeIntervalK × pulsintervallet
+ *                      (fadeMode 2, fadeTauMin..Max). Pulsernas svansar staplas (största värdet av de senaste 8 slagen).
+ *   FAS                ANDNING.fasMs (20 ms, förr PHASE_BIAS_MS i motorn): konsumentens offset mot klockan - klockans fas ligger 20 ms
+ *                      sent mot Beat This! (bank, 136 låtar). En offset, ingen kopia av klockan.
+ *   EFFEKTVAL          pulser per slag (cal.beatMultiplier >= 2, eller under cal.beatDoubleBelowBpm: en extra puls mitt i slaget, utan
+ *                      accent) och accent på ettan (cal.barAccent > 1 på slag där (index + frame.barShift) % 4 = 0; analysatorns
+ *                      rutnät står på ettan, barShift = 0 när ettan är känd, -1 annars).
+ * Takten tappad: inga nya slag, den sista pulsen klingar ut med sin egen fade (11-10). Tystnad: pulsen nollas, och efter tystnaden
+ * (eller när takten kommer tillbaka) börjar pulserna på slaget som pågår - inga svansar från slag som aldrig visades.
+ */
+export class AndningPuls {
+  /** Pulsens värde denna tick (0,45 nominellt, 0,45 × accent på ettan). */
+  varde = 0;
+  /** Effektens stigtid och lead denna tick (ms). */
+  riseMs = 0; leadMs = 0;
+  /** Pulser per slag (1, eller 2 med dubbelpuls). */
+  perSlag = 1;
+  /** Antal pulser som börjat (status gridPulses). */
+  antal = 0;
+  private readonly ring = new Float64Array(256); private ringPos = 0;   // pulsstarterna (väggtid) för PC-analysens slagfas
+  private golv = -Infinity;   // tidigaste pulsstart som räknas (sätts när takten kommer / efter tystnad)
+  private harTakt = false;
+  private senT = NaN; private senA = 0;   // senast startade pulsen: klingar ut när takten tappas
+  private readonly p: PulseShapeParams = { riseMs: 0, riseHoldK: 0, fadeMode: 0, pulseIntervalMs: 0, shapeRel: 1, fadeEnergyCalm: 1, fadeEnergyIntense: 1, fadeTauMin: 0, fadeTauMax: 0, fadeIntervalK: 0 };
+
+  /** Tystnad, paus, ny anslutning: pulsen börjar om. */
+  nollstall(): void { this.varde = 0; this.golv = -Infinity; this.harTakt = false; this.senT = NaN; this.senA = 0; }
+  /** Pulsstarter sedan sinceMs, kronologiskt (index.ts events.pulses). */
+  pulser(sinceMs: number): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < 256; i++) { const t = this.ring[i]; if (t >= sinceMs && t > 0) out.push(t); }
+    return out.sort((a, b) => a - b);
+  }
+  /** Fasen i takten (0 = på slaget) vid nowMs med effektens lead, -1 utan takt (status, frame-inspelningen). */
+  fas(info: LotusInfo, nowMs: number): number {
+    if (!info.takt || !info.frame) return -1;
+    const per = 60000 / info.bpm, since = nowMs - (info.frame.beatPhaseMs - ANDNING.fasMs) + this.leadMs;
+    return (((since % per) + per) % per) / per;
+  }
+  private notera(t: number): void { this.ring[this.ringPos] = t; this.ringPos = (this.ringPos + 1) & 255; this.antal++; }
+
+  steg(info: LotusInfo, tyst: boolean): number {
+    const cal = info.cal, f = info.frame, takt = info.takt && f !== null;
+    // FADE IN + LEAD ur tempot (förr dirigentens tempoFade i motorn).
+    const b = cal.onsetRiseMs ?? 0, K = +cal.onsetRiseK || 0;
+    this.riseMs = K > 0 && takt ? Math.max(b, Math.round(K * 60000 / info.bpm / 4) * 4) : b;
+    this.leadMs = (cal.beatLeadMs ?? 0) + 2 * (this.riseMs - b);
+    if (tyst) { this.nollstall(); return 0; }
+    const p = this.p;
+    p.riseMs = this.riseMs; p.riseHoldK = cal.onsetRiseHoldK ?? 2.0; p.fadeMode = cal.fadeMode ?? 0;
+    p.fadeTauMin = cal.fadeTauMin ?? 0.12; p.fadeTauMax = cal.fadeTauMax ?? 1.2; p.fadeIntervalK = cal.fadeIntervalK ?? 0.35;
+    const t = info.visasMs;
+    if (!takt) {
+      this.harTakt = false;
+      this.varde = this.senT === this.senT ? pulseEnvelope(t - this.senT, this.senA, p) : 0;
+      return this.varde;
+    }
+    const per = 60000 / info.bpm, ankare = f!.beatPhaseMs - ANDNING.fasMs, lead = this.leadMs;
+    const mult = cal.beatMultiplier ?? 1, dbl = cal.beatDoubleBelowBpm ?? 105;
+    this.perSlag = mult >= 2 || (dbl > 0 && info.bpm < dbl) ? 2 : 1;
+    p.pulseIntervalMs = per / this.perSlag;
+    const accent = cal.barAccent ?? 1, skift = f!.barShift ?? -1;
+    const k0 = Math.floor((t + lead - ankare) / per);   // slaget vars puls pågår vid visningen
+    if (!this.harTakt) { this.harTakt = true; this.golv = ankare + k0 * per - lead; }
+    let v = this.senT === this.senT ? pulseEnvelope(t - this.senT, this.senA, p) : 0;
+    this.nyT = -Infinity; this.nyA = 0; this.tol = per / 4; this.halv = p.pulseIntervalMs / 2;
+    for (let k = k0; k > k0 - 8; k--) {
+      const s = ankare + k * per - lead;
+      if (s < this.golv - this.tol) break;
+      const e = this.prova(s, pulseAmpFor(k, 0, accent, skift), t); if (e > v) v = e;
+      if (this.perSlag === 2) { const eh = this.prova(s + per / 2, PULSE_NOMINAL, t); if (eh > v) v = eh; }
+    }
+    if (this.nyT > -Infinity && !(this.nyT <= this.senT)) { this.notera(this.nyT); this.senT = this.nyT; this.senA = this.nyA; }
+    this.varde = v;
+    return v;
+  }
+  private nyT = -Infinity; private nyA = 0; private tol = 0; private halv = 0;
+  /** En pulsstart s ur klockan: dess värde vid visningen t, 0 om den inte har börjat, ligger före golvet eller är SAMMA puls som redan
+   *  går (inom ett halvt pulsintervall från senT: klockan har rättat fasen - pulsen startas inte om, förr slagindexets uppgift). */
+  private prova(s: number, a: number, t: number): number {
+    if (s > t || s < this.golv - this.tol) return 0;
+    if (this.senT === this.senT && Math.abs(s - this.senT) < this.halv) return 0;
+    if (s > this.nyT) { this.nyT = s; this.nyA = a; }
+    return pulseEnvelope(t - s, a, this.p);
+  }
+}
+
 /** Sektionsminnets konsumenter (2026-09-21): förvarning före refräng och dynamik mot låtens egen refräng. */
 const EXPECT_LIFT_MS = Math.max(0, Number(process.env.LOTUS_EXPECT_LIFT_MS ?? 3000) || 0);
 const SECTION_DYN_DB = Math.max(0, Number(process.env.LOTUS_SECTION_DYN_DB ?? 12) || 0);
@@ -110,6 +205,8 @@ export interface EffektDiag { wlevel?: number; wdb?: number; wdbSlow?: number; a
 
 export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLjus> {
   private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 0, tyst: false, takt: 0 }, heartbeat: 1 };
+  /** Andningens puls (SNABB), räknad här varje tick ur analysatorns klocka. */
+  readonly puls = new AndningPuls();
   // ── övergången mellan effekterna (glider, så sista pulsen klingar ut i stället för att klippas) ──
   /** Vikten mot andningen (niva 0 .. andning 1) över cal.dirigentInMs/UtMs, oklippt. */
   effW = 0;
@@ -155,8 +252,8 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     return !info.klapp && tickFloor > 0 && info.level < tickFloor;
   }
 
-  /** Ny session (play/anslutning): formen börjar om. TV-ankaret behålls (09-21). */
-  nollstallSession(): void { this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
+  /** Ny session (play/anslutning): formen och pulsen börjar om. TV-ankaret behålls (09-21). */
+  nollstallSession(): void { this.puls.nollstall(); this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
   /** Ny tickperiod/initiering (initOnsetBuffer). */
   nollstallForm(): void { this._wlevelSm = undefined; this._bassSm = undefined; this._wdbSlow = undefined; this.shapeSm = undefined; }
   sanera(): void {
@@ -293,14 +390,13 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     if (shapeSm > 1) shapeSm = 1;
     this.shapeUt = shapeSm;
 
-    // ── SNABB: pulsen ur taktklockan (rensas i tystnad) ──
-    const puls = info.puls;
-    puls.steg(tyst);
+    // ── SNABB: andningens puls ur analysatorns klocka (nollas i tystnad) ──
+    const puls = this.puls.steg(info, tyst);
 
     // ── 5. TAKET: takten är grunden, energin sätter taket (multiplikativt). Pulsen normeras mot sitt nominella mål 0,45:
     // pn = djupet inom taket, one = ettans överskott. ──
     const tickMs = info.tickMs || 18;
-    const { one } = pulseSplit(puls.boost, puls.pred, cal.barAccent ?? 1, this._psOut);
+    const { one } = pulseSplit(0, puls, cal.barAccent ?? 1, this._psOut);
     // buildUp OCH ettan höjer TAKET (adderas inte ovanpå — då klampar de bort pulsen)
     const _f = info.frame;
     let bu = (_f && (_f as any).buildUp) ? (_f as any).buildUp : 0;
@@ -400,8 +496,7 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     const _mot = val.effekt === 'niva' ? 0 : 1;
     this.effW += (_mot - this.effW) * glid(tickMs, _mot ? cal.dirigentInMs : cal.dirigentUtMs);
     const w = this.effW < 0.001 ? 0 : this.effW;
-    // Pulsen läses ur båda vägarna (utan LOTUS_PULSE_PREDICT går rastret via onsetBoost).
-    const pnEff = Math.min(1, Math.max(puls.pred, puls.boost) / PULSE_NOMINAL);
+    const pnEff = Math.min(1, puls / PULSE_NOMINAL);
     { const _c = ceil * this.secScale; this._effCeil = this._effCeil <= 0 ? _c : this._effCeil + (_c - this._effCeil) * Math.min(1, tickMs / (_c > this._effCeil ? ANDNING.uppMs : ANDNING.slowMs)); }
     const energyForm = w * effektAndning(this._effCeil, info.tc.beatDepth * this._secPulse, pnEff)
       + (1 - w) * effektNiva(ceil, this.secScale, _build, this.dropBoost);
