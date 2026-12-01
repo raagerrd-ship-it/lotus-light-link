@@ -271,6 +271,8 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   private readonly _psOut: PulseSplitOut = { p: 0, pn: 0, one: 0 };
   private _pbShape = 0;
   private _ceilMedel = 0;
+  /** Taket som ljusvågen har nått (v5): vågen tonar upp till taket över slagets halva stigtid, ner följer den taket direkt. */
+  private _takV = 0;
   /** Slagens envelope: andningens (klockans slag) och nivåns (energins kickar). */
   readonly envA = new SlagEnvelope(); readonly envN = new SlagEnvelope();
   private _visT = NaN; private _formUt = -1; private _hDir = 0;   // jämna kurvan (j1): senaste visning, ljuset ut, riktningen
@@ -518,7 +520,10 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     // (SlagEnvelope) och ändras bara i takt med den, så det kan inte fladdra mellan slagen. Förväntan och dropen lyfter som förut.
     // VREDET (cal.mjukhet 0..1): upp till 0,5 bryggkväll (djupet och fallets form), över 0,5 mot lugn kväll (lugn = 0..1).
     const mj = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5))), mh = Math.min(mj, 0.5), lugn = Math.max(0, 2 * mj - 1);
-    this._ceilMedel = this._ceilMedel <= 0 ? ceil : this._ceilMedel + (ceil - this._ceilMedel) * Math.min(1, tickMs / (STAMNING.takMs + STAMNING.takLugnMs * lugn));
+    // TAKET (ägaren 12-01: "en är taket som skall instant kunna gå upp och sjunker sedan sakta över flera sekunder. Nästa är hur lampan
+    // lyser och formar vågen"): upp direkt, ner över ANDNING.slowMs (2,5 s). Förut ett medel över takMs (+ takLugnMs i lugn kväll) som
+    // låstes per slag: ljuset kom ~0,8 s efter en energiökning ("lotus reagerar kanske 1 sekund sent", "allra helst när energin ökar").
+    this._ceilMedel = (this._ceilMedel <= 0 || ceil >= this._ceilMedel) ? ceil : this._ceilMedel + (ceil - this._ceilMedel) * Math.min(1, tickMs / ANDNING.slowMs);
     let tak: number;
     { const _g = ANDNING.golv, _m = this._ceilMedel > _g ? (this._ceilMedel - _g) / (1 - _g) : 0;
       tak = Math.max(0.001, _m * _build * STAMNING.ljus * (1 - STAMNING.ljusLugn * lugn)); }
@@ -539,9 +544,12 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     if (info.takt && _f && !tyst) {
       const ankare = _f.beatPhaseMs - ANDNING.fasMs, lead = this.puls.leadMs - STAMNING.toppMs;
       const sk = ankare + Math.floor((t + lead - ankare) / per) * per - lead;
-      if (!(this.envA.start === this.envA.start) || sk - this.envA.start > per / 2) this.envA.slag(sk, per, H, tak, djup, hor, kk);
-    } else if (!(this.envA.start === this.envA.start) || t - this.envA.start > per) this.envA.slag(t, per, H, tak, djup, 0, kk);
-    const La = this.envA.varde(t, kk);
+      if (!(this.envA.start === this.envA.start) || sk - this.envA.start > per / 2) this.envA.slag(sk, per, H, 1, djup, hor, kk);
+    } else if (!(this.envA.start === this.envA.start) || t - this.envA.start > per) this.envA.slag(t, per, H, 1, djup, 0, kk);
+    // LJUS = TAKET × VÅGEN i varje tick (taket låses inte per slag; vågen ritas 0..1). Fade-in har vågen, inte taket (ägaren 12-01:
+    // "taket skall inte ha det. utan ljusvågen"): stiger taket tonar ljuset upp till det över slagets halva stigtid, ner direkt.
+    if (!(this._takV > 0) || tak <= this._takV) this._takV = tak; else this._takV += (tak - this._takV) * Math.min(1, tickMs / Math.max(1, H / 2));
+    const La = this.envA.varde(t, kk) * this._takV;
     // NIVÅ (takten osäker): SAMMA envelope, bara slaget kommer från basenergins kickar (ett språng över STAMNING.kickSteg från dalen
     // sedan förra kicken, högst en per kickAvstand × slaget). Ägaren: "målet är ju att båda Andning och Nivå skall se så lika ut det bara går. Ljusstyrke mässigt och fadning".
     { const raw = _f ? _f.bassEnergy : 0;
@@ -549,15 +557,15 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
       if (!tyst && raw - this._kLo > STAMNING.kickSteg && t - this._kSen > STAMNING.kickAvstand * per) {
         const d = t - this._kSen; if (d > 0 && d < 2000) this._kIntervall += 0.2 * (d - this._kIntervall);
         this._kSen = t; this._kLo = raw;
-        this.envN.slag(t, per, H, tak, djup, hor, kk);
+        this.envN.slag(t, per, H, 1, djup, hor, kk);
       } else if (!(this.envN.start === this.envN.start) || t - this.envN.start > STAMNING.kickVakt * per) {
         // SVÄNGHJULET (j3): uteblir kicken räknar nivån vidare i slagets takt som andningen gör, med pulsen bara där den hörs
         // (förr ett tyst slag efter 1,5 slag: nivån föll djupare och blev mörkare än andningen). Spärren räknas från svänghjulets slag.
         this._kSen = t;
-        this.envN.slag(t, per, H, tak, djup, hor, kk);
+        this.envN.slag(t, per, H, 1, djup, hor, kk);
       }
     }
-    const Ln = this.envN.varde(t, kk);
+    const Ln = this.envN.varde(t, kk) * this._takV;
     let form = w * La + (1 - w) * Ln;
     // JÄMN KURVA (jokern j1). 1) Samma visningsögonblick = samma ljus (a3b del C): två ticks för samma paket fick förut olika
     // övergångsvikt/slag och fladdrade 1 enhet mitt i en stigning (47, 46). 2) Riktningsspärren (a2 D1): samma riktning följs direkt,
