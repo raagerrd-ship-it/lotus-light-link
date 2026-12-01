@@ -91,6 +91,7 @@ export interface Frame {
   bpm: number;   // 0 = ej låst
   bpmConfidence: number;   // 0..1, hur tydlig vinnande takttoppen är
   intensity: number;   // 0..1 SEKTIONSENERGI relativt låtens eget snitt
+  intensityHold: number;   // 0..1 HÅLLEN SEKTIONSENERGI (ritningen steg 11a, förr DMX-dirigentens tierEma): intensity 5 s upp / 2 s ner, drop -> minst 0,75, sektionsgräns high (tier 2) -> minst 0,75, break/low -> högst 0,35
   dropCount: number;   // DROP-DETEKTION
   miniDropCount: number;   // MINIDROP
   dropBuildCount: number;   // UPPBYGGNAD: stiger när en uppbyggnad börjar (basen dras ur, högst var 3:e s)
@@ -369,6 +370,23 @@ export class Analyser {
     if (b.boundaryCount !== this.boundsSeen) { this.boundsSeen = b.boundaryCount; this.hintTrackChange(5000); }   // riktig latgrans nollar sektionerna (tempotappet gor det inte langre)
   }
 
+  /** DEN HÅLLNA SEKTIONSENERGIN (ritningen steg 11a, 2026-12-01, ordagrant ur DMX-dirigentens tierEma): analysen av sektionens hållna
+   *  energi hör till LÅNGSAM. intensity jämnas ut 5 s uppåt (måste förtjänas) och 2 s nedåt (showen följer när musiken släpper). EN DROP
+   *  ÄR BEVISET (dropCount ändras): minst 0,75 direkt. SEKTIONEN ÄR BEVISET (första 1,5 s av en sektion): high med analysatorns egen
+   *  energitier 2 -> minst 0,75, break/low -> högst 0,35. Sist i hoppet på väggklockans dt (som dirigentens ruta). Lotus läser den inte. */
+  private iHold = 0.5;
+  private iHoldDrop = 0;
+  private intensityHoldStep(f: Frame, dt: number): void {
+    const iNow = f.intensity;
+    this.iHold += (iNow - this.iHold) * Math.min(1, dt / (iNow > this.iHold ? 5.0 : 2.0));
+    if (f.dropCount !== this.iHoldDrop) { this.iHoldDrop = f.dropCount; if (this.iHold < 0.75) this.iHold = 0.75; }
+    if (f.sectionAgeMs < 1500) {
+      if (f.section === 'high' && f.sectionTier >= 2 && this.iHold < 0.75) this.iHold = 0.75;
+      else if ((f.section === 'break' || f.section === 'low') && this.iHold > 0.35) this.iHold = 0.35;
+    }
+    f.intensityHold = this.iHold;
+  }
+
   private lastT = 0;   // 0 = "ej satt"
 
   private virtualMs = NaN; private virtualOn = false;   // VIRTUELL KLOCKA
@@ -497,7 +515,7 @@ export class Analyser {
     if (this.bounds) { const b = this.bounds; this.f.spectrum.sink = (mag, binHz) => b.pushSpectrum(mag, binHz); }
     this.outFrame = {
       silent: true, level: 0, levelVU: 0, energy: 0, centroid: 0, flux: 0,
-      kick: false, gain: 1, bpm: 0, bpmConfidence: 0, intensity: 0.5,
+      kick: false, gain: 1, bpm: 0, bpmConfidence: 0, intensity: 0.5, intensityHold: 0.5,
       dropCount: 0, miniDropCount: 0, dropBuildCount: 0, dropDemoted: 0, dropSpaced: 0, nearDropDb: 0, nearDipDb: 0, liftDb: 0, stopCount: 0, stopS: 0, dropMiniBack: 0, dropKeys: 0, dropNear: 0, bodyDb: 0, bassEnergy: 0, bassEnergyShort: 0, bassLevel: 1, bassNoteIdx: 0, bassNoteAtMs: -1e9, inputRms: 0, subShare: 0, midHiShare: 0, midHiDb: -120, levelInZone: false, levelBreaking: false, buildUp: 0, sectionBuildProg: 0, inRiser: false, profile: this.f.character.profile, kickAnchorMs: 0,
       kickAtMs: 0, barShift: -1, beatPhaseMs: 0, beatPhaseConf: 0, beatTrust: 0, section: 'intro', sectionAgeMs: 0, sectionIndex: 0, sectionTier: 1, repeatSim: 0, repeatAgoMs: 0, expectHighInMs: -1, prevSection: '', sectionLevelVsHighDb: 0, sectionBars: 0,
       spec: this.outSpec, specAbs: this.outSpecAbs, onset: this.outOnset, drum: this.outDrum, stenarAv: stenarAv(this.f),
@@ -548,6 +566,7 @@ export class Analyser {
     h.breaking = breaking;
     const f = this.fillFrame();
     if (this.bounds) this.latgrans(f);   // LÅTGRÄNSEN sist i hoppet (ritningen steg 12), där kopplingen gjorde den
+    if (h.role !== 'slow') this.intensityHoldStep(f, h.dt);   // DEN HÅLLNA SEKTIONSENERGIN (ritningen steg 11a)
     return f;
   }
 
