@@ -200,6 +200,8 @@ export interface LightCalibration {
   /** MJUKHETSVREDET (ägaren 11-30): 0 = hårdast (djup puls, snabbt fall till nästa slag), 1 = mjukast (grund puls, långsamt fall).
    *  Styr slagens envelope i effekten (djupet och fallets form), båda effekterna. */
   mjukhet: number;
+  /** MANUELLT VALD EFFEKT (ägaren 12-01): '' = dirigenten väljer själv (andning/nivå), 'glod' = glöd (betonade slag med glödtrådsfall). PUT /api/calibration. */
+  effekt: string;
   [key: string]: any;
 }
 
@@ -273,6 +275,7 @@ const DEFAULT_CAL: LightCalibration = {
   shapeSmoothUpMs: 25,       // känsligaste ratten: 250 kväver allt, 15 → strobe, 0 → fladder
   shapeSmoothDownMs: 150,
   colorSpectralTilt: 0.25,
+  effekt: '',                // manuellt vald effekt ('' = dirigenten väljer)
   mjukhet: 0.5,              // mjukhetsvredet (11-30): 0 hård puls, 1 mjukast
 };
 

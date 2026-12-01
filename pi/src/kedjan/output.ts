@@ -153,6 +153,11 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
     // FÄRG-TILT på spektralbalansen (aldrig brightness): bas-tung mix → varmare, diskant-tung → svalare.
     const tilt = cal.colorSpectralTilt;
     let cr = this.color[0], cg = this.color[1], cb = this.color[2];
+    // EFFEKTENS EGEN FÄRG (glöd 12-01: toppen drar mot vitt): blandas in över palettfärgen med effektens vikt (0 = som förut).
+    if (ljus.fargW > 0) {
+      const _w = ljus.fargW, _i = 1 - _w, _f = ljus.farg;
+      cr = Math.sqrt(_i * cr * cr + _w * _f[0] * _f[0]); cg = Math.sqrt(_i * cg * cg + _w * _f[1] * _f[1]); cb = Math.sqrt(_i * cb * cb + _w * _f[2] * _f[2]);
+    }
     if (tilt > 0 && !ljus.tyst) {
       const balance = (info.bands.bassShare ?? 0.5) * 2 - 1;
       const warm = 1 + balance * tilt;
