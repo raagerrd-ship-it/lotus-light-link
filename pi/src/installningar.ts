@@ -200,7 +200,7 @@ export interface LightCalibration {
   /** MJUKHETSVREDET (ägaren 11-30): 0 = hårdast (djup puls, snabbt fall till nästa slag), 1 = mjukast (grund puls, långsamt fall).
    *  Styr slagens envelope i effekten (djupet och fallets form), båda effekterna. */
   mjukhet: number;
-  /** MANUELLT VALD EFFEKT (ägaren 12-01): '' = dirigenten väljer själv (andning/nivå), 'glod' = glöd (betonade slag med glödtrådsfall). PUT /api/calibration. */
+  /** MANUELLT VALD EFFEKT (ägaren 12-01): '' = dirigenten väljer själv (andning/nivå), 'glod' = glöd (betonade slag med glödtrådsfall), 'hjartslag' = hjärtslag (slår med basen, klockan tänder i förväg). PUT /api/calibration. */
   effekt: string;
   [key: string]: any;
 }
