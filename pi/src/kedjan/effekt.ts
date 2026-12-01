@@ -23,6 +23,7 @@ import { ceilingFrom, pulseSplit, pulseEnvelope, pulseAmpFor, PULSE_NOMINAL, typ
 import type { EffektBlock, EffektUt } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { DirigentVal, EffektVal, Nyckel } from './dirigent.js';
+import { EffektRam } from './effektram.js';   // ÖVERGÅNGEN (effektramen, samma fil som DMX, ritningen steg 14)
 
 /** Ljuset genom lotus-kedjan: formen 0..1, effektens tystnad (output låter färg-tilten vila i tystnad) och hur stor del av ljuset
  *  som kommer från takteffekterna (heartbeatets fall väljs ur den). */
@@ -45,8 +46,6 @@ export const LOTUS_EFFEKTER: ReadonlyArray<EffektVal<LotusInfo> & { namn: LotusE
   { namn: 'andning', knippa: [] },
 ];
 
-/** Övergångens glidning per tick mot målet över ms (ms <= ticket eller ogiltigt = direkt). */
-export const glid = (tickMs: number, ms: number): number => Math.min(1, tickMs / Math.max(tickMs, +ms || 0));
 
 /**
  * HEARTBEATETS FALL (lotus-inställningen till kedjan/heartbeat.ts, förr "EFFEKTENS FALL" i energyStep, ordagrant): cal.effektFallMs
@@ -248,8 +247,10 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   /** Andningens puls (SNABB), räknad här varje tick ur analysatorns klocka. */
   readonly puls = new AndningPuls();
   // ── övergången mellan effekterna (glider, så sista pulsen klingar ut i stället för att klippas) ──
-  /** Vikten mot andningen (niva 0 .. andning 1) över cal.dirigentInMs/UtMs, oklippt. */
-  effW = 0;
+  /** EFFEKTRAMEN (kedjan/effektram.ts, samma fil som DMX, ritningen steg 14): nivå syns från början, andningen glider in. */
+  readonly ram = new EffektRam<LotusEffektNamn>('niva');
+  /** Vikten mot andningen (niva 0 .. andning 1) över cal.dirigentInMs/UtMs, oklippt (diagnostiken). */
+  get effW(): number { return this.ram.vikt('andning'); }
   // ── formen ──
   private _bassSm?: number;     // BASEN UR ANALYSATORN, utjämnad (lightRiseMs/lightSmoothMs)
   private _wlevelSm?: number;   // TV: asymmetrisk EMA av frekvensviktad nivå före dB-mappning
@@ -503,9 +504,10 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
 
     // ── 6. EFFEKTERNA. Övergången: dirigentens val glider in - w (niva 0 .. andning 1): andningen in över cal.dirigentInMs (0,3 s),
     // nivå in över cal.dirigentUtMs (1,5 s), som förut. ──
-    const _mot = val.effekt === 'niva' ? 0 : 1;
-    this.effW += (_mot - this.effW) * glid(tickMs, _mot ? cal.dirigentInMs : cal.dirigentUtMs);
-    const w = this.effW < 0.001 ? 0 : this.effW;
+    // Effektramen: intoningstiden är den inkommande effektens. Ingen smäll (lotus). Blandningen (form nedan) är lotus egen.
+    const _eff: LotusEffektNamn = val.effekt === 'niva' ? 'niva' : 'andning';
+    this.ram.steg(_eff, tickMs, _eff === 'niva' ? cal.dirigentUtMs : cal.dirigentInMs);
+    const _w = this.ram.vikt('andning'), w = _w < 0.001 ? 0 : _w;
     // ANDNING STYR NIVÅN SJÄLV OCH HOPPAR ÖVER HEARTBEAT (ägaren 11-30 i källaren: "den är lite fladdrig nu. Kanske bättre att
     // effekten styr även nivån? och skippar heartbeat, som vi sa innan när den är låst"). Andning: frasens tak (upp på uppMs, ner på
     // slowMs) × pulsen, nej-vägen förbi heartbeat. NIVÅ (ingen takt): fullt ljus, och heartbeat lägger på låtens energi (taket ×

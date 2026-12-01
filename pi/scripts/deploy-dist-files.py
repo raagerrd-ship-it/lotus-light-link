@@ -16,7 +16,7 @@ REMOTE = '/opt/lotus-light/pi/dist'
 # gemensamma (md5-manifestet i src/audio-analyser, och pi-dmx-kopian om den ar utcheckad bredvid). Se analyser_shared.py.
 sys.path.insert(0, HERE); import analyser_shared
 analyser_shared.check(os.path.join(HERE, '..', 'src', 'audio-analyser'), os.path.join(HERE, '..', '..', '..', 'dmx-control', 'pi-dmx', 'engine', 'src'), os.path.join(LOCAL, 'audio-analyser'))
-# GEMENSAM KEDJA (ritningen steg 14, 2026-11-30): samma spärr för kedjans delade filer (motor.ts, dirigent.ts; manifestet
+# GEMENSAM KEDJA (ritningen steg 14, 2026-11-30): samma spärr för kedjans delade filer (motor.ts, dirigent.ts, effektram.ts; manifestet
 # src/kedjan/KEDJAN_SHARED.md5, och pi-dmx-kopian om den är utcheckad bredvid). Se kedjan_shared.py.
 import kedjan_shared
 kedjan_shared.check(os.path.join(HERE, '..', 'src', 'kedjan'), os.path.join(HERE, '..', '..', '..', 'dmx-control', 'pi-dmx', 'engine', 'src', 'kedjan'), os.path.join(LOCAL, 'kedjan'))

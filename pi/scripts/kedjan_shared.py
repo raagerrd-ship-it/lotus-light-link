@@ -1,5 +1,5 @@
 """GEMENSAM KEDJA - deployspärr (ritningen steg 14, 2026-11-30). Samma fil i lotus-light-link (pi/scripts/) och dmx-control
-(pi-dmx/engine/tools/), samma tänk som analyser_shared.py. Kedjans gemensamma filer (motor.ts, dirigent.ts) är SAMMA byte i båda
+(pi-dmx/engine/tools/), samma tänk som analyser_shared.py. Kedjans gemensamma filer (motor.ts, dirigent.ts, effektram.ts) är SAMMA byte i båda
 repona; systemens egna block (input, effekt, heartbeat, output) ligger bredvid och är inte med.
 
 check() vägrar (sys.exit) om:
@@ -12,7 +12,7 @@ Uppdatera manifestet EFTER att filerna kopierats till båda repona:
   python kedjan_shared.py --write <kedjans källkatalog>"""
 import hashlib, os, sys
 
-SHARED = ['motor.ts', 'dirigent.ts']
+SHARED = ['motor.ts', 'dirigent.ts', 'effektram.ts']
 MANIFEST = 'KEDJAN_SHARED.md5'
 HEAD = '# md5 (CRLF->LF) av kedjans gemensamma filer - samma i lotus-light-link (pi/src/kedjan/) och dmx-control (pi-dmx/engine/src/kedjan/). Samma format som ANALYSER_SHARED.md5\n'
 
