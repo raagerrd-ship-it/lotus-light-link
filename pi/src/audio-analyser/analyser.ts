@@ -238,7 +238,7 @@ export class Analyser {
       h.kickHit = r[o + Bh.kickHit];
       lv.lvlSmooth = r[o + Bl.lvlSmooth]; lv.activeMs = r[o + Bl.activeMs]; lv.intensity = r[o + Bl.intensity]; lv.levelCeil = r[o + Bl.levelCeil]; kk.kick = r[o + Bk.kick] === 1;
       if (r[o + P_ENVF] === 1) this.bass?.stepBassline();
-      { const po = slot * POST_PCM; this.bands.bigRingPush(pcm.subarray(po, po + hn)); }
+      this.bands.bigRingPushAt(pcm, slot * POST_PCM, hn);   // ur postens plats, utan en ny vy per post (allokeringen 12-01)
       this.bands.bigTick();
       this.slowPart();
       this.sections?.bigAgg();
@@ -249,13 +249,21 @@ export class Analyser {
     }
     if (n > 0) {
       Atomics.store(ctrl, C_BIG_READ, seqLow(this.postSeq));
-      stateWrite(ctrl, this.bigState!, (s) => {
-        s[BS_SEQ] = this.postSeq; s[BSs.bodyDb] = this.f.spectrum.bodyDb; this.drop?.pack(s); this.riser?.pack(s); this.character?.pack(s); s[BS_SPEC_N] = this.bands.specN; s[BS_SKIPPED] = this.postSkipped;
-      }, C_FORM_SEQ);
+      stateWrite(ctrl, this.bigState!, this.fillStor, C_FORM_SEQ);
       if (this.syncWorker) Atomics.notify(ctrl, C_FORM_SEQ);
     }
     return n;
   }
+  /** Svarets fyllning, en gång (allokeringen 12-01: förr en ny closure per drain/record). Storbiten efter de nya posterna; sektionsbiten per record (slowLagMs = recordets eftersläp). */
+  private readonly fillStor = (s: Float64Array): void => {
+    s[BS_SEQ] = this.postSeq; s[BSs.bodyDb] = this.f.spectrum.bodyDb; this.drop?.pack(s); this.riser?.pack(s); this.character?.pack(s); s[BS_SPEC_N] = this.bands.specN; s[BS_SKIPPED] = this.postSkipped;
+  };
+  private slowLagMs = 0;
+  private readonly fillSektion = (s: Float64Array): void => {
+    s[S_REC_SEQ] = this.recSeq;
+    this.sections?.pack(s);
+    s[S_PROCESSED] = this.slowProcessed; s[S_LAG_MS] = this.slowLagMs; s[S_LAG_MAX] = this.slowLagMaxMs; s[S_BUSY_US] = this.slowBusyEmaUs; s[S_BUSY_MAX_US] = this.slowBusyMaxUs; s[S_SKIPPED] = this.postSkipped; s[S_LOST_FLAGS] = this.slowLostFlags;
+  };
   /** 100 Hz-delen av en post (förr recordet): tappade kommandon ur räknarna, kommandona, sektionens steg och tillståndsblocket, före postens stenar som förr. */
   private slowRecord(o: number): void {
     const ctrl = this.splitCtrl!, r = this.postRing!;
@@ -270,11 +278,7 @@ export class Analyser {
     this.slowStep(o); this.slowLastCnt = r[o + P_FLAGCNT];
     const lagMs = Date.now() - r[o + P_NOW]; if (lagMs > this.slowLagMaxMs) this.slowLagMaxMs = lagMs;
     Atomics.store(ctrl, C_READ, seqLow(this.recSeq));
-    stateWrite(ctrl, this.splitState!, (s) => {
-      s[S_REC_SEQ] = this.recSeq;
-      this.sections?.pack(s);
-      s[S_PROCESSED] = this.slowProcessed; s[S_LAG_MS] = lagMs; s[S_LAG_MAX] = this.slowLagMaxMs; s[S_BUSY_US] = this.slowBusyEmaUs; s[S_BUSY_MAX_US] = this.slowBusyMaxUs; s[S_SKIPPED] = this.postSkipped; s[S_LOST_FLAGS] = this.slowLostFlags;
-    });
+    this.slowLagMs = lagMs; stateWrite(ctrl, this.splitState!, this.fillSektion);
     if (this.syncWorker) Atomics.notify(ctrl, C_FORM_SEQ);
   }
 
@@ -304,12 +308,15 @@ export class Analyser {
   /** V1 SVARET (kedjan steg 13): ETT läsställe, direkt efter posten. I lås-läget väntar det på båda delarna för hoppets post (formdelen här, klockdelen i feed).
    *  Klockdelen (tempot, rutnätet och tilliten, i ramen och i huvudtrådens klocka), sedan formdelen: sektionsbiten och storbiten. */
   private svar(): void {
-    const ctrl = this.splitCtrl!, seq = this.postSeq;
-    if (this.syncWorker) syncWait(ctrl, C_FORM_SEQ, () => this.bigRd.read(ctrl, this.bigState!, this.bigCopy, C_FORM_SEQ) && this.bigCopy[BS_SEQ] >= seq);
+    if (this.syncWorker) syncWait(this.splitCtrl!, C_FORM_SEQ, this.storKlar);
     if (this.hopLane) { this.hopLane.feed(this.outFrame, this.clockOut, this); this.setClock(this.hopLane.clockBpm, this.hopLane.clockConf); }
     this.pullSlowState();
     this.pullBig();
   }
+  /** Lås-läget: storbiten för hoppets post är skriven (postSeq ändras inte medan svar() väntar). En gång, inte en closure per hopp. */
+  private readonly storKlar = (): boolean => this.bigRd.read(this.splitCtrl!, this.bigState!, this.bigCopy, C_FORM_SEQ) && this.bigCopy[BS_SEQ] >= this.postSeq;
+  /** Spektrumringens platser som vyer, en gång (allokeringen 12-01: förr en ny vy per levererat spektrum). Byggs i konstruktorn i delat läge. */
+  private specViews: Float32Array[] = [];
   /** Svarets formdel, storbiten (droppet, uppbyggnaden, karaktären, baskroppen, spektrumet). */
   private pullBig(): void {
     const h = this.f.hop, sp = this.f.spectrum, ctrl = this.splitCtrl!;
@@ -318,9 +325,9 @@ export class Analyser {
     sp.bodyDb = s[BSs.bodyDb]; this.drop?.unpack(s); this.riser?.unpack(s); this.character?.unpack(s);
     const sn = s[BS_SPEC_N];
     if (sn > this.specDelivered) {
-      const sink = sp.sink, binHz = h.cfg.audio.rate / this.bands.bufferBig.length, R = this.bands.specRing!, c = this.bands.specCopy;
+      const sink = sp.sink, binHz = h.cfg.audio.rate / this.bands.bufferBig.length, V = this.specViews, c = this.bands.specCopy;
       for (let k = Math.max(this.specDelivered + 1, sn - SPEC_SLOTS + 1); k <= sn; k++) {
-        if (sink) { const o2 = (k % SPEC_SLOTS) * SPEC_MAX; c.set(R.subarray(o2, o2 + c.length)); sink(c, binHz); }
+        if (sink) { c.set(V[k % SPEC_SLOTS]); sink(c, binHz); }
       }
       this.specDelivered = sn;
     }
@@ -498,7 +505,11 @@ export class Analyser {
     this.bands.magBigMax = Math.min(BIG / 2, this.bands.bandHi[7] + 1);
     this.bands.magBigView = this.bands.magBig.subarray(0, this.bands.magBigMax);
     this.bands.prevMagBigView = this.bands.prevMagBig.subarray(0, this.bands.magBigMax);
-    if (h.bigOn) this.bands.specCopy = new Float32Array(Math.min(SPEC_MAX, this.bands.magBigMax));
+    if (h.bigOn) {
+      this.bands.specCopy = new Float32Array(Math.min(SPEC_MAX, this.bands.magBigMax));
+      const R = this.bands.specRing!, L = this.bands.specCopy.length;
+      for (let k = 0; k < SPEC_SLOTS; k++) this.specViews.push(R.subarray(k * SPEC_MAX, k * SPEC_MAX + L));
+    }
 
     const dtHop = cfg.fft.hop / cfg.audio.rate;
     h.dtHop = dtHop;

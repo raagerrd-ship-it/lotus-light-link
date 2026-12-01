@@ -172,11 +172,13 @@ export class HopLaneFast {
   /** Ett hop: klockans svar för hoppets post. */
   feed(f: HopFrame, cfg: HopCfg, an: HopTarget): void {
     const now = Date.now();
-    if (!this.peer && this.sync) syncWait(this.ctrl, C_FEED_SEQ, () => this.sr.read(this.ctrl, this.state, this.s, C_FEED_SEQ) && this.s[FS_HOP_SEQ] >= this.seq);
+    if (!this.peer && this.sync) syncWait(this.ctrl, C_FEED_SEQ, this.klockKlar);
     this.apply(cfg, an);
     const b = cfg.beat; f.bpm = b ? b.bpm : 0; f.bpmConfidence = b ? (b.confidence ?? 0) : 0; this.clockBpm = f.bpm; this.clockConf = f.bpmConfidence;
     { const dt = this.trustAt > 0 ? now - this.trustAt : 0; this.trustAt = now; f.beatTrust = this.trust = trustStep(this.trust, f.bpmConfidence, cfg.beatErr ?? 0, dt > 250 ? 250 : dt); }
   }
+  /** Lås-läget: klockdelen för hoppets post är skriven. En gång, inte en closure per hopp (allokeringen 12-01). */
+  private readonly klockKlar = (): boolean => this.sr.read(this.ctrl, this.state, this.s, C_FEED_SEQ) && this.s[FS_HOP_SEQ] >= this.seq;
   private apply(cfg: HopCfg, an: HopTarget): void {
     const s = this.s, ctrl = this.ctrl;
     if (!this.sr.read(ctrl, this.state, s, C_FEED_SEQ) || s[FS_HOP_SEQ] === 0) return;
@@ -245,17 +247,20 @@ export class HopLaneSlow {
     if (n > 0) {
       this.processed += n;
       Atomics.store(ctrl, C_HOP_READ, seqLow(this.seq));
-      stateWrite(ctrl, this.state, (s) => {
-        const b = this.cfg.beat, g = this.grid;
-        s[FS_HOP_SEQ] = this.seq; s[FS_BEAT] = b ? 1 : b === null ? -1 : 0;
-        if (b) { s[FS_ANCHOR] = b.anchorMs; s[FS_BPM] = b.bpm; s[FS_BCONF] = b.confidence ?? 0; }
-        s[FS_BEATERR] = this.cfg.beatErr ?? NaN;
-        s[FS_GRID] = g ? 1 : 0; if (g) { s[FS_GANCHOR] = g.anchorMs; s[FS_GBPM] = g.bpm; s[FS_GCONF] = g.confidence ?? 0; }
-        s[FS_PROCESSED] = this.processed; s[FS_LAG_MS] = lagMs; s[FS_LAG_MAX] = this.lagMaxMs; s[FS_BUSY_US] = this.busyEmaUs; s[FS_BUSY_MAX_US] = this.busyMaxUs; s[FS_SKIPPED] = this.skipped;
-        s[FS_BARK] = this.feed.barKnown?.() ? 1 : 0;
-      }, C_FEED_SEQ);
+      this.lagMs = lagMs; stateWrite(ctrl, this.state, this.fillKlocka, C_FEED_SEQ);
       if (this.notify) Atomics.notify(ctrl, C_FEED_SEQ);
     }
     return n;
   }
+  /** Klockdelens fyllning, en gång (allokeringen 12-01: förr en ny closure per drain). lagMs = senaste postens eftersläp. */
+  private lagMs = 0;
+  private readonly fillKlocka = (s: Float64Array): void => {
+    const b = this.cfg.beat, g = this.grid;
+    s[FS_HOP_SEQ] = this.seq; s[FS_BEAT] = b ? 1 : b === null ? -1 : 0;
+    if (b) { s[FS_ANCHOR] = b.anchorMs; s[FS_BPM] = b.bpm; s[FS_BCONF] = b.confidence ?? 0; }
+    s[FS_BEATERR] = this.cfg.beatErr ?? NaN;
+    s[FS_GRID] = g ? 1 : 0; if (g) { s[FS_GANCHOR] = g.anchorMs; s[FS_GBPM] = g.bpm; s[FS_GCONF] = g.confidence ?? 0; }
+    s[FS_PROCESSED] = this.processed; s[FS_LAG_MS] = this.lagMs; s[FS_LAG_MAX] = this.lagMaxMs; s[FS_BUSY_US] = this.busyEmaUs; s[FS_BUSY_MAX_US] = this.busyMaxUs; s[FS_SKIPPED] = this.skipped;
+    s[FS_BARK] = this.feed.barKnown?.() ? 1 : 0;
+  };
 }

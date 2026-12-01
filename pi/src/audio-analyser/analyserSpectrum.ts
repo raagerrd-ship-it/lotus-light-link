@@ -57,10 +57,12 @@ specCopy = new Float32Array(0);specN = 0;  aBandLvl = 0;
   }
   private static readonly ONSET_WARM = 183;
   /** 2048-bufferten som RING. */
-  bigRingPush(samples: Float32Array): void {
-    const B = this.bufferBig, N = B.length, p = this.bigPos, hop = samples.length, first = N - p;
-    if (hop <= first) B.set(samples, p);
-    else { B.set(samples.subarray(0, first), p); B.set(samples.subarray(first), 0); }
+  bigRingPush(samples: Float32Array): void { this.bigRingPushAt(samples, 0, samples.length); }
+  /** Samma ur src[off .. off+hop) (workern: postens plats), utan vyer (allokeringen 12-01: förr två subarray vid varvet och en per post). */
+  bigRingPushAt(src: Float32Array, off: number, hop: number): void {
+    const B = this.bufferBig, N = B.length, p = this.bigPos, first = N - p;
+    if (hop <= first) for (let i = 0; i < hop; i++) B[p + i] = src[off + i];
+    else { for (let i = 0; i < first; i++) B[p + i] = src[off + i]; for (let i = first; i < hop; i++) B[i - first] = src[off + i]; }
     this.bigPos = (p + hop) % N;
   }
 
@@ -138,7 +140,7 @@ specCopy = new Float32Array(0);specN = 0;  aBandLvl = 0;
       magBig[i] = Math.sqrt(re * re + im * im);
     }
 
-    if (this.h.bigOn) { const k = ++this.specN, R = this.specRing!, o = (k % SPEC_SLOTS) * SPEC_MAX; R.set(this.magBigView.subarray(0, this.specCopy.length), o); }
+    if (this.h.bigOn) { const k = ++this.specN, R = this.specRing!, o = (k % SPEC_SLOTS) * SPEC_MAX, L = this.specCopy.length; for (let i = 0; i < L; i++) R[o + i] = magBig[i]; }   // magBigView = magBig[0..magBigMax), specCopy ryms (ingen vy per stor-FFT)
     else this.o.sink?.(this.magBigView, this.h.cfg.audio.rate / this.bufferBig.length);
     const gated = this.lv.activeMs > 0;
 
