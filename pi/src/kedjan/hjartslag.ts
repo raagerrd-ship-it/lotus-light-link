@@ -18,10 +18,11 @@
  * mätning av ljudet: bara analysatorns ram.
  */
 export const HJARTSLAG = {
-  vila: 0.30, vilaLugn: 0.5,   // ljuset mellan slagen, andel av taket (bryggkväll och hårdare / lugn kväll)
+  vila: 0.30, vilaLugn: 0.36,   // ljuset mellan slagen, andel av taket (bryggkväll och hårdare / lugn kväll)
   minne: 0.3,                  // hur fort klockans slaghöjd följer de verkliga slagens höjd (per slag)
   startHojd: 0.7,              // klockans slaghöjd innan något slag är mätt
-  minLyft: 0.05, minLyftLugn: 0.15,   // minsta lyft ur ljudet som släpps igenom (andel av pulsen; lugn kväll faller sakta och kräver mer)
+  minFall: 1.4,                // fallets form blir aldrig långsammare än så (lugn kväll ger 0,4: då syntes ingen puls, ägaren 12-01: "nästan ingen dynamik")
+  minLyft: 0.05, minLyftLugn: 0.08,   // minsta lyft ur ljudet som släpps igenom (andel av pulsen; lugn kväll faller sakta och kräver mer)
   hallMs: 70,                  // klockans slag står kvar på toppen så här länge, tills ljudets slag hunnit fram (kedjans latens)
   anslag: 0.10,                // så mycket måste basens energi ha stigit på ~110 ms för att få lyfta ljuset
   spannMs: 1500,               // dalen och toppen följer energin över den här tiden
@@ -64,7 +65,7 @@ export class Hjartslag {
       this._start = slagStart; this._p0 = this.e; this._H = Math.max(1, H);
     }
     // FALLET: gränsen nedåt.
-    let e = this.e * Math.exp(-tickMs * fall / Math.max(1, per));
+    let e = this.e * Math.exp(-tickMs * Math.max(fall, HJARTSLAG.minFall) / Math.max(1, per));
     if (tyst) e = 0;
     else {
       // KLOCKAN: slaget stiger mot minnets höjd över H (bara där pulsen hörs, och bara uppåt).
