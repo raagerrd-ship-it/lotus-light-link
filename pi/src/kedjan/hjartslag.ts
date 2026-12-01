@@ -30,14 +30,28 @@ export const HJARTSLAG = {
   anslag: 0.10,                // så mycket måste basens energi ha stigit på ~110 ms för att få lyfta ljuset
   spannMs: 1500,               // dalen och toppen följer energin över den här tiden
   minSpann: 0.15,              // under det spannet finns inget slag att visa
+  horMs: 1500, horLo: 0.20, horHi: 0.35,   // HÖRS PULSEN: basenergins sväng (topp - dal) över horMs; under horLo syns ingen puls, över horHi full puls
 };
+/** Talen är systemets egna (känslan): lotus ger HJARTSLAG, ett annat system sina egna. Logiken är densamma. */
+export type HjartslagTal = typeof HJARTSLAG;
 const STIG_NORM = 1 - Math.exp(-2);
 
 export class Hjartslag {
+  constructor(private readonly p: HjartslagTal = HJARTSLAG) { this._hojd = p.startHojd; }
   /** Pulsen denna tick (0..1), över vilonivån. */
   e = 0;
-  private _start = NaN; private _p0 = 0; private _H = 96; private _hojd = HJARTSLAG.startHojd; private _topp = 0; private _harTopp = false;
+  private _start = NaN; private _p0 = 0; private _H = 96; private _hojd: number; private _topp = 0; private _harTopp = false;
   private _lyft = 0; private _lyftKvar = 0; private _lo = NaN; private _hi = NaN; private readonly _ring = new Float64Array(6); private _rp = 0; private _rn = 0;
+
+  private readonly _hT = new Float64Array(256); private readonly _hE = new Float64Array(256); private _hPos = 0;   // basenergin, horMs bakåt
+  /** HÖRS PULSEN (ägaren: "hörs ingen puls vill jag inte se en puls men den skall ju fortfarande 'räkna' i bakgrunden"): basenergins
+   *  sväng (topp - dal) över horMs, mappad horLo..horHi -> 0..1. t = visningstiden (ms), e = basens energi nu. En gång per tick. */
+  horbarhet(t: number, e: number): number {
+    this._hT[this._hPos] = t; this._hE[this._hPos] = e; this._hPos = (this._hPos + 1) & 255;
+    let hi = e, lo = e;
+    for (let i = 0; i < 256; i++) { if (this._hT[i] > 0 && this._hT[i] >= t - this.p.horMs && this._hT[i] <= t) { const v = this._hE[i]; if (v > hi) hi = v; if (v < lo) lo = v; } }
+    return Math.max(0, Math.min(1, (hi - lo - this.p.horLo) / (this.p.horHi - this.p.horLo)));
+  }
 
   nollstall(): void { this.e = 0; this._start = NaN; this._p0 = 0; this._topp = 0; this._harTopp = false; this._lo = NaN; this._hi = NaN; this._rn = 0; this._lyft = 0; this._lyftKvar = 0; }
 
@@ -48,45 +62,45 @@ export class Hjartslag {
    */
   steg(ra: number, slagStart: number, per: number, H: number, t: number, tickMs: number, tak: number, hor: number, fall: number, lugn: number, tyst: boolean): number {
     // Energin mot sitt eget spann: dalen och toppen följer direkt åt sitt håll och släpper över spannMs.
-    const g = Math.min(1, tickMs / HJARTSLAG.spannMs);
+    const g = Math.min(1, tickMs / this.p.spannMs);
     if (!(this._lo === this._lo)) { this._lo = ra; this._hi = ra; }
     this._lo = ra < this._lo ? ra : this._lo + (ra - this._lo) * g;
     this._hi = ra > this._hi ? ra : this._hi + (ra - this._hi) * g;
     const sp = this._hi - this._lo;
-    let r = sp >= HJARTSLAG.minSpann ? (ra - this._lo) / sp : 0;
+    let r = sp >= this.p.minSpann ? (ra - this._lo) / sp : 0;
     r = r * r;
     // Anslaget: energin har stigit minst anslag sedan sitt lägsta de senaste sex tickarna.
     let mn = ra; for (let i = 0; i < this._rn; i++) if (this._ring[i] < mn) mn = this._ring[i];
     this._ring[this._rp] = ra; this._rp = (this._rp + 1) % 6; if (this._rn < 6) this._rn++;
-    const anslag = ra - mn >= HJARTSLAG.anslag;
+    const anslag = ra - mn >= this.p.anslag;
     if (r > this._topp) this._topp = r;
     // Nytt klockslag: förra slagets verkliga höjd in i minnet, och slaget tänds från där ljuset är.
     if (slagStart === slagStart && slagStart !== this._start) {
-      if (this._harTopp) this._hojd += HJARTSLAG.minne * (this._topp - this._hojd);
+      if (this._harTopp) this._hojd += this.p.minne * (this._topp - this._hojd);
       this._topp = 0; this._harTopp = true;
       this._start = slagStart; this._p0 = this.e; this._H = Math.max(1, H);
     }
     // FALLET: gränsen nedåt.
-    let e = this.e * Math.exp(-tickMs * Math.max(fall, HJARTSLAG.minFall) / Math.max(1, per));
+    let e = this.e * Math.exp(-tickMs * Math.max(fall, this.p.minFall) / Math.max(1, per));
     if (tyst) e = 0;
     else {
       // KLOCKAN: slaget stiger mot minnets höjd över H (bara där pulsen hörs, och bara uppåt).
       if (slagStart === slagStart) {
         const dt = t - this._start, mal = this._hojd * hor;
-        if (dt >= 0 && dt < this._H + HJARTSLAG.hallMs && mal > this._p0) {
+        if (dt >= 0 && dt < this._H + this.p.hallMs && mal > this._p0) {
           const pv = dt < this._H ? this._p0 + (mal - this._p0) * (1 - Math.exp(-2 * dt / this._H)) / STIG_NORM : mal;
           if (pv > e) e = pv;
         }
       }
       // LJUDET: lyfter direkt, om lyftet är värt att visa.
       const rh = r * hor;
-      if (anslag && rh > e + HJARTSLAG.minLyft + (HJARTSLAG.minLyftLugn - HJARTSLAG.minLyft) * lugn) { if (rh > this._lyft) this._lyft = rh; this._lyftKvar = 2 * HJARTSLAG.stigMs; }
+      if (anslag && rh > e + this.p.minLyft + (this.p.minLyftLugn - this.p.minLyft) * lugn) { if (rh > this._lyft) this._lyft = rh; this._lyftKvar = 2 * this.p.stigMs; }
       // Lyftet är en stigning som tar slut (2 × stigMs), inte en nivå som hålls: sedan faller ljuset fritt igen.
-      if (this._lyftKvar > 0) { if (this._lyft > e) e += (this._lyft - e) * Math.min(1, tickMs / HJARTSLAG.stigMs); this._lyftKvar -= tickMs; if (this._lyftKvar <= 0) this._lyft = 0; }
+      if (this._lyftKvar > 0) { if (this._lyft > e) e += (this._lyft - e) * Math.min(1, tickMs / this.p.stigMs); this._lyftKvar -= tickMs; if (this._lyftKvar <= 0) this._lyft = 0; }
     }
     if (e > 1) e = 1; else if (e < 0) e = 0;
     this.e = e;
-    const vila = HJARTSLAG.vila + (HJARTSLAG.vilaLugn - HJARTSLAG.vila) * lugn;
+    const vila = this.p.vila + (this.p.vilaLugn - this.p.vila) * lugn;
     return tak * (vila + (1 - vila) * e);
   }
 }

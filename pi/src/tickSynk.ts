@@ -7,7 +7,7 @@
  * radiohändelse på färskaste analysatorstate, så paketet lämnar Pi:n utan att ligga och vänta 0–intervall. Band-ramen
  * (BAND_EVERY_HOPS) uppdaterar bara bands; LOTUS_BAND_EVERY_HOPS lågt (3 = 8 ms) håller underlaget färskt. Tickperioden är rastret
  * (nominellt intervall × 1,25 ms); blockens filter räknas på TICK_PERIOD_MS.
- * PULSEN räknas i effekten andning för paketets visningsögonblick (visasMs() = nästa radiohändelse), se kedjan/effekt.ts AndningPuls.
+ * PULSEN räknas i effekten andning för paketets visningsögonblick (visasMs() = nästa radiohändelse), se kedjan/heartbeat.ts AndningPuls.
  */
 import { nextRasterEventAt, getRasterStats, resetRasterWindow, NOMINAL_PERIOD_MS } from './ble-driver/raster.js';
 import { renderBegin, renderEnd } from './perfStats.js';   // GC/tick/loop alltid på, GET /api/perf (10-18, samma fil som dmx-control)

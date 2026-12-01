@@ -13,7 +13,7 @@ import { renderShow, lastRenderedColors, DEFAULT_SHOW, SHOW_STEP_MS } from './sh
 import { getLatestFrame, hintAnalyserTrackChange, getLightRawRms, audioClockMs, onLandmarks as micOnLandmarks, resetLandmarks, startFineEnergy, stopFineEnergy, getRecentKicks } from './alsaMic.js';
 import type { Landmark } from './fingerprint.js';
 import { dlog, isDebugEnabled } from './debugLog.js';
-import type { LotusEffekt } from './kedjan/effekt.js';
+import type { LotusHeartbeat } from './kedjan/heartbeat.js';
 import type { LotusOutput } from './kedjan/output.js';
 import type { Installningar } from './installningar.js';
 
@@ -173,7 +173,7 @@ export class Show {
   private _songBpm = 0;
 
   /** eff/out: låtminnets ljus och färgindex nollställs vid låtbyte; inst: kalibreringen (useRecording, lead, golv) och TV-läget. */
-  constructor(private readonly eff: LotusEffekt, private readonly out: LotusOutput, private readonly inst: Installningar) {}
+  constructor(private readonly eff: LotusHeartbeat, private readonly out: LotusOutput, private readonly inst: Installningar) {}
 
   setSongLookup(fn: ((artist: string, title: string) => { bpm: number } | null) | null): void {
     this._songLookup = fn;

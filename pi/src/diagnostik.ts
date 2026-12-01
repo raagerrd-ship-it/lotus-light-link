@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { getLatestFrame, getAnalyserBeatErr } from './alsaMic.js';
 import { MIN_BEAT_CONFIDENCE } from './audio-analyser/beatClock.js';
 import { DATA_DIR } from './storage.js';
-import { ANDNING, type LotusEffekt, type LotusEffektNamn } from './kedjan/effekt.js';
+import type { LotusEffektNamn } from './kedjan/effekt.js';
+import { ANDNING, type LotusHeartbeat } from './kedjan/heartbeat.js';
 import type { LotusOutput } from './kedjan/output.js';
 import type { LotusInfo } from './kedjan/input.js';
 import type { DirigentVal } from './kedjan/dirigent.js';
@@ -81,7 +82,7 @@ export class Diagnostik {
   private _recTarget = 0;
   private _recT0 = 0;
 
-  efterTick(inf: LotusInfo, ef: LotusEffekt, hb: { form: number }, out: LotusOutput): void {
+  efterTick(inf: LotusInfo, ef: LotusHeartbeat, out: LotusOutput): void {
     const bands = inf.bands, level = inf.level, pct = out.pct, tyst = ef.tyst;
 
     // LOUDNESS (diagnostik): långsam envelope av ingångsnivån, upp ~300 ms, ner ~2,5 s.
@@ -126,7 +127,7 @@ export class Diagnostik {
     diag.level = level;
     diag.ampEnv = ampEnv;
     diag.shape = ef.shapeUt;
-    diag.energyForm = hb.form;
+    diag.energyForm = ef.form;
 
     diag.onsetBoost = ef.puls.varde;
     diag.brightnessPct = pct;
@@ -154,7 +155,7 @@ export interface BeatInfo {
 }
 
 /** Taktklockans tillstånd — för /api/status och UI. Takten är analysatorns klocka; pulsen räknas i effekten andning. */
-export function beatInfo(eff: LotusEffekt, dirVal: DirigentVal, cal: LightCalibration, reacqUntil: number): BeatInfo {
+export function beatInfo(eff: LotusHeartbeat, dirVal: DirigentVal, cal: LightCalibration, reacqUntil: number): BeatInfo {
   const now = Date.now();
   const pu = eff.puls, lead = pu.leadMs;
   // Analysatorns klocka (samma läsning som INPUT): låst = tempo > 40, ankare och konfidens >= MIN_BEAT_CONFIDENCE.
