@@ -1,7 +1,7 @@
 /**
  * HEART-BEAT / ENERGI (2026-09-23): pulsen och energitaket som EGEN del, utbruten ur piEngine steg 6 utan beteendeändring.
  * Alla formler är flyttade VERBATIM (pi/scripts/heartbeatProof.mjs bevisar bit-identiskt mot referenskopior av den gamla
- * koden). Lagret vet inget om lampor och inget om BLE/DMX — det räknar två globala tal (Envelope i contract.ts) ur analysens
+ * koden). Lagret vet inget om lampor och inget om BLE/DMX — det räknar två globala tal ur analysens
  * signaler och kalibreringens rattar. Samma modul ska in i pi-dmx i stället för LIVE_LEVEL/BEAT_LIFT/postprocess.
  *
  * Tidsbaser: pulsen räknas för paketets VISNINGSögonblick (tDisp = nu + tid till radions nästa händelse + lampans latens),
