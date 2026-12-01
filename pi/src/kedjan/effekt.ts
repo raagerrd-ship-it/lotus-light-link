@@ -566,7 +566,9 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
       const d = form - this._formUt;
       if (d !== 0) {
         const sg = d > 0 ? 1 : -1;
-        if (sg === this._hDir || Math.abs(d) * 95 >= STAMNING.hystPct) this._hDir = sg; else form = this._formUt;
+        // Bara vändningar UPPÅT spärras (12-01): toppens fall släpps direkt, annars stod ljuset still efter toppen och föll sedan
+        // ett snäpp (flimmer i lugn kvälls långsamma fall, ägaren: "lotus flimrar lite").
+        if (sg === this._hDir || sg < 0 || Math.abs(d) * 95 >= STAMNING.hystPct) this._hDir = sg; else form = this._formUt;
       }
     }
     this._visT = t; this._formUt = form;
