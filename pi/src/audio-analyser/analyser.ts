@@ -26,6 +26,8 @@ import { BassTracker } from "./analyserBass.js";
 import { LevelTracker } from "./analyserLevel.js";
 import { SpectrumBands } from "./analyserSpectrum.js";
 import { SmallFft, hannWindow } from "./analyserFft.js";
+import { BoundaryDetector } from "./boundaryDetector.js";   // LÅTGRÄNSEN UR LJUDET (ritningen steg 12, förr i motorns koppling hopp.ts)
+import { PROFILE } from "./analyserProfile.js";
 
 /** Sann om ratten ar satt till nagot icke-tomt. */
 function sysOn(name: string): boolean { return !!sysEnv(name); }
@@ -353,6 +355,19 @@ export class Analyser {
     if (this.f.hop.role === 'fast') { this.pendHintMs = windowMs; this.flagSlow(F_HINT); }
     if (sections && this.f.hop.role !== 'fast') this.sections?.carry();   // huvudtråden bär ingen egen kopia (kedjan steg 13): sektionen kommer ur svaret
   }
+  /** LÅTGRÄNSEN UR LJUDET (ritningen steg 12, 2026-11-30, ordagrant ur motorns koppling hopp.ts): gränsdetektorn (boundaryDetector.ts)
+   *  matas från stora FFT:n (spektrum-sinken, satt i konstruktorn) och får hoppets nivå och takt sist i process(); en ny gräns ger
+   *  låtbytes-hinten här i analysatorn. Bara i system som tar låtgränsen ur ljudet (analyserProfile.ts latgransUrLjudet: ladan;
+   *  lotus får sin låtgräns från Sonos via hintTrackChange) och inte på långsamma sidan. null = ingen gränsdetektor. */
+  readonly bounds: BoundaryDetector | null;
+  private boundsSeen = 0;   // senast sedda låtgräns-räknare
+  private readonly boundsArg = { level: 0, bpm: 0, bpmConfidence: 0, silent: true };   // fylls per hopp (skrapjakten 10-01)
+  private latgrans(f: Frame): void {
+    const b = this.bounds!, a = this.boundsArg;
+    a.silent = f.silent; a.level = f.level; a.bpm = f.bpm; a.bpmConfidence = f.bpmConfidence;
+    b.tick(a);
+    if (b.boundaryCount !== this.boundsSeen) { this.boundsSeen = b.boundaryCount; this.hintTrackChange(5000); }   // riktig latgrans nollar sektionerna (tempotappet gor det inte langre)
+  }
 
   private lastT = 0;   // 0 = "ej satt"
 
@@ -477,6 +492,9 @@ export class Analyser {
     this.bands.rates(dtHop);
     this.dKick = Math.exp(-dtHop / 0.15);
     this.character?.rates(dtHop);
+    // LÅTGRÄNSEN UR LJUDET (ritningen steg 12): gränsdetektorn på vägguret som förr i kopplingen, matad från stora FFT:n - ingen extra transform.
+    this.bounds = PROFILE.latgransUrLjudet && h.role !== 'slow' ? new BoundaryDetector(() => Date.now()) : null;
+    if (this.bounds) { const b = this.bounds; this.f.spectrum.sink = (mag, binHz) => b.pushSpectrum(mag, binHz); }
     this.outFrame = {
       silent: true, level: 0, levelVU: 0, energy: 0, centroid: 0, flux: 0,
       kick: false, gain: 1, bpm: 0, bpmConfidence: 0, intensity: 0.5,
@@ -528,7 +546,9 @@ export class Analyser {
     this.bass?.noteStep(this.f.spectrum.fbOn[2], now);   // BASNOTERNA (11-29, förr i DMX-motorn)
     if (!big) this.slowPart();
     h.breaking = breaking;
-    return this.fillFrame();
+    const f = this.fillFrame();
+    if (this.bounds) this.latgrans(f);   // LÅTGRÄNSEN sist i hoppet (ritningen steg 12), där kopplingen gjorde den
+    return f;
   }
 
   /** DEN LÅNGSAMMA DELEN: stenarna efter stor-FFT:n, i workern (drainRecords) eller odelat (process). En ny sten här. */

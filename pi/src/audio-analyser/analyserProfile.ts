@@ -11,12 +11,16 @@
  */
 export interface AnalyserProfile {
   envPrefix: 'LOTUS_' | 'DMX_';
+  /** LÅTGRÄNSEN UR LJUDET (ritningen steg 12, 2026-11-30): analysatorns gränsdetektor (boundaryDetector.ts) och dess låtbytes-hint.
+   *  Ladan har bara ljudet; lotus får låtgränsen från Sonos (hintTrackChange) och kör ingen detektor. Ingen env-ratt. */
+  latgransUrLjudet: boolean;
   sys: Record<string, string>;
   bare: Record<string, string>;
 }
 
 export const PROFILE: AnalyserProfile = {
   envPrefix: 'LOTUS_',
+  latgransUrLjudet: false,   // ritningen steg 12: låtgränsen kommer från Sonos (alsaMic hintAnalyserTrackChange), som förr
   // DMX:S PROFIL (agaren 11-10 i kallaren: 'kor analysatorn med DMX:s profil'; backup-tagg backup/fore-dmxprofil-20261110):
   // sys/bare = dmx-control pi-dmx/engine/src/analyserProfile.ts rad for rad (kommentarerna dar). Analysatorn matar klockan sjalv
   // sist i process() i bada systemen (DMX kedjan steg 10N: BEAT_FEED/clockMode borta). Rader utan lasare i analysatorn
