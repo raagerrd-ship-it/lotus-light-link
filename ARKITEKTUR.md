@@ -53,7 +53,7 @@ dimkurvan), dimkurvan (gamma 1,6 i båda) och färgkurvan; inget annat golv ("ou
 | Delat (samma fil, md5-manifest och deployspärr) | Eget per system |
 |---|---|
 | Analysatorn (i dag 15 filer, `ANALYSER_SHARED.md5`) | Input (lotus: mikrofonen via ALSA; ladan: linjeingången) |
-| Motorn (`kedjan/motor.ts`) | Effektlistan (lotus: nivå och andning; ladan: looks och effekter) |
+| Motorn (`kedjan/motor.ts`) | Effektlistan (lotus: hjärtslag; ladan: looks och effekter) |
 | Dirigenten (`kedjan/dirigent.ts`) | Output (lotus: en BLE-list; ladan: åtta DMX-lampor och rökmaskinen) |
 | Effektdelen (hur en effekt kopplas in) | Kalibreringen av hårdvaran |
 | | Heartbeat: bara ladan (`kedjan/heartbeat.ts`, energilagret). Ägaren 11-30: "jag tror heartbeat bäst hör hemma i DMX". Lotus effekter styr nivån själva och tar alltid nej-vägen; motorns plats för heartbeat finns kvar, så motorn är samma fil |

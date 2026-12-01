@@ -1,7 +1,7 @@
 /**
  * HJÄRTSLAG (lotus, 2026-12-01, ägaren: "nu en som är mer som heartbeat, fast optimerad efter nya motorn"). Den gamla
  * heartbeat-känslan: ljuset slår till direkt med basen och klingar av. Byggd på nya motorn i tre delar:
- *   KLOCKAN    när takten är låst tänds slaget i förväg ur analysatorns klocka (samma start, stigtid och lead som andningen), så
+ *   KLOCKAN    när takten är låst tänds slaget i förväg ur analysatorns klocka (start, stigtid och lead ur klockans puls i effekt.ts), så
  *              toppen landar PÅ slaget. Gamla heartbeat kunde bara reagera och kom alltid kedjans latens efter ljudet. Slagets
  *              höjd är de senaste slagens verkliga höjd (HJARTSLAG.minne), så klockans slag och ljudets slag möts på samma nivå.
  *              Toppen står kvar HJARTSLAG.hallMs, tills ljudets slag hunnit fram: annars blir det två bumpar per slag (mätt 12-01).
@@ -16,7 +16,7 @@
  * Små lyft (under HJARTSLAG.minLyft) släpps inte igenom, så bruset mellan slagen blir inte fladder. Tystnad = vilonivån.
  * HÖRS INGEN PULS SYNS INGEN (ägarens regel; 12-01 "är mycket fladder på lotus" på en ballad utan takt): ljudets lyft skalas med
  * hörbarheten, precis som klockans slag. Förut räknades energin upp mot sitt eget spann även när spannet bara var brus.
- * Effekten styr nivån själv (nej-vägen förbi motorns heartbeat-block, som lotus andra effekter). Ingen egen klocka och ingen egen
+ * Effekten styr nivån själv (nej-vägen förbi motorns heartbeat-block). Ingen egen klocka och ingen egen
  * mätning av ljudet: bara analysatorns ram.
  */
 export const HJARTSLAG = {
@@ -30,7 +30,6 @@ export const HJARTSLAG = {
   anslag: 0.10,                // så mycket måste basens energi ha stigit på ~110 ms för att få lyfta ljuset
   spannMs: 1500,               // dalen och toppen följer energin över den här tiden
   minSpann: 0.15,              // under det spannet finns inget slag att visa
-  inMs: 1200,                  // effekten tonar in och ut över den här tiden
 };
 const STIG_NORM = 1 - Math.exp(-2);
 

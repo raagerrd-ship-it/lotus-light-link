@@ -13,40 +13,31 @@
  *               ritningens heartbeat som ligger efter effekten i heartbeat.ts).
  *   5. TAKET    ceilingFrom: nivåformen × uppbyggnad, ettan, sektionsdynamik; låtminnets energikurva, sektioner och drops (bara
  *               med useRecording och ett känt låtminne).
- *   6. EFFEKTERNA NIVA / ANDNING, övergången w glider mot dirigentens val. Ut: ljuset (0..1) och heartbeat (andel på).
- * PULSEN (SNABB, andningens egen sedan 11-30, se AndningPuls): en funktion av tiden ur analysatorns klocka plus effektens lead och form.
+ *   6. EFFEKTEN HJÄRTSLAG (kedjan/hjartslag.ts), den enda sedan 12-01. Ut: ljuset (0..1) och heartbeat (andel på).
+ * PULSEN (SNABB, se AndningPuls): en funktion av tiden ur analysatorns klocka plus effektens lead och form. Den ger stigtiden och
+ * leaden till hjärtslagets klockslag, och statusens puls och fas.
  *
- * HEARTBEAT PÅ/AV PER EFFEKT (ägaren: "effekten får stänga av den"): båda effekterna hoppar över (11-30)
- * (standard på). Ut-värdet heartbeat = 1 − (summan av vikterna för effekter med heartbeat av), alltså exakt 1 när alla är på.
+ * HEARTBEAT PÅ/AV PER EFFEKT (ägaren: "effekten får stänga av den"): hjärtslag styr nivån själv och hoppar över (ut-värdet 0).
  */
 import { ceilingFrom, pulseSplit, pulseEnvelope, pulseAmpFor, PULSE_NOMINAL, type PulseSplitOut, type PulseShapeParams } from '../heartbeat/heartbeat.js';
 import type { EffektBlock, EffektUt } from './motor.js';
 import type { LotusInfo } from './input.js';
-import type { DirigentVal, EffektVal, Nyckel } from './dirigent.js';
-import { EffektRam } from './effektram.js';
-import { Hjartslag, HJARTSLAG } from './hjartslag.js';   // effekten hjärtslag (12-01): slår med basen, klockan tänder i förväg   // ÖVERGÅNGEN (effektramen, samma fil som DMX, ritningen steg 14)
+import type { DirigentVal, EffektVal } from './dirigent.js';
+import { glid } from './effektram.js';   // glidningen per tick (samma fil som DMX, ritningen steg 14)
+import { Hjartslag } from './hjartslag.js';   // effekten hjärtslag (12-01): slår med basen, klockan tänder i förväg
 
 /** Ljuset genom lotus-kedjan: formen 0..1, effektens tystnad (output låter färg-tilten vila i tystnad) och hur stor del av ljuset
- *  som kommer från takteffekterna (heartbeatets fall väljs ur den). */
+ *  som går med takten (taktens vikt 0..1; heartbeatets fall väljs ur den). */
 /** form = effektens fulla ljus (0..1, utan låtens energi), energi = låtens energi just nu (0..1), som HEARTBEAT lägger på. */
 export interface LotusLjus { form: number; energi: number; tyst: boolean; takt: number }
 
 /**
- * LOTUS EFFEKTER - listan dirigenten väljer ur, med nycklar. REFRANG är borttagen (11-29), GLÖD 12-01.
- *   HJARTSLAG reserven (tom knippa), den vanliga effekten (ägaren 12-01: "denna lyser ju snyggare än de andra två", "gör hjärtslag
- *            till vanliga och ta bort glöd"). Den klarar själv både takt (klockans slag) och ingen takt (bara ljudet).
- *   ANDNING  den förra vanliga, låses upp för hand: cal.effekt = 'andning' via PUT /api/calibration.
- *   NIVA     som andning, men utan takt (nyckeln 'ingen takt': analysatorns klocka har inget tempo, hasBeat falskt, det API:t kallar
- *            locked). Takt = hasBeat, inte konfidensen: den dippade till 0,2 i källaren och växlade effekten 4 ggr / 3 min (11-10).
- * Andning utan takt: klockans puls klingar ut (inga nya slag utan tempo) och andningen står på taket × (1 − djup); det händer bara
- * under glidningen (dirigentUtMs 1,5 s) när nivå tar över, precis som förut.
+ * LOTUS EFFEKTER - listan dirigenten väljer ur. Bara HJARTSLAG (reserven, tom knippa) sedan 12-01 (ägaren: "denna lyser ju snyggare
+ * än de andra två", "gör hjärtslag till vanliga och ta bort glöd", och sedan ja till att andning och nivå också tas bort). Den klarar
+ * själv både takt (klockans slag) och ingen takt (bara ljudet). Borta: REFRANG (11-29), GLÖD, ANDNING och NIVA (12-01).
  */
-export type LotusEffektNamn = 'niva' | 'andning' | 'hjartslag';
-export const NYCKEL_INGEN_TAKT: Nyckel<LotusInfo> = { namn: 'ingen takt', villkor: (i: LotusInfo): boolean => !i.takt, hallMs: 0 };
-export const NYCKEL_VALD_ANDNING: Nyckel<LotusInfo> = { namn: 'vald andning', villkor: (i: LotusInfo): boolean => i.cal.effekt === 'andning', hallMs: 0 };
+export type LotusEffektNamn = 'hjartslag';
 export const LOTUS_EFFEKTER: ReadonlyArray<EffektVal<LotusInfo> & { namn: LotusEffektNamn }> = [
-  { namn: 'niva', knippa: [NYCKEL_VALD_ANDNING, NYCKEL_INGEN_TAKT] },
-  { namn: 'andning', knippa: [NYCKEL_VALD_ANDNING] },
   { namn: 'hjartslag', knippa: [] },
 ];
 
@@ -54,23 +45,20 @@ export const LOTUS_EFFEKTER: ReadonlyArray<EffektVal<LotusInfo> & { namn: LotusE
 /**
  * HEARTBEATETS FALL (lotus-inställningen till kedjan/heartbeat.ts, förr "EFFEKTENS FALL" i energyStep, ordagrant): cal.effektFallMs
  * gäller fullt upp till 80 BPM och glider linjärt till 0 vid cal.fallTopBpm (ägaren 11-12: 'under 80 mjukare, 80-100 lite
- * snabbare, 100-120 ännu snabbare'). Vikten är övergångens (ljus.takt), så en kort lucka i takten ändrar inget; NIVA har inget
- * tempo och får kurvans MITT (halva).
+ * snabbare, 100-120 ännu snabbare'). Vikten är taktens (ljus.takt), så en kort lucka i takten ändrar inget; utan takt finns inget
+ * tempo och fallet får kurvans MITT (halva).
  */
 export const heartbeatFallMs = (ljus: LotusLjus, info: LotusInfo): number => {
   const cal = info.cal, w = ljus.takt;
   return (+cal.effektFallMs || 0) * ((1 - w) * 0.5 + w * (1 - Math.max(0, Math.min(1, (info.bpm - 80) / Math.max(1, (+cal.fallTopBpm || 120) - 80)))));
 };
 
-/** Effekt NIVA: fullt ljus (1); låtens energi läggs på av heartbeat (11-30). Ingen puls. */
-/** Effekt ANDNING I TAKT (11-10): klockans puls med fast djup på FRASENS tak (glidande över slowMs, aldrig per slag, så lugna/starka
- *  partier syns utan flimmer). Ingen nivå per slag, förväntan eller drop ovanpå.
- *  11-11 SNABBT UPP (ägaren: "har det varit tyst och en punch kommer så syns inte det"): taket stiger över uppMs, faller som förut
- *  över slowMs. Mätt live: fönstret (shape) tillbaka på 0,5 s efter tystnad, ljuset på 90 % först efter 4,3-5,7 s. */
+/** TAKET OCH KLOCKANS FAS (namnet är kvar från effekten andning, borttagen 12-01): golv = basenergin där taket är släckt, slowMs =
+ *  takets fall, fasMs = konsumentens offset mot analysatorns klocka (se AndningPuls). medelMs och uppMs läses inte. */
 export const ANDNING = { medelMs: 1000, golv: 0.45, uppMs: 200, slowMs: 2500, fasMs: 20 };
-export const effektAndning = (tak: number, djup: number, pn: number): number => tak * ((1 - djup) + djup * pn);
 /**
- * PULSEN I EFFEKTEN ANDNING (ägaren 11-30 "Starta"; förr gridpulsen i piEngine: band-ramens krok + ppTick/PulseTrack). Pulsen är en
+ * KLOCKANS PULS (förr effekten andnings puls, ägaren 11-30 "Starta"; före det gridpulsen i piEngine). Sedan 12-01 formar den inte
+ * ljuset: hjärtslag tar stigtiden och leaden härifrån, och statusen läser pulsen och fasen. Pulsen är en
  * FUNKTION AV TIDEN: varje tick räknas den för paketets visningsögonblick (info.visasMs) ur analysatorns klocka (frame.bpm och
  * frame.beatPhaseMs = slagens tid och intervall) - ingen trigger från band-ramen, inget eget slagindex, ingen egen klocka.
  * Effektens egna delar (samma värden som förut):
@@ -164,59 +152,22 @@ export class AndningPuls {
 }
 
 /**
- * STÄMNINGSLJUSET (arenan stämning1, ägaren 11-30): "ljuset ligger på en nivå som följer ljudets energi, ... och varje slag lägger en
- * topp ovanpå som stiger snabbt och faller lite långsammare", "jämn kurva men ändå i takt", "hörs ingen puls vill jag inte se en puls".
- * Ljuset är EN ENVELOPE PER SLAG (SlagEnvelope), lika för andning (klockans slag) och nivå (energins kickar):
- *   STIG   från ljuset just nu till slagets topp över H (= riseHoldK × andningens stigtid, toppen där den alltid legat)
- *   FALL   från toppen mot slagets bas med exp(−fall × u), u = 0..1 fram till nästa slag (vredet: fallHard..fallMjuk)
- *   TAKET  låses när slaget börjar: topp = bas + tak × djup × hörbarhet, bas = tak × (1 − djup) + tak × djup × mitt × (1 − hörbarhet).
- *          Taket kan alltså bara ändras i stigningen (upp) eller i fallet (ner): varje slag är en jämn kurva utan små vändningar.
- *   TYST   hörs ingen puls (hörbarhet 0) står ljuset på pulsens mittnivå och följer bara taket; slagen räknas ändå i bakgrunden.
- *          En puls som skulle bli under minPct procent visas inte (den blir bara fladder).
- * Vredet cal.mjukhet (0..1) glider djupet djupHard..djupMjuk och fallet fallHard..fallMjuk upp till 0,5 = BRYGGKVÄLL (j4, standard).
- * Över 0,5 glider det mot LUGN KVÄLL vid 1 (ägaren 11-30: "detta läget är mer för bryggkväll. sen vill jag lägga till lugnt kväll då
- * fade out är lugnare"): j5:s mjuka ände - fallet 0,4 per slag (ljuset hinner falla en tredjedel av pulsen före nästa slag), djupet
- * 0,5, taket följer energin över takMs + takLugnMs och ljuset × (1 − ljusLugn) så att det inte blir ljusare av att falla mindre.
+ * STÄMNINGENS TAL (arenan stämning1, ägaren 11-30; slagens envelope för andning och nivå borttagen 12-01, hjärtslag formar ljuset):
+ *   HÖRS PULSEN  basenergins sväng över horMs: under horLo syns ingen puls, över horHi full puls.
+ *   VREDET       cal.mjukhet (0..1): fallets form glider fallHard..fallMjuk upp till 0,5 = BRYGGKVÄLL, och över 0,5 mot LUGN KVÄLL
+ *                vid 1 (fallLugn; ljuset × (1 − ljusLugn) så att det inte blir ljusare av att falla mindre).
+ *   KLOCKAN      toppMs: slagets topp mot klockslaget.
+ *   KICKARNA     slagets längd utan takt: ett språng över kickSteg från dalen sedan förra kicken, högst en per kickAvstand × slaget;
+ *                uteblir kicken räknas tiden vidare efter kickVakt × slaget.
+ *   JÄMN KURVA   ljus = takets skala; hystPct = minsta vändning uppåt i lampans procent (2,5 %, syns aldrig som trappsteg).
+ * takMs och takLugnMs läses inte sedan 12-01 (taket går upp direkt).
  */
 export const STAMNING = {
-  takMs: 400, horMs: 1500, horLo: 0.20, horHi: 0.35, mitt: 0.35, minPct: 4, toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
-  djupHard: 0.75, djupMjuk: 0.6, fallHard: 3.5, fallMjuk: 1.2,
-  djupLugn: 0.5, fallLugn: 0.4, takLugnMs: 400, ljusLugn: 0.15,
-  // JOKERN (j1): ljus = takets skala (ljuset tillbaka till basens medelnivå, ägaren ville inte ha mörkare ljus); hystPct = minsta
-  // vändning i lampans procent (a2:s riktningsspärr, men 2,5 % i stället för 4,2-6 % så att den aldrig syns som trappsteg).
+  takMs: 400, horMs: 1500, horLo: 0.20, horHi: 0.35, toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
+  fallHard: 3.5, fallMjuk: 1.2,
+  fallLugn: 0.4, takLugnMs: 400, ljusLugn: 0.15,
   ljus: 1.2, hystPct: 2.5,
 };
-const STIG_NORM = 1 - Math.exp(-2);
-export class SlagEnvelope {
-  /** Slagets start (visningstid, ms), NaN = inget slag än. */
-  start = NaN;
-  /** Ljuset denna tick (0..1). */
-  L = 0;
-  private per = 469; private H = 96; private L0 = 0; private bas = 0; private topp = 0; private tSen = -Infinity;
-  nollstall(): void { this.start = NaN; this.L = 0; this.tSen = -Infinity; }
-  /** Nytt slag vid t: tak, djup och hörbarhet låses för hela slaget. */
-  slag(t: number, per: number, H: number, tak: number, djup: number, hor: number, fall: number): void {
-    this.start = t; this.per = per; this.H = Math.max(1, H); this.L0 = this.L;
-    let A = tak * djup * hor;
-    this.bas = tak * (1 - djup) + tak * djup * STAMNING.mitt * (1 - hor);
-    // 95 = lampans procent ovanför släckgränsen (output.ts): en puls under minPct procent blir bara fladder.
-    if (A * 95 * (1 - Math.exp(-fall)) < STAMNING.minPct) { this.bas += A * STAMNING.mitt; A = 0; }
-    this.topp = this.bas + A;
-    // En STIGNING under minPct (toppen knappt över ljuset just nu) blir också bara en liten vändning: slaget fortsätter falla mot basen.
-    if (this.topp > this.L0 && (this.topp - this.L0) * 95 < STAMNING.minPct) this.topp = Math.max(this.bas, this.L0);
-  }
-  varde(t: number, fall: number): number {
-    if (!(this.start === this.start)) return this.L;
-    // Envelopens tid går bara framåt (visningstiden kan hoppa bakåt några ms mellan två ticks: det blev 1-stegs fladder).
-    if (t < this.tSen) t = this.tSen; else this.tSen = t;
-    const dt = t - this.start;
-    if (dt < 0) return this.L;
-    this.L = dt < this.H
-      ? this.L0 + (this.topp - this.L0) * (1 - Math.exp(-2 * dt / this.H)) / STIG_NORM
-      : this.bas + (this.topp - this.bas) * Math.exp(-fall * (dt - this.H) / Math.max(1, this.per - this.H));
-    return this.L;
-  }
-}
 
 /** INGEN SKILLNAD MELLAN LÅTENS DELAR (ägaren 11-30 i källaren: "i källaren behöver effekten inte köra refräng" och "i refräng kom
  *  dynamik, så kör bara den i effekten"): effekten beter sig alltid som i refrängen, och lotus
@@ -248,17 +199,13 @@ export interface EffektDiag { wlevel?: number; wdb?: number; wdbSlow?: number; a
 
 export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLjus> {
   private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 0, energi: 0, tyst: false, takt: 0 }, heartbeat: 1 };
-  /** HJÄRTSLAG (den vanliga) och ramen mot den handvalda andning/nivå (in och ut över HJARTSLAG.inMs; under 0,001 släpps den
-   *  utgående helt). */
+  /** HJÄRTSLAG: effekten som formar ljuset. */
   readonly hjartslag = new Hjartslag();
-  readonly ramM = new EffektRam<'andning' | 'hjartslag'>('hjartslag', 0.001);
-  /** Andningens puls (SNABB), räknad här varje tick ur analysatorns klocka. */
+  /** Klockans puls (SNABB), räknad här varje tick ur analysatorns klocka. */
   readonly puls = new AndningPuls();
-  // ── övergången mellan effekterna (glider, så sista pulsen klingar ut i stället för att klippas) ──
-  /** EFFEKTRAMEN (kedjan/effektram.ts, samma fil som DMX, ritningen steg 14): nivå syns från början, andningen glider in. */
-  readonly ram = new EffektRam<LotusEffektNamn>('niva');
-  /** Vikten mot andningen (niva 0 .. andning 1) över cal.dirigentInMs/UtMs, oklippt (diagnostiken). */
-  get effW(): number { return this.ram.vikt('andning'); }
+  /** TAKTENS VIKT (0..1): in över cal.dirigentInMs när takten låser, ut över cal.dirigentUtMs när den tappas. Oklippt (diagnostiken). */
+  private _taktW = 0;
+  get effW(): number { return this._taktW; }
   // ── formen ──
   private _bassSm?: number;     // BASEN UR ANALYSATORN, utjämnad (lightRiseMs/lightSmoothMs)
   private _wlevelSm?: number;   // TV: asymmetrisk EMA av frekvensviktad nivå före dB-mappning
@@ -281,10 +228,10 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   private _ceilMedel = 0;
   /** Taket som ljusvågen har nått (v5): vågen tonar upp till taket över slagets halva stigtid, ner följer den taket direkt. */
   private _takV = 0;
-  /** Slagens envelope: andningens (klockans slag) och nivåns (energins kickar). */
-  readonly envA = new SlagEnvelope(); readonly envN = new SlagEnvelope();
+  /** Klockans slag som gäller nu (visningstid, ms; NaN = inget än). */
+  private _slagStart = NaN;
   private _visT = NaN; private _formUt = -1; private _hDir = 0;   // jämna kurvan (j1): senaste visning, ljuset ut, riktningen
-  private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469;   // nivåns kickar: dalen sedan förra kicken, dess tid, intervallet
+  private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469; private _kVakt = NaN;   // kickarna: dalen sedan förra kicken, dess tid, intervallet, senaste räknade slaget
   private readonly _hT = new Float64Array(256); private readonly _hE = new Float64Array(256); private _hPos = 0;   // basenergin, horMs bakåt
   /** Basenergins sväng (topp - dal) över STAMNING.horMs, mappad horLo..horHi -> 0..1. */
   private horbarhet(t: number, e: number): number {
@@ -314,7 +261,7 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   }
 
   /** Ny session (play/anslutning): formen och pulsen börjar om. TV-ankaret behålls (09-21). */
-  nollstallSession(): void { this.hjartslag.nollstall(); this.puls.nollstall(); this.envA.nollstall(); this.envN.nollstall(); this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
+  nollstallSession(): void { this.hjartslag.nollstall(); this.puls.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
   /** Ny tickperiod/initiering (initOnsetBuffer). */
   nollstallForm(): void { this._wlevelSm = undefined; this._bassSm = undefined; this._wdbSlow = undefined; this.shapeSm = undefined; }
   sanera(): void {
@@ -337,7 +284,7 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     } else { this._pbEnergy = null; this._pbRef = 0; }
   }
 
-  steg(info: LotusInfo, val: DirigentVal): EffektUt<LotusLjus> {
+  steg(info: LotusInfo, _val: DirigentVal): EffektUt<LotusLjus> {
     const cal = info.cal, P = this.periodMs;
     // ── 1. FORMEN ──
     let shape: number;
@@ -440,7 +387,7 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     if (shapeSm > 1) shapeSm = 1;
     this.shapeUt = shapeSm;
 
-    // ── SNABB: andningens puls ur analysatorns klocka (nollas i tystnad) ──
+    // ── SNABB: klockans puls ur analysatorns klocka (nollas i tystnad) ──
     const puls = this.puls.steg(info, tyst);
 
     // ── 5. TAKET: takten är grunden, energin sätter taket (multiplikativt). Pulsen normeras mot sitt nominella mål 0,45:
@@ -512,26 +459,19 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
       if (this.dropBoost < 0.01) this.dropBoost = 0;
     }
 
-    // ── 6. EFFEKTERNA. Övergången: dirigentens val glider in - w (niva 0 .. andning 1): andningen in över cal.dirigentInMs (0,3 s),
-    // nivå in över cal.dirigentUtMs (1,5 s), som förut. ──
-    // Effektramen: intoningstiden är den inkommande effektens. Ingen smäll (lotus). Blandningen (form nedan) är lotus egen.
-    // Under hjärtslag går andning/nivå vidare efter takten (takt = andning, ingen takt = nivå), så klockans slag finns.
-    const _eff: LotusEffektNamn = val.effekt === 'hjartslag' ? (info.takt ? 'andning' : 'niva') : val.effekt === 'niva' ? 'niva' : 'andning';
-    this.ram.steg(_eff, tickMs, _eff === 'niva' ? cal.dirigentUtMs : cal.dirigentInMs);
-    const _w = this.ram.vikt('andning'), w = _w < 0.001 ? 0 : _w;
-    // ANDNING STYR NIVÅN SJÄLV OCH HOPPAR ÖVER HEARTBEAT (ägaren 11-30 i källaren: "den är lite fladdrig nu. Kanske bättre att
-    // effekten styr även nivån? och skippar heartbeat, som vi sa innan när den är låst"). Andning: frasens tak (upp på uppMs, ner på
-    // slowMs) × pulsen, nej-vägen förbi heartbeat. NIVÅ (ingen takt): fullt ljus, och heartbeat lägger på låtens energi (taket ×
-    // förväntan, dropen lyfter mot 1). Lotus bryr sig bara om takt och energi, inte om vers eller refräng.
-    // TAKET FÖLJER LÅTENS ENERGI (ägaren 11-30: "jag vill ju att taket skall följa låtens energi", "nu känns ljusets tak statiskt och
-    // bara takten läggs på"): basens energi slår med varje kick, så taket följer dess MEDEL över STAMNING.takMs, räknat från golvet
-    // (ANDNING.golv = släckt tak) så att låtens upp och ner syns. Ingen egen glidning upp/ner: taket LÅSES per slag i envelopen
-    // (SlagEnvelope) och ändras bara i takt med den, så det kan inte fladdra mellan slagen. Förväntan och dropen lyfter som förut.
-    // VREDET (cal.mjukhet 0..1): upp till 0,5 bryggkväll (djupet och fallets form), över 0,5 mot lugn kväll (lugn = 0..1).
+    // ── 6. EFFEKTEN HJÄRTSLAG. ──
+    // TAKTENS VIKT w (0..1): in över cal.dirigentInMs (0,3 s) när takten låser, ut över cal.dirigentUtMs (1,5 s) när den tappas.
+    // Klockans slag gäller först när w nått hälften, så en takt som bara blinkar till tänder inga slag.
+    { const _mal = info.takt ? 1 : 0, _ms = info.takt ? cal.dirigentInMs : cal.dirigentUtMs;
+      this._taktW = +_ms > 0 ? this._taktW + (_mal - this._taktW) * glid(tickMs, _ms) : _mal; }
+    const w = this._taktW < 0.001 ? 0 : this._taktW;
+    // EFFEKTEN STYR NIVÅN SJÄLV OCH HOPPAR ÖVER HEARTBEAT (ägaren 11-30 i källaren: "Kanske bättre att effekten styr även nivån? och
+    // skippar heartbeat"). Lotus bryr sig bara om takt och energi, inte om vers eller refräng.
+    // VREDET (cal.mjukhet 0..1): upp till 0,5 bryggkväll (fallets form), över 0,5 mot lugn kväll (lugn = 0..1).
     const mj = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5))), mh = Math.min(mj, 0.5), lugn = Math.max(0, 2 * mj - 1);
-    // TAKET (ägaren 12-01: "en är taket som skall instant kunna gå upp och sjunker sedan sakta över flera sekunder. Nästa är hur lampan
-    // lyser och formar vågen"): upp direkt, ner över ANDNING.slowMs (2,5 s). Förut ett medel över takMs (+ takLugnMs i lugn kväll) som
-    // låstes per slag: ljuset kom ~0,8 s efter en energiökning ("lotus reagerar kanske 1 sekund sent", "allra helst när energin ökar").
+    // TAKET FÖLJER LÅTENS ENERGI (ägaren 11-30: "jag vill ju att taket skall följa låtens energi"; 12-01: "en är taket som skall
+    // instant kunna gå upp och sjunker sedan sakta över flera sekunder. Nästa är hur lampan lyser och formar vågen"): upp direkt, ner
+    // över ANDNING.slowMs (2,5 s), räknat från golvet (ANDNING.golv = släckt tak). Förväntan och dropen lyfter som förut.
     this._ceilMedel = (this._ceilMedel <= 0 || ceil >= this._ceilMedel) ? ceil : this._ceilMedel + (ceil - this._ceilMedel) * Math.min(1, tickMs / ANDNING.slowMs);
     let tak: number;
     { const _g = ANDNING.golv, _m = this._ceilMedel > _g ? (this._ceilMedel - _g) / (1 - _g) : 0;
@@ -539,48 +479,35 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     if (this.dropBoost > 0) tak += this.dropBoost * (1 - tak);
     if (tak > 1) tak = 1; else if (tak < 0) tak = 0;
     // HÖRS PULSEN (ägaren: "hörs ingen puls vill jag inte se en puls men den skall ju fortfarande 'räkna' i bakgrunden"): basenergins
-    // sväng (topp - dal) över STAMNING.horMs; under horLo syns ingen puls, över horHi full puls. Envelopen räknar slagen ändå.
+    // sväng (topp - dal) över STAMNING.horMs; under horLo syns ingen puls, över horHi full puls.
     const hor0 = this.horbarhet(info.visasMs, _f ? _f.bassEnergy : 0), hor = tyst ? 0 : hor0;
-    // VREDET: djupet och fallets form, samma för båda effekterna (lugn = 0 ger exakt bryggkvällens värden).
-    let djup = STAMNING.djupHard + (STAMNING.djupMjuk - STAMNING.djupHard) * mh;
+    // VREDET: fallets form (lugn = 0 ger exakt bryggkvällens värden).
     let kk = STAMNING.fallHard + (STAMNING.fallMjuk - STAMNING.fallHard) * mh;
-    if (lugn > 0) { djup += (STAMNING.djupLugn - djup) * lugn; kk += (STAMNING.fallLugn - kk) * lugn; }
+    if (lugn > 0) kk += (STAMNING.fallLugn - kk) * lugn;
     const t = info.visasMs;
-    // Slagets tider ur andningens puls (fade in och lead ur tempot, oförändrade) - toppen landar där den alltid gjort.
+    // Slagets tider ur klockans puls (fade in och lead ur tempot) - toppen landar där den alltid gjort. Utan tempo: kickarnas intervall.
     const per = info.bpm > 40 ? 60000 / info.bpm : this._kIntervall;
     const H = this.puls.riseMs * (cal.onsetRiseHoldK ?? 2.0);
-    // ANDNING: ett slag per klockslag (analysatorns klocka, ANDNING.fasMs som förut). Utan takt: tysta slag i bakgrunden.
+    // KLOCKANS SLAG: ett per klockslag (analysatorns klocka, ANDNING.fasMs). Utan takt eller i tystnad räknas tiden vidare.
     if (info.takt && _f && !tyst) {
       const ankare = _f.beatPhaseMs - ANDNING.fasMs, lead = this.puls.leadMs - STAMNING.toppMs;
       const sk = ankare + Math.floor((t + lead - ankare) / per) * per - lead;
-      if (!(this.envA.start === this.envA.start) || sk - this.envA.start > per / 2) this.envA.slag(sk, per, H, 1, djup, hor, kk);
-    } else if (!(this.envA.start === this.envA.start) || t - this.envA.start > per) this.envA.slag(t, per, H, 1, djup, 0, kk);
-    // LJUS = TAKET × VÅGEN i varje tick (taket låses inte per slag; vågen ritas 0..1). Fade-in har vågen, inte taket (ägaren 12-01:
-    // "taket skall inte ha det. utan ljusvågen"): stiger taket tonar ljuset upp till det över slagets halva stigtid, ner direkt.
+      if (!(this._slagStart === this._slagStart) || sk - this._slagStart > per / 2) this._slagStart = sk;
+    } else if (!(this._slagStart === this._slagStart) || t - this._slagStart > per) this._slagStart = t;
+    // LJUS = TAKET × VÅGEN i varje tick. Fade-in har vågen, inte taket (ägaren 12-01: "taket skall inte ha det. utan ljusvågen"):
+    // stiger taket tonar ljuset upp till det över slagets halva stigtid, ner direkt.
     if (!(this._takV > 0) || tak <= this._takV) this._takV = tak; else this._takV += (tak - this._takV) * Math.min(1, tickMs / Math.max(1, H / 2));
-    const La = this.envA.varde(t, kk) * this._takV;
-    // NIVÅ (takten osäker): SAMMA envelope, bara slaget kommer från basenergins kickar (ett språng över STAMNING.kickSteg från dalen
-    // sedan förra kicken, högst en per kickAvstand × slaget). Ägaren: "målet är ju att båda Andning och Nivå skall se så lika ut det bara går. Ljusstyrke mässigt och fadning".
+    // SLAGETS LÄNGD UTAN TAKT: basenergins kickar (ett språng över STAMNING.kickSteg från dalen sedan förra kicken, högst en per
+    // kickAvstand × slaget) ger intervallet. Uteblir kicken räknas tiden vidare efter kickVakt × slaget.
     { const raw = _f ? _f.bassEnergy : 0;
       if (raw < this._kLo) this._kLo = raw;
       if (!tyst && raw - this._kLo > STAMNING.kickSteg && t - this._kSen > STAMNING.kickAvstand * per) {
         const d = t - this._kSen; if (d > 0 && d < 2000) this._kIntervall += 0.2 * (d - this._kIntervall);
-        this._kSen = t; this._kLo = raw;
-        this.envN.slag(t, per, H, 1, djup, hor, kk);
-      } else if (!(this.envN.start === this.envN.start) || t - this.envN.start > STAMNING.kickVakt * per) {
-        // SVÄNGHJULET (j3): uteblir kicken räknar nivån vidare i slagets takt som andningen gör, med pulsen bara där den hörs
-        // (förr ett tyst slag efter 1,5 slag: nivån föll djupare och blev mörkare än andningen). Spärren räknas från svänghjulets slag.
-        this._kSen = t;
-        this.envN.slag(t, per, H, 1, djup, hor, kk);
-      }
+        this._kSen = t; this._kLo = raw; this._kVakt = t;
+      } else if (!(this._kVakt === this._kVakt) || t - this._kVakt > STAMNING.kickVakt * per) { this._kSen = t; this._kVakt = t; }
     }
-    const Ln = this.envN.varde(t, kk) * this._takV;
-    let form = w * La + (1 - w) * Ln;
-    // HJÄRTSLAG (den vanliga) ligger över andning/nivå med ramens vikt (ramM): klockans slag (bara med takt) och basens energi ur
-    // analysatorn. Är andning vald för hand tonar hjärtslag ut över HJARTSLAG.inMs.
-    this.ramM.steg(val.effekt === 'hjartslag' ? 'hjartslag' : 'andning', tickMs, HJARTSLAG.inMs);
-    const wH = this.ramM.vikt('hjartslag');
-    if (wH > 0) form = (1 - wH) * form + wH * this.hjartslag.steg(_f ? _f.bassEnergy : 0, w >= 0.5 && info.takt ? this.envA.start : NaN, per, H, t, tickMs, this._takV, hor, kk, lugn, tyst);
+    // HJÄRTSLAG: klockans slag (bara med takt) och basens energi ur analysatorn.
+    let form = this.hjartslag.steg(_f ? _f.bassEnergy : 0, w >= 0.5 && info.takt ? this._slagStart : NaN, per, H, t, tickMs, this._takV, hor, kk, lugn, tyst);
     // JÄMN KURVA (jokern j1). 1) Samma visningsögonblick = samma ljus (a3b del C): två ticks för samma paket fick förut olika
     // övergångsvikt/slag och fladdrade 1 enhet mitt i en stigning (47, 46). 2) Riktningsspärren (a2 D1): samma riktning följs direkt,
     // en vändning först när den är minst STAMNING.hystPct procent; toppar och dalar ligger kvar exakt. Tystnad och 0 går rakt igenom.
@@ -598,7 +525,7 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     this._visT = t; this._formUt = form;
     const energi = tak;
 
-    // HEARTBEAT: båda effekterna hoppar över (nej-vägen); effekten styr nivån själv.
+    // HEARTBEAT: effekten hoppar över (nej-vägen) och styr nivån själv.
     const av = 1;
     const ut = this.ut;
     ut.ljus.form = form; ut.ljus.energi = energi; ut.ljus.tyst = tyst; ut.ljus.takt = w;

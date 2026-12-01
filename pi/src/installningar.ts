@@ -176,7 +176,7 @@ export interface LightCalibration {
   fadeIntervalK: number;
   fadeTauMin: number;
   fadeTauMax: number;
-  /** DIRIGENTENS OVERGANGAR i ms (fade-planen 11-12): andningen in över dirigentInMs, nivån in över dirigentUtMs. Live via PUT /api/calibration. */
+  /** TAKTENS VIKT i ms (förr dirigentens övergångar andning/nivå, fade-planen 11-12): in över dirigentInMs när takten låser, ut över dirigentUtMs när den tappas. Live via PUT /api/calibration. */
   dirigentInMs: number; dirigentUtMs: number;
   /** EFFEKTENS FALL (hjartslaget, 11-12): effektens niva faller aldrig snabbare an denna tidskonstant (ms) vid hogst 80 BPM; dirigenten
    *  kortar den linjart till 0 vid fallTopBpm, niva-effekten (utan takt) far halften. 0 = av.
@@ -198,10 +198,8 @@ export interface LightCalibration {
    *  0 = ren palett, 0.25 = default mild. Påverkar ALDRIG brightness. */
   colorSpectralTilt: number;
   /** MJUKHETSVREDET (ägaren 11-30): 0 = hårdast (djup puls, snabbt fall till nästa slag), 1 = mjukast (grund puls, långsamt fall).
-   *  Styr slagens envelope i effekten (djupet och fallets form), båda effekterna. */
+   *  Styr fallets form i effekten hjärtslag (0,5 = bryggkväll, 1 = lugn kväll). */
   mjukhet: number;
-  /** MANUELLT VALD EFFEKT (ägaren 12-01: "gör hjärtslag till vanliga och ta bort glöd"): '' = hjärtslag, den vanliga (slår med basen, klockan tänder i förväg); 'andning' = den förra vanliga (andning med takt, nivå utan). PUT /api/calibration. */
-  effekt: string;
   [key: string]: any;
 }
 
@@ -275,7 +273,6 @@ const DEFAULT_CAL: LightCalibration = {
   shapeSmoothUpMs: 25,       // känsligaste ratten: 250 kväver allt, 15 → strobe, 0 → fladder
   shapeSmoothDownMs: 150,
   colorSpectralTilt: 0.25,
-  effekt: '',                // manuellt vald effekt ('' = hjärtslag, den vanliga)
   mjukhet: 0.5,              // mjukhetsvredet (11-30): 0 hård puls, 1 mjukast
 };
 
