@@ -45,7 +45,11 @@ INPUT ──> GRUNDANALYS ─┤        ┆                 ▼
 Ägaren 11-30: "så effekten skall köra fullt, sen heartbeat på output, så vi får med när låten går upp och ner i energi". I lotus bryr sig
 effekten bara om takt och energi, inte om vers eller refräng ("vi skulle ju inte bry oss om vers eller inte i lotus. bara takt och energi").
 Senare samma dag: lotus båda effekter hoppar över heartbeat och följer låtens energi själva (taket = energins medel, nivå = energin direkt),
-och heartbeat hör hemma i DMX ("jag tror heartbeat bäst hör hemma i DMX"). Output har bara lampans kalibrering: släckgränsen (ur
+och heartbeat hör hemma i DMX ("jag tror heartbeat bäst hör hemma i DMX").
+12-01 ändrat (ägaren: "skulle vi ju egentligen aktivera den i lotus och effekten mest bara sätta färg?" - "Kör"): heartbeat är
+ENERGILAGRET i båda systemen. Pulsen räknas av en delad kärna, `kedjan/hjartslag.ts` (energin mot sitt eget spann, bara i ett anslag,
+skalad med hur tydligt pulsen hörs, och klockans slag i förväg när takten är låst). Varje system ger kärnan sina egna tal
+(känslan delas inte). Lotus effekt lämnar fullt ljus och ska få färgen. Output har bara lampans kalibrering: släckgränsen (ur
 dimkurvan), dimkurvan (gamma 1,6 i båda) och färgkurvan; inget annat golv ("output skall enbart ha lampans släckgräns inget annat golv").
 
 ## Samma filer i båda systemen
@@ -56,11 +60,14 @@ dimkurvan), dimkurvan (gamma 1,6 i båda) och färgkurvan; inget annat golv ("ou
 | Motorn (`kedjan/motor.ts`) | Effektlistan (lotus: hjärtslag; ladan: looks och effekter) |
 | Dirigenten (`kedjan/dirigent.ts`) | Output (lotus: en BLE-list; ladan: åtta DMX-lampor och rökmaskinen) |
 | Effektdelen (hur en effekt kopplas in) | Kalibreringen av hårdvaran |
-| | Heartbeat: bara ladan (`kedjan/heartbeat.ts`, energilagret). Ägaren 11-30: "jag tror heartbeat bäst hör hemma i DMX". Lotus effekter styr nivån själva och tar alltid nej-vägen; motorns plats för heartbeat finns kvar, så motorn är samma fil |
+| Energilagrets kärna (`kedjan/hjartslag.ts`, pulsen ur basens energi och klockan) | Heartbeat-blocket runt kärnan (`kedjan/heartbeat.ts`). Lotus: taket × vågen, ett tal för listen. Ladan: partiets nivå, golvet, lyftet efter drop, och per lampa kulör, spridning och uttoning. Talen till kärnan är egna per system |
+| Effektramen (`kedjan/effektram.ts`, övertoningen mellan effekter) | |
 
-## Läget (2026-11-30)
+## Läget (2026-12-02)
 
-- **Lotus** följer ritningen (`pi/src/kedjan/`, utlagd 11-30). Kvar utanför ritningen: färgen, TV-läget och klappläget ligger i output,
-  och showen ligger i `show.ts`.
-- **Ladan** följer inte ritningen än: allt efter analysatorn ligger i `EffectEngine` (`engine/src/effects.ts`). Stegplanen står i
-  `pi-dmx/docs/kedjan/dmx-mot-ritningen-20261130.md`, och läget i `pi-dmx/LAGET.md`.
+- **Lotus** följer ritningen (`pi/src/kedjan/`). Enda effekten är hjärtslag: effekten lämnar fullt ljus och heartbeat-blocket
+  lägger på energin med kärnan (lotus 61846e0d, samma ljus som förut). Kvar utanför ritningen: färgen, TV-läget och klappläget
+  ligger i output, och showen ligger i `show.ts`.
+- **Ladan** följer ritningen i koden (stegplanen `pi-dmx/docs/kedjan/dmx-mot-ritningen-20261130.md` är klar 12-01). Energilagret
+  räknar pulsen med samma kärna (steg 2, aa0e8c58) och tänder slaget på klockan (steg 3, f1107d18). Steg 3 mäter sämre i
+  ljusdomaren och väntar på ägarens beslut. Inget av det är utlagt i ladan. Läget står i `pi-dmx/LAGET.md`.
