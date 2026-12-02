@@ -200,6 +200,11 @@ export interface LightCalibration {
   /** MJUKHETSVREDET (ägaren 11-30): 0 = hårdast (djup puls, snabbt fall till nästa slag), 1 = mjukast (grund puls, långsamt fall).
    *  Styr fallets form i effekten hjärtslag (0,5 = bryggkväll, 1 = lugn kväll). */
   mjukhet: number;
+  /** GOLV OCH TAK I OUTPUT (ägaren 12-02: "två inställningar i output. En för floor ... och en för roof ... så mappas ljuset om till
+   *  det. Då får jag ju möjligheten att själv justera dynamiken enkelt"): procent av lampans ljus (0 = släckgränsen, 100 = fullt).
+   *  Ljuset 0..1 mappas om till golvet..taket. 0 och 100 = hela lampan, som förut. */
+  utGolv: number;
+  utTak: number;
   [key: string]: any;
 }
 
@@ -274,6 +279,7 @@ const DEFAULT_CAL: LightCalibration = {
   shapeSmoothDownMs: 150,
   colorSpectralTilt: 0.25,
   mjukhet: 0.5,              // mjukhetsvredet (11-30): 0 hård puls, 1 mjukast
+  utGolv: 0, utTak: 100,     // golv och tak i output (12-02), procent av lampans ljus: 0 och 100 = hela lampan
 };
 
 
@@ -343,6 +349,7 @@ export const TV_CAL_DEFAULTS: Partial<LightCalibration> = {
   bassWeight: 0.5, releaseAlpha: 0.85, attackAlpha: 1.0, tickEnergyFloor: 0.0008,
   transientGain: 1.0, flickerDeadband: 0.004,
   punchWhiteThreshold: 100, brightnessFloor: 40,
+  utGolv: 0, utTak: 100,   // TV-läget har egna värden för golv och tak (sparas i tv-calibration): musikens följer inte med hit
   // agaren 10-03: 'fade in lite langre och fade out mycket langre' (fore: upp ~direkt, ner ~70 ms)
   tvFadeInMs: 150, tvFadeOutMs: 1200,
   // agaren 10-03 'sank gain i TV-lage': dB-fonstret klippte (ljus p50 98 %, wdb ~1 dB under ankaret). Gain spelar ingen roll

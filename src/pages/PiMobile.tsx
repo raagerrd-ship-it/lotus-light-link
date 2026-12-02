@@ -18,6 +18,7 @@ import { useLiveFeed, setLiveFeedFastUntil } from "@/lib/liveFeed";
 type Cal = {
   bassWeight: number; attack: number; softness: number;
   brightnessFloor: number; punchWhiteThreshold: number; transientGain: number;
+  utGolv: number; utTak: number;
   colorSpectralTilt: number;
   onsetEnergyFloor: number; tickEnergyFloor: number; flickerDeadband: number;
   beatCutoffHz: number; beatLeadMs: number;
@@ -30,6 +31,7 @@ type Cal = {
 const DEFAULT_CAL: Cal = {
   bassWeight: 0.95, attack: 100, softness: 43,
   brightnessFloor: 18, punchWhiteThreshold: 100, transientGain: 0.45,
+  utGolv: 0, utTak: 100,
   colorSpectralTilt: 0.25,
 
   onsetEnergyFloor: 0.025, tickEnergyFloor: 0.025, flickerDeadband: 0,
@@ -772,6 +774,8 @@ export default function PiMobile() {
         attackAlpha: attackToAlpha(cal.attack),
         releaseAlpha: softnessToAlpha(cal.softness),
         brightnessFloor: cal.brightnessFloor,
+        utGolv: cal.utGolv,
+        utTak: cal.utTak,
         punchWhiteThreshold: cal.punchWhiteThreshold,
         transientGain: cal.transientGain,
         colorSpectralTilt: cal.colorSpectralTilt,
@@ -845,6 +849,8 @@ export default function PiMobile() {
         attack: c?.attackAlpha != null ? alphaToAttack(c.attackAlpha) : DEFAULT_CAL.attack,
         softness: c?.releaseAlpha != null ? alphaToCurve(c.releaseAlpha) : DEFAULT_CAL.softness,
         brightnessFloor: c?.brightnessFloor ?? DEFAULT_CAL.brightnessFloor,
+        utGolv: c?.utGolv ?? DEFAULT_CAL.utGolv,
+        utTak: c?.utTak ?? DEFAULT_CAL.utTak,
         punchWhiteThreshold: c?.punchWhiteThreshold ?? DEFAULT_CAL.punchWhiteThreshold,
         transientGain: c?.transientGain ?? DEFAULT_CAL.transientGain,
         colorSpectralTilt: c?.colorSpectralTilt ?? DEFAULT_CAL.colorSpectralTilt,
@@ -1037,12 +1043,20 @@ export default function PiMobile() {
                   hint="Fade-ut-tiden som andel av takt-intervallet. Lågt = kortare slag."
                 />
                 <Slider
-                  label="Loudness-golv (min ljus)"
-                  value={cal.brightnessFloor}
-                  display={`${cal.brightnessFloor} %`}
+                  label="Golv (lägsta ljus)"
+                  value={cal.utGolv}
+                  display={`${cal.utGolv} %`}
                   min={0} max={100}
-                  onChange={(v) => setCal({ ...cal, brightnessFloor: Math.round(v) })}
-                  hint="Insignalen mappas mellan detta golv och fullt ljus. 0 = släck helt i tystnad."
+                  onChange={(v) => { const g = Math.round(v); setCal({ ...cal, utGolv: g, utTak: Math.max(cal.utTak, g) }); }}
+                  hint="Ljuset mappas om mellan golvet och taket. 0 = lampans släckgräns."
+                />
+                <Slider
+                  label="Tak (högsta ljus)"
+                  value={cal.utTak}
+                  display={`${cal.utTak} %`}
+                  min={0} max={100}
+                  onChange={(v) => { const k = Math.round(v); setCal({ ...cal, utTak: k, utGolv: Math.min(cal.utGolv, k) }); }}
+                  hint="100 = fullt ljus. Högt golv och lågt tak = liten dynamik."
                 />
                 <Row>
                   <div className="min-w-0">
