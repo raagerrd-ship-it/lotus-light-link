@@ -3,7 +3,8 @@
  * Ordningen:
  *   SLÄCKGRÄNSEN  toNormalized: lampans släckgräns..100 -> pct (ägaren 11-30: "output skall enbart ha lampans släckgräns inget annat
  *               golv. så den mappas om rätt"). Släckgränsen = lägsta procent där en full färgkanal ger steg 1 av 255 genom drivrutinens
- *               dimkurva (gamma 1,8 -> 5 %). TV-läget har kvar sitt golv här tills TV-effekten finns (cal.brightnessFloor i TV-kalibreringen).
+ *               dimkurva (gamma 1,8 -> 5 %). TV-läget har inget eget golv här sedan 12-02 (ägaren: "eller om vi bara använder den nya
+ *               output justeringen till tv mode"): TV-kalibreringen har sitt golv i utGolv, genom samma mappning som musiken.
  *   GOLV OCH TAK  ägarens två rattar (12-02; cal.utGolv och cal.utTak, procent av lampans ljus): ljuset 0..1 mappas om till
  *               golvet..taket innan släckgränsen läggs på. 0 och 100 = hela lampan. Ägaren: "Då får jag ju möjligheten att själv
  *               justera dynamiken enkelt".
@@ -76,12 +77,12 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
     const cal = info.cal, tc = info.tc;
     // ── SLÄCKGRÄNSEN (lampfysik): under den lyser lampan inte alls ──
     const slack = Math.ceil(100 * Math.pow(1 / 255, 1 / getDimmingGamma()));
-    const floor = info.tv ? Math.max(slack, tc.brightnessFloor) : slack;
-    this.golvPct = floor;
-    // ── GOLV OCH TAK (ägarens rattar): ljuset mappas om till golvet..taket ──
+    const floor = slack;
+    // ── GOLV OCH TAK (ägarens rattar; TV-läget har egna värden i sin kalibrering): ljuset mappas om till golvet..taket ──
     let g = +cal.utGolv / 100, tk = +cal.utTak / 100;
     if (!(g > 0)) g = 0; else if (g > 1) g = 1;
     if (!(tk < 1)) tk = 1; else if (tk < g) tk = g;
+    this.golvPct = floor + (100 - floor) * g;
     const outN = toNormalized(g + (tk - g) * ljus.form, floor / 100);
     this.outN = outN;
     let pct = outN * 100;

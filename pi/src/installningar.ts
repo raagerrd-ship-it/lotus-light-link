@@ -348,8 +348,10 @@ function saveCalibration(cal: LightCalibration): void {
 export const TV_CAL_DEFAULTS: Partial<LightCalibration> = {
   bassWeight: 0.5, releaseAlpha: 0.85, attackAlpha: 1.0, tickEnergyFloor: 0.0008,
   transientGain: 1.0, flickerDeadband: 0.004,
-  punchWhiteThreshold: 100, brightnessFloor: 40,
-  utGolv: 0, utTak: 100,   // TV-läget har egna värden för golv och tak (sparas i tv-calibration): musikens följer inte med hit
+  punchWhiteThreshold: 100,
+  // TV-lägets golv och tak i output (egna värden, sparas i tv-calibration: musikens följer inte med hit). 37,5 ger samma ljus som
+  // TV-lägets gamla golv 40 % (brightnessFloor, borttaget ur output 12-02) med släckgränsen 4 % (gamma 1,6): 4 + 96 x 0,375 = 40.
+  utGolv: 37.5, utTak: 100,
   // agaren 10-03: 'fade in lite langre och fade out mycket langre' (fore: upp ~direkt, ner ~70 ms)
   tvFadeInMs: 150, tvFadeOutMs: 1200,
   // agaren 10-03 'sank gain i TV-lage': dB-fonstret klippte (ljus p50 98 %, wdb ~1 dB under ankaret). Gain spelar ingen roll
@@ -426,7 +428,7 @@ export class Installningar {
   setTvMode(on: boolean): void {
     this._tvMode = on;
     this.applyCal();
-    console.log(`[Engine] TV-kalibrering ${on ? 'PA' : 'AV'} (bassWeight=${this.cal.bassWeight}, tickEnergyFloor=${this.cal.tickEnergyFloor}, floor=${this.cal.brightnessFloor})`);
+    console.log(`[Engine] TV-kalibrering ${on ? 'PA' : 'AV'} (bassWeight=${this.cal.bassWeight}, tickEnergyFloor=${this.cal.tickEnergyFloor}, golv=${this.cal.utGolv} tak=${this.cal.utTak})`);
   }
 
   /** PUT /api/tv-calibration: aterapplicera om TV-laget ar aktivt. */
