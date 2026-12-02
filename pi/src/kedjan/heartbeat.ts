@@ -478,7 +478,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
       } else if (!(this._kVakt === this._kVakt) || t - this._kVakt > STAMNING.kickVakt * per) { this._kSen = t; this._kVakt = t; }
     }
     // HJÄRTSLAG: klockans slag (bara med takt) och basens energi ur analysatorn.
-    let form = this.hjartslag.steg(_f ? _f.bassEnergy : 0, w >= 0.5 && info.takt ? this._slagStart : NaN, per, H, t, tickMs, this._takV, hor, kk, lugn, tyst);
+    let form = this.hjartslag.steg(_f ? _f.bassEnergy : 0, w >= 0.5 && info.takt ? this._slagStart : NaN, 0, per, H, t, tickMs, this._takV, hor, kk, lugn, tyst);
     // JÄMN KURVA (jokern j1). 1) Samma visningsögonblick = samma ljus (a3b del C): två ticks för samma paket fick förut olika
     // övergångsvikt/slag och fladdrade 1 enhet mitt i en stigning (47, 46). 2) Riktningsspärren (a2 D1): samma riktning följs direkt,
     // en vändning först när den är minst STAMNING.hystPct procent; toppar och dalar ligger kvar exakt. Tystnad och 0 går rakt igenom.
