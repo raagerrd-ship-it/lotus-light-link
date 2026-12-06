@@ -63,11 +63,13 @@ dimkurvan), dimkurvan (gamma 1,6 i båda) och färgkurvan; inget annat golv ("ou
 | Energilagrets kärna (`kedjan/hjartslag.ts`, pulsen ur basens energi och klockan) | Heartbeat-blocket runt kärnan (`kedjan/heartbeat.ts`). Lotus: taket × vågen, ett tal för listen. Ladan: partiets nivå, golvet, lyftet efter drop, och per lampa kulör, spridning och uttoning. Talen till kärnan är egna per system |
 | Effektramen (`kedjan/effektram.ts`, övertoningen mellan effekter) | |
 
-## Läget (2026-12-02)
+## Läget (2026-12-06)
 
 - **Lotus** följer ritningen (`pi/src/kedjan/`). Enda effekten är hjärtslag: effekten lämnar fullt ljus och heartbeat-blocket
-  lägger på energin med kärnan (lotus 61846e0d, samma ljus som förut). Kvar utanför ritningen: färgen, TV-läget och klappläget
-  ligger i output, och showen ligger i `show.ts`.
+  lägger på energin med kärnan `kedjan/hjartslag.ts`. Kvar utanför ritningen: färgen, TV-läget och klappläget ligger i output,
+  och showen ligger i `show.ts`.
 - **Ladan** följer ritningen i koden (stegplanen `pi-dmx/docs/kedjan/dmx-mot-ritningen-20261130.md` är klar 12-01). Energilagret
-  räknar pulsen med samma kärna (steg 2, aa0e8c58) och tänder slaget på klockan (steg 3, f1107d18). Steg 3 mäter sämre i
-  ljusdomaren och väntar på ägarens beslut. Inget av det är utlagt i ladan. Läget står i `pi-dmx/LAGET.md`.
+  följer basens energi med sin egen mätning. Den delade kärnan provades i ladan (energilagret steg 2-4) och togs tillbaka 12-02:
+  på åtta lampor plattade den ut betoningen mellan slagen, både i ljusdomaren och för ägarens öga. Filen `kedjan/hjartslag.ts`
+  ligger kvar eftersom den är delad, men ladan läser den inte. Läget står i `pi-dmx/LAGET.md`.
+- En engelsk översättning finns i `dmx-control/pi-dmx/ARCHITECTURE.md`. Den här filen gäller om de skiljer sig.
