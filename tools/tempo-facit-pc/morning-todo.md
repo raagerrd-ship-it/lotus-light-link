@@ -59,6 +59,8 @@ Historik: 12:45/13:00 hade kalibreringen fallMinMs 4000 + fallTopBpm 200 + riseM
 tempot hoppade 81-150) - hur ofta växlar effekten nivå/takt där?
 NYTT 12:35 (9508e598): fallMinMs gäller fullt upp till 80 BPM/utan takt och glider till 0 vid 120 BPM (dirigentens val). 0 = av. Rör inte.
 
+## 2026-12-06 morgon (morgonagenten): ingen PUT, ingen bänk, ingen port. Hälsa: motorn uppe sedan 05:00:31, NRestarts 0, RSS 128 MB/swap 0, throttled 0x0, felsökning av, ingen LOTUS_RECORDER, drop-ins oförändrade, heap 144/semi 4, timers 03:00–04:10. Pi:n kör 5153ce20 (kedjan/output.js md5 = bygget; inget utlagt sedan 12-02 20:48). Ingen musik 12-05 (engine.log.1 bara uppstart) ⇒ 0 GC/BLE-händelser. Sonos IDLE ⇒ ingen live-avläsning. DMX-fynd 12-06 (korta stopp i refrängen, ingen delad fil) lämnat åt DMX.
+
 ## 2026-12-05 morgon (morgonagenten): ingen PUT, ingen bänk, ingen port. Hälsa: motorn uppe sedan 05:00:22, NRestarts 0, RSS 126 MB/swap 0, throttled 0x0, felsökning av, ingen LOTUS_RECORDER, drop-ins oförändrade, heap 144/semi 4, timers 03:10–04:10. Pi:n kör 5153ce20 (inga utläggningar sedan 12-02 20:48). Musik 12-04 ~15:56–16:12 CET, 0 full GC, BLE controller-drain stuck 1 (återhämtad), forceConnInterval Killed 0. Sonos IDLE ⇒ ingen live-avläsning. Inga nya DMX-fynd.
 
 ## 2026-12-04 morgon (morgonagenten): ingen PUT, ingen bänk, ingen port. Hälsa: motorn uppe sedan 05:01:13, NRestarts 0, RSS 127 MB/swap 0, throttled 0x0, felsökning av, ingen LOTUS_RECORDER, drop-ins oförändrade, heap 144/semi 4, timers 03:00–04:10. Pi:n kör 5153ce20 (inga utläggningar sedan 12-02 20:48). Ingen musik 12-03 (engine.log.1 bara uppstart) ⇒ 0 GC/BLE-händelser. Sonos IDLE ⇒ ingen live-avläsning. Inga nya DMX-fynd.
