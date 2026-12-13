@@ -3,11 +3,11 @@ import { Save, Check, Mic, Bluetooth, Loader2, Sliders } from "lucide-react";
 
 import { apiBase } from "@/lib/apiBase";
 import { PermissionsBanner } from "@/components/PermissionsBanner";
-import { Panel, Row, Stat, Slider, Button, Toggle } from "@/components/piUi";
+import { Panel, Row, Stat, Slider, Toggle } from "@/components/piUi";
 import { LightPreview } from "@/components/LightPreview";
 import { BeatMonitor } from "@/components/BeatMonitor";
 import { SongMemorySection } from "@/components/SongMemorySection";
-import { useLiveFeed, setLiveFeedFastUntil } from "@/lib/liveFeed";
+import { useLiveFeed } from "@/lib/liveFeed";
 
 
 
@@ -77,17 +77,7 @@ function alphaToAttack(alpha: number) {
 
 
 
-/* ── Gain: EN källa — tvåpunkts-kurva mot Sonos-volym (manuell, deterministisk).
- *  Inget "manuellt läge", ingen adaptiv AGC. Motorn interpolerar mellan punkterna
- *  live utifrån Sonos-volymen. RAW_SCALE=5 borttagen i motorn → ~5× högre tal. */
-const AUTO_VOL_LOW = 15;
-const AUTO_VOL_HIGH = 50;
-const DEFAULT_GAIN_LOW = 75;   // hög gain vid låg volym
-const DEFAULT_GAIN_HIGH = 32;  // låg gain vid hög volym
-const GAIN_MIN = 0.5;
-// Gainen driver ENBART ljuset (analysatorn har egen AGC), så det praktiska
-// spannet är litet (~2–8) — max 12× med 0.1-steg ger finjustering.
-const GAIN_MAX = 10;
+/* ── Gain: AUTOGAIN i motorn (12-13) — ingen ratt. Sänks när toppen klipper, kryper upp mycket sakta, per Sonos-volym. */
 const HOLD_MS = 20_000;
 
 
@@ -188,203 +178,12 @@ function InputHealth({ health, level, resetKey }: { health: { peak: number; clip
 
 
 
-type CalPoint = { vol: number; gain: number };
-
-/** Guidad tvåstegskalibrering. Nivåmätaren visas utanför, så wizardn fokuserar
- *  på instruktion + mätning + finjustering. */
-function GuidedGainWizard({
-  piBase, sonosVolume, micGain, setMicGain, onDone, onGainChanged,
-}: {
-  piBase: string;
-  sonosVolume: number | null;
-  micGain: number;
-  setMicGain: (g: number) => void;
-  onDone: (low: CalPoint, high: CalPoint) => void;
-  onGainChanged: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [step, setStep] = useState<1 | 2>(1);
-  const [low, setLow] = useState<CalPoint | null>(null);
-  const [measuring, setMeasuring] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [measured, setMeasured] = useState<null | { ok: boolean; measuredRms: number }>(null);
-
-  const start = () => {
-    setLow(null);
-    setMeasured(null);
-    setStep(1);
-    setOpen(true);
-  };
-
-  const close = () => {
-    setOpen(false);
-    setMeasuring(false);
-    setMeasured(null);
-  };
-
-  // Finjustering måste skriva KURV-punkten (den enda gainen motorn använder) —
-  // `PUT /api/mic-gain` sätter bara fallback-basen och syns inte i ljuset.
-  const pushLivePoint = (g: number) => {
-    if (sonosVolume == null) return;
-    const key = step === 1 ? 'point1' : 'point2';
-    fetch(`${piBase}/api/gain-calibration`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ [key]: { vol: sonosVolume, gain: g } }),
-    }).catch(() => {});
-    onGainChanged();
-  };
-
-  const measure = async () => {
-    setMeasured(null);
-    setProgress(0);
-    try {
-      await fetch(`${piBase}/api/mic-gain-calibration/start`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ durationMs: 15000, targetRms: 0.35 }),
-        signal: AbortSignal.timeout(2000),
-      });
-      setMeasuring(true);
-    } catch { /* ignore */ }
-  };
-
-  useEffect(() => {
-    if (!measuring) return;
-    const id = setInterval(async () => {
-      try {
-        const r = await fetch(`${piBase}/api/mic-gain-calibration`, { signal: AbortSignal.timeout(2000) }).then(r => r.json());
-        if (r.active) {
-          setProgress(Math.min(100, Math.round(((r.elapsedMs || 0) / (r.durationMs || 15000)) * 100)));
-        } else {
-          setMeasuring(false);
-          if (r.lastResult) {
-            setMeasured({ ok: !!r.lastResult.ok, measuredRms: r.lastResult.measuredRms });
-            if (r.lastResult.ok) {
-              const g = Math.max(GAIN_MIN, Math.min(GAIN_MAX, r.lastResult.newGain));
-              setMicGain(g);
-              pushLivePoint(g);
-            }
-          }
-        }
-      } catch { /* keep polling */ }
-    }, 500);
-    return () => clearInterval(id);
-  }, [measuring, piBase, setMicGain]);
-
-  const onSlide = (g: number) => {
-    setMicGain(g);
-    pushLivePoint(g);
-  };
-
-
-  const savePoint = async () => {
-    const vol = sonosVolume ?? 0;
-    if (step === 1) {
-      setLow({ vol, gain: micGain });
-      setMeasured(null);
-      setStep(2);
-      return;
-    }
-    if (!low) return;
-    const high: CalPoint = { vol, gain: micGain };
-    const [p1, p2] = low.vol <= high.vol ? [low, high] : [high, low];
-    await fetch(`${piBase}/api/gain-calibration`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ point1: p1, point2: p2 }),
-    }).catch(() => {});
-    onDone(p1, p2);
-    close();
-  };
-
-  if (!open) {
-    return (
-      <Button onClick={start} variant="secondary">
-        <Mic size={12} /> Kalibrera automatiskt
-      </Button>
-    );
-  }
-
-  const sameVol = step === 2 && low != null && sonosVolume != null && Math.abs(sonosVolume - low.vol) < 3;
-
-  return (
-    <div className="rounded-xl bg-primary/[0.06] ring-1 ring-inset ring-primary/30 p-3 space-y-3">
-      <Row>
-        <span className="label-eyebrow">Kalibrering · steg {step}/2</span>
-        <button onClick={close} className="text-[10px] text-muted-foreground hover:text-foreground">Stäng</button>
-      </Row>
-
-      <div className="flex gap-1">
-        <div className={`h-[3px] flex-1 rounded-full ${step >= 1 ? 'bg-primary' : 'bg-muted'}`} />
-        <div className={`h-[3px] flex-1 rounded-full ${step >= 2 ? 'bg-primary' : 'bg-muted'}`} />
-      </div>
-
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
-        {step === 1
-          ? <>Spela musik på <span className="text-foreground font-medium">låg volym</span> och mät — justera sedan slidern om det behövs.</>
-          : <><span className="text-foreground font-medium">Höj volymen</span> och mät igen. Sparad lågpunkt: {low?.vol} → {low?.gain.toFixed(1)}×.</>}
-      </p>
-
-      <div className="rounded-xl bg-foreground/[0.04] px-3 py-2">
-        <Stat label="Sonos volym" value={sonosVolume ?? '—'} />
-      </div>
-
-      <Button onClick={measure} disabled={measuring} variant="secondary">
-        {measuring ? <><Loader2 size={12} className="animate-spin" /> Mäter… {progress}%</>
-          : <><Mic size={12} /> Mät automatiskt (15 s)</>}
-      </Button>
-
-      {measuring && (
-        <div className="h-[3px] rounded-full bg-muted overflow-hidden">
-          <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
-        </div>
-      )}
-
-      {measured && !measuring && (
-        <p className={`text-[10px] ${measured.ok ? 'text-ok' : 'text-destructive'}`}>
-          {measured.ok
-            ? `Mätt RMS ${measured.measuredRms.toFixed(3)} → gain ${micGain.toFixed(1)}×`
-            : 'För tyst — höj Sonos-volymen eller justera manuellt.'}
-        </p>
-      )}
-
-      <Slider
-        label="Finjustera"
-        value={micGain}
-        display={`${micGain.toFixed(1)}×`}
-        min={GAIN_MIN} max={GAIN_MAX} step={0.1}
-        onChange={onSlide}
-      />
-
-      {sameVol && (
-        <p className="text-[10px] text-warn">
-          Volymen är för nära lågpunkten — höj den innan du sparar.
-        </p>
-      )}
-
-      <Button
-        onClick={savePoint}
-        variant="primary"
-        disabled={sonosVolume == null || sameVol || measuring}
-      >
-        {step === 1 ? 'Spara lågpunkt' : 'Spara kurvan'}
-      </Button>
-    </div>
-  );
-}
-
-
 function GainCalibrationPanel({
-  piBase, micGain, setMicGain, sonosVolume,
+  piBase, sonosVolume,
 }: {
   piBase: string;
-  micGain: number;
-  setMicGain: (g: number) => void;
   sonosVolume: number | null;
 }) {
-  const [multiplier, setMultiplier] = useState(1);
-  const [gainLow, setGainLow] = useState(DEFAULT_GAIN_LOW);
-  const [gainHigh, setGainHigh] = useState(DEFAULT_GAIN_HIGH);
-  const [volLow, setVolLow] = useState(AUTO_VOL_LOW);
-  const [volHigh, setVolHigh] = useState(AUTO_VOL_HIGH);
   const [effectiveGain, setEffectiveGain] = useState<number | null>(null);
   const [health, setHealth] = useState<{ peak: number; clipPct: number; status: 'low' | 'ok' | 'hot' } | null>(null);
   // Lamp-pct + input-nivå kommer ur den delade /api/live-pollern.
@@ -392,28 +191,6 @@ function GainCalibrationPanel({
   const lampBrightness = liveFeed.data?.ble?.lastSent?.pct ?? null;
   const inputLevel = liveFeed.data?.live?.inputLevel ?? null;
 
-  // Bumpas vid varje gain-ändring → 20 s-topparna i mätarna nollställs.
-  const [holdReset, setHoldReset] = useState(0);
-
-
-  // Initial load: cal-punkter (kurvan är alltid aktiv)
-  useEffect(() => {
-    Promise.all([
-      fetch(`${piBase}/api/auto-gain`, { signal: AbortSignal.timeout(2000) }).then(r => r.json()),
-      fetch(`${piBase}/api/gain-calibration`, { signal: AbortSignal.timeout(2000) }).then(r => r.json()),
-    ]).then(([ag, cal]) => {
-      if (ag.multiplier != null) setMultiplier(ag.multiplier);
-      if (cal?.point1?.gain != null) setGainLow(Math.min(GAIN_MAX, cal.point1.gain));
-      if (cal?.point2?.gain != null) setGainHigh(Math.min(GAIN_MAX, cal.point2.gain));
-
-      if (cal?.point1?.vol != null) setVolLow(cal.point1.vol);
-      if (cal?.point2?.vol != null) setVolHigh(cal.point2.vol);
-    }).catch(() => {});
-  }, [piBase]);
-
-  // Live-poll: endast auto-gain (multiplier/effective). Lamp/input-nivåerna kommer
-  // ur den delade /api/live-pollern. Snabbpoll i 5s efter slider-aktivitet.
-  const fastPollUntilRef = useRef(0);
   useEffect(() => {
     let cancelled = false;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -421,112 +198,37 @@ function GainCalibrationPanel({
       try {
         const ag = await fetch(`${piBase}/api/auto-gain`, { signal: AbortSignal.timeout(2000) }).then(r => r.json());
         if (!cancelled) {
-          if (ag.multiplier != null) setMultiplier(ag.multiplier);
           if (ag.effective != null) setEffectiveGain(ag.effective);
           setHealth(ag.health ?? null);
         }
       } catch {}
       if (cancelled) return;
-      const interval = Date.now() < fastPollUntilRef.current ? 400 : 1000;
-      timeoutId = setTimeout(poll, interval);
+      timeoutId = setTimeout(poll, 1000);
     };
     poll();
     return () => { cancelled = true; if (timeoutId) clearTimeout(timeoutId); };
   }, [piBase]);
 
-
-  // Debounce:ad PUT medan man drar → motorn hinner tillämpa och nivå-baren
-  // följer med i realtid (snabbpoll 400 ms i 5 s efter senaste dragning).
-  const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pushCalibration = (lowGain: number, highGain: number) => {
-    if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
-    pushTimerRef.current = setTimeout(() => {
-      fetch(`${piBase}/api/gain-calibration`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          point1: { vol: volLow, gain: lowGain },
-          point2: { vol: volHigh, gain: highGain },
-        }),
-      }).catch(() => {});
-    }, 150);
-    fastPollUntilRef.current = Date.now() + 5000;
-    setLiveFeedFastUntil(Date.now() + 5000);
-    setHoldReset((n) => n + 1);
-  };
-
-  const onGainLowChange = (g: number) => {
-    setGainLow(g);
-    pushCalibration(g, gainHigh);
-  };
-  const onGainHighChange = (g: number) => {
-    setGainHigh(g);
-    pushCalibration(gainLow, g);
-  };
-
   return (
     <div className="space-y-3">
-      <LampMeter brightness={lampBrightness} resetKey={holdReset} />
-      <InputHealth health={health} level={inputLevel} resetKey={holdReset} />
-
+      <LampMeter brightness={lampBrightness} resetKey={0} />
+      <InputHealth health={health} level={inputLevel} resetKey={0} />
 
       <div className="rounded-xl bg-primary/[0.06] ring-1 ring-inset ring-primary/25 p-3 space-y-2">
         <Stat label="Sonos volym" value={sonosVolume ?? '—'} />
         <div className="pt-2 border-t border-border/60">
           <Stat
             label="Aktiv gain i motor"
-            value={`${(effectiveGain ?? multiplier).toFixed(1)}×`}
+            value={effectiveGain != null ? `${effectiveGain.toFixed(1)}×` : '—'}
             tone="accent"
           />
         </div>
-      </div>
-
-      <div className="rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-border p-3 space-y-3">
         <p className="text-[10px] leading-snug text-muted-foreground/80">
-          Tvåpunkts-kalibrering: dra tills topparna ligger precis under den röda
-          klipp-zonen — då är hela 0–100 % tillgängligt för beat och drops.
+          Autogain per Sonos-volym: sänks direkt när låtens topp klipper, kryper upp mycket sakta (1 dB per 10 min musik utan klipp).
         </p>
-        <Slider
-          label={`Gain vid vol ${volLow}`}
-          value={gainLow}
-          display={`${gainLow.toFixed(1)}×`}
-          min={GAIN_MIN} max={GAIN_MAX} step={0.1}
-          onChange={onGainLowChange}
-        />
-        <Slider
-          label={`Gain vid vol ${volHigh}`}
-          value={gainHigh}
-          display={`${gainHigh.toFixed(1)}×`}
-          min={GAIN_MIN} max={GAIN_MAX} step={0.1}
-          onChange={onGainHighChange}
-          hint="Motorn interpolerar mellan punkterna utifrån Sonos-volymen."
-        />
       </div>
-
-      <GuidedGainWizard
-        piBase={piBase}
-        sonosVolume={sonosVolume}
-        micGain={micGain}
-        setMicGain={setMicGain}
-        onGainChanged={() => {
-          fastPollUntilRef.current = Date.now() + 5000;
-    setLiveFeedFastUntil(Date.now() + 5000);
-          setHoldReset((n) => n + 1);
-        }}
-        onDone={(low, high) => {
-          setGainLow(Math.min(GAIN_MAX, low.gain));
-          setGainHigh(Math.min(GAIN_MAX, high.gain));
-          setVolLow(low.vol);
-          setVolHigh(high.vol);
-          fastPollUntilRef.current = Date.now() + 5000;
-    setLiveFeedFastUntil(Date.now() + 5000);
-          setHoldReset((n) => n + 1);
-        }}
-
-      />
     </div>
   );
-
 }
 
 
@@ -651,13 +353,11 @@ function BleDeviceSection({ piBase }: { piBase: string }) {
 
 function ConnectionSettingsSection({
   sonosUrl, setSonosUrl,
-  micGain, setMicGain,
   idleColor, setIdleColor,
   activeGatewayUrl, gatewayError,
   piBase, sonosVolume,
 }: {
   sonosUrl: string; setSonosUrl: (v: string) => void;
-  micGain: number; setMicGain: (v: number) => void;
   idleColor: number[]; setIdleColor: (c: number[]) => void;
   activeGatewayUrl: string | null;
   gatewayError: string | null;
@@ -668,7 +368,7 @@ function ConnectionSettingsSection({
     <>
       {/* Mikrofon: device hårdkodat till hw:0,0 i state. Endast gain exponeras. */}
       <Panel title="Mic gain" icon={<Mic size={12} />}>
-        <GainCalibrationPanel piBase={piBase} micGain={micGain} setMicGain={setMicGain} sonosVolume={sonosVolume} />
+        <GainCalibrationPanel piBase={piBase} sonosVolume={sonosVolume} />
       </Panel>
 
       {/* Gatewayen körs på en annan maskin (flyttad 2026-08-29) — adressen är
@@ -740,7 +440,6 @@ export default function PiMobile() {
   const [gatewayError, setGatewayError] = useState<string | null>(null);
   const [alsaDevice, setAlsaDevice] = useState("plughw:0,0");
   const [dimmingGamma, setDimmingGamma] = useState(1.8);
-  const [micGain, setMicGain] = useState(1.0);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   
@@ -800,7 +499,6 @@ export default function PiMobile() {
         putJson('/api/dimming-gamma', { gamma: dimmingGamma }),
         putJson('/api/idle-color', { color: idleColor }),
         ...(sonosUrl ? [putJson('/api/sonos-gateway', { baseUrl: sonosUrl })] : []),
-        putJson('/api/mic-gain', { gain: micGain }),
       ]);
       const failed = results.filter(r => r.status === 'rejected');
       if (failed.length > 0) {
@@ -832,14 +530,13 @@ export default function PiMobile() {
           .then(r => r.ok ? r.json() : null)
           .catch(() => null);
 
-      const [calRes, statusRes, micRes, gammaRes, idleRes, sonosRes, micGainRes] = await Promise.all([
+      const [calRes, statusRes, micRes, gammaRes, idleRes, sonosRes] = await Promise.all([
         safeFetch(`${piBase}/api/calibration`),
         safeFetch(`${piBase}/api/status`),
         safeFetch(`${piBase}/api/mic-device`),
         safeFetch(`${piBase}/api/dimming-gamma`),
         safeFetch(`${piBase}/api/idle-color`),
         safeFetch(`${piBase}/api/sonos-gateway`),
-        safeFetch(`${piBase}/api/mic-gain`),
       ]);
 
       // Mappa lagrad kalibrering tillbaka till UI:ts Cal-form
@@ -874,7 +571,6 @@ export default function PiMobile() {
       if (gammaRes?.gamma != null) setDimmingGamma(gammaRes.gamma);
       if (statusRes?.engine?.tickMs) setTickMs(statusRes.engine.tickMs);
       if (Array.isArray(idleRes) && idleRes.length === 3) setIdleColor(idleRes);
-      if (micGainRes?.gain != null) setMicGain(micGainRes.gain);
 
       // Sonos gateway: alltid explicit adress (ingen lokal detektering).
       const savedUrl = sonosRes?.active?.baseUrl ?? sonosRes?.saved?.baseUrl ?? '';
@@ -1074,7 +770,6 @@ export default function PiMobile() {
 
               <ConnectionSettingsSection
                 sonosUrl={sonosUrl} setSonosUrl={setSonosUrl}
-                micGain={micGain} setMicGain={setMicGain}
                 idleColor={idleColor} setIdleColor={setIdleColor}
                 activeGatewayUrl={activeGatewayUrl} gatewayError={gatewayError}
                 piBase={piBase} sonosVolume={sonosVolume}

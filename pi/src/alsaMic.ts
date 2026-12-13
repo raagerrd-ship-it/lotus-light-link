@@ -31,25 +31,17 @@ let _overrunLogAt = 0;
 // Sparas i DATA_DIR/mic-state.json via samma storage-shim som resten av engine.
 const MIC_STATE_KEY = 'mic-state';
 interface PersistedMicState {
-  micGainBase?: number;
-  calPoint1?: { vol: number; gain: number } | null;
-  calPoint2?: { vol: number; gain: number } | null;
-  /** Gammalt format (FIX 4): volym → ref. Migreras till learnedGain vid load. */
-  learnedGainRefs?: Record<string, number>;
-  /** FIX 4b: volym → {ref, sum, count, learnMs, locked}. */
-  learnedGain?: Record<string, LgEntry>;
+  /** AUTOGAIN (12-13): Sonos-volym → gain. */
+  autoGain?: Record<string, number>;
+  /** Gammalt format (FIX 4b, t.o.m. 12-13): volym → {ref}. Blir startvärden (gain = 0,6/ref) vid första laddningen. */
+  learnedGain?: Record<string, { ref: number }>;
 }
 function saveMicState(): void {
   try {
-    const learned: Record<string, LgEntry> = {};
-    for (const [vol, e] of lgTable) learned[String(vol)] = e;
-    const s: PersistedMicState = {
-      micGainBase,
-      calPoint1,
-      calPoint2,
-      learnedGain: learned,
-    };
-    setItem(MIC_STATE_KEY, JSON.stringify(s));
+    const autoGain: Record<string, number> = {};
+    for (const [vol, g] of agTable) autoGain[String(vol)] = Math.round(g * 1000) / 1000;
+    const st: PersistedMicState = { autoGain };
+    setItem(MIC_STATE_KEY, JSON.stringify(st));
   } catch (e: any) {
     dlog(`[ALSA] saveMicState failed: ${e?.message ?? e}`);
   }
@@ -702,6 +694,7 @@ function emitBands(frame: Frame): void {
   // NIVÅN UR ANALYSATORN (11-29, ägaren: "in i analysator skall rå ljuddata gå. Ut skall vi få full information om ljudet"):
   // amplituden = frame.inputRms (ingångens nivå utan AGC, rå per hopp sedan 11-29, analysatorns snabba väg) × micGain (tvåpunkts Sonos-kurva).
   // Förr räknades den här ur mikrofonens råa block-RMS (lightRawRms, som nu bara mäter mic-hälsan, den lärda gainen och synken).
+  autoGainFrame(frame.inputRms);
   let amp = frame.inputRms * micGainAuto;
   if (amp > 1) amp = 1;
 
@@ -804,379 +797,135 @@ const BYTES_PER_SAMPLE = currentFormat === 'S32_LE' ? 4 : 2;
 
 
 
-// Software mic gain — multiplier applied to raw PCM samples before processing.
-// EN GAIN-KÄLLA (2026-08-23): tvåpunkts-kurvan mot Sonos-volym är ALLTID gainen.
-// Inget "manuellt läge", ingen adaptiv AGC, ingen auto-omkalibrering. Saknas
-// cal-punkter används micGainBase som ren fallback (och som mål för engångs-
-// verktyget "kalibrera automatiskt").
-let micGainBase = 75.0;  // fallback innan kurvan är satt (RAW_SCALE=5 borta → ~5× högre tal)
-let micGainAuto = 75.0;  // gain interpolerad från Sonos-volym (kurvan)
-// micGain borttagen (FIX 2) — micGainAuto ÄR den effektiva gainen; enda writern
-// var `micGain = micGainAuto`. Seed-on-large-change jämför nu ny vs förra värdet.
-let prevGainForSeed = 75.0;
+// ── AUTOGAIN (12-13, ägaren: "ta bort reglagen, och den bara löpande kollar om den skall sänka gain"; "sakta upp, men det skall vara mycket sakta") ──
+// En gain per Sonos-volym. Gainen skalar BARA ljusvägens nivå (tystnadsgrinden, TV-läget, nivåstapeln) — analysatorn har egen
+// nivåreglering (08-24). NED direkt: nivån (frame.inputRms × gain) > 1 i AG_CLIP_FRAMES ramar i följd → gainen sätts så att den
+// högsta av dem hamnar på 1,0 (full upplösning vid låtens topp; bara nya, högre toppar sänker igen). UPP mycket sakta: AG_UP_DB_PER_MIN medan musiken spelar utan klipp.
+// Lär bara när musik spelar, inte i TV-läge, inte direkt efter volymbyte och bara när micen är frisk (ingen skräpkanal/frysning:
+// 12-13 hade skräpbitarna annars tryckt gainen till en sjättedel). Ersätter tvåpunktskurvan med reglagen, 15 s-mätningen och den
+// låsta inlärningen (FIX 4b).
+const AUTO_GAIN_MAX = 300.0;
+const AUTO_GAIN_MIN = 0.1;
+const AG_DEFAULT = 12;            // olärd volym utan grannar (= gamla kurvans punkt vid vol 12)
+const AG_CLIP_FRAMES = 3;         // 3 bandramar (~24 ms) — ett ensamt knäpp sänker inte
+const AG_UP_DB_PER_MIN = 0.1;     // 1 dB per 10 min musik utan klipp
+const AG_SILENCE_RMS = 0.003;     // under detta (−50 dBFS) är det inte musik → ingen uppkrypning
+const AG_SETTLE_MS = 3000;        // efter volymbyte: vänta in Sonos-rampen
+const agTable = new Map<number, number>();   // Sonos-volym → gain (persisteras)
+let micGainAuto = AG_DEFAULT;
+let prevGainForSeed = AG_DEFAULT;
+let lastSonosVol: number | null = null;
+let agVolChangedAt = -1e9;
+let agLearnAllowed = false;
+let agClipRun = 0;
+let agClipMaxRms = 0;
+let agUpAt = 0;
+let agSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 function updateEffectiveGain(): void {
   const prev = prevGainForSeed;
   prevGainForSeed = micGainAuto;
-  // Din kalibrering är en MÄTNING av rummets nivå vid en given Sonos-volym —
-  // alltså exakt den information AGC:n annars måste jobba upp sig till. Vi
-  // SEEDAR därför analysatorns AGC-startvärde när kurvan flyttar sig markant
-  // (>1.5× upp/ner). Det är bara ett startvärde: AGC:n fortsätter fritt och
-  // ingen användar-gain rör rå-PCM:en eller ringen.
+  // Seeda analysatorns AGC-startvärde när gainen flyttar sig markant (>1.5×) — bara ett startvärde, AGC:n fortsätter fritt.
   if (prev > 0 && (micGainAuto / prev > 1.5 || prev / micGainAuto > 1.5)) seedAnalyserGain('gain-change');
 }
 
-/** Seedar analysatorns AGC från ljus-kalibreringen (storleksordning, inte exakt).
- *  Ljus-tappen är kalibrerad så att rms × micGain ≈ 1 vid topparna; AGC:n siktar
- *  på 0.8 av snitt-envelopen, så micGain är rätt storleksordning att börja på. */
 function seedAnalyserGain(reason: string): void {
   const seed = Math.max(0.5, Math.min(AUTO_GAIN_MAX, micGainAuto));
   analyser.resetGain(seed);
-  dlog(`[ALSA] AGC seedad till ${seed.toFixed(1)}x från kalibreringen (${reason})`);
+  dlog(`[ALSA] AGC seedad till ${seed.toFixed(1)}x (${reason})`);
 }
-
-export function getMicGain(): number { return micGainBase; }
 
 export function getEffectiveGain(): number { return micGainAuto; }
-export function getAutoGainMultiplier(): number { return micGainAuto; }
 
-/** Sätt gain direkt (engångs-kalibreringsverktyget). Kurvan skriver över den
- *  vid nästa volym-recompute — punkterna är auktoritativa. */
-export function setMicGain(gain: number): void {
-  micGainBase = Math.max(0.1, Math.min(AUTO_GAIN_MAX, gain));
-  micGainAuto = micGainBase;
-  updateEffectiveGain();
-  saveMicState();
-  dlog(`[ALSA] Mic gain set directly to ${micGainBase.toFixed(1)}x`);
+/** Tabellen för /api/auto-gain. */
+export function getAutoGainTable(): Array<{ vol: number; gain: number }> {
+  return [...agTable.entries()].sort((a, b) => a[0] - b[0]).map(([vol, gain]) => ({ vol, gain }));
 }
 
-
-/** Two-point gain calibration — ENDA gain-källan (manuell, deterministisk kurva).
- *  Cal-punkterna är absoluta gain-värden, interpolerade på Sonos-volym. */
-export interface GainCalPoint { vol: number; gain: number; }
-
-// Defaults = live-intrimmade värden (v1.0.749, 2026-08-25): full 0–100 % span,
-// pinnat 7 %, 0 % input-klipp efter percentil-AGC:n (mål 0.75).
-// Live-intrimmade defaults (2026-08-25) — gäller tills storage laddar egna punkter.
-let calPoint1: GainCalPoint | null = { vol: 12, gain: 12 };
-let calPoint2: GainCalPoint | null = { vol: 45, gain: 1.2 };
-let lastSonosVol: number | null = null;  // cachat för live-omräkning vid slider-change
-const AUTO_GAIN_MAX = 300.0;
-const AUTO_GAIN_MIN = 0.1;
-
-// ── Mic-gain kalibrering (15s mätning, target RMS 0.35) ──
-// Samlar rawPre² (pre-gain, post-format-normalisering) → beräknar refGain så att
-// vid nuvarande ljudnivå ger den effektiva signalen target-RMS. Låter användaren
-// trycka en knapp när musiken spelar på en normal-nivå.
-const MIC_CAL_TARGET_RMS = 0.35;
-const MIC_CAL_DURATION_MS_DEFAULT = 15000;
-let micCalActive = false;
-let micCalSumSq = 0;
-let micCalCount = 0;
-let micCalStartAt = 0;
-let micCalDurationMs = MIC_CAL_DURATION_MS_DEFAULT;
-let micCalTargetRms = MIC_CAL_TARGET_RMS;
-let micCalLastResult: { ok: boolean; measuredRms: number; newGain: number; oldGain: number; targetRms: number; samples: number; at: number } | null = null;
-
-export function startMicGainCalibration(opts?: { durationMs?: number; targetRms?: number }): { started: boolean; durationMs: number; targetRms: number } {
-  micCalDurationMs = Math.max(2000, Math.min(60000, opts?.durationMs ?? MIC_CAL_DURATION_MS_DEFAULT));
-  micCalTargetRms = Math.max(0.05, Math.min(0.9, opts?.targetRms ?? MIC_CAL_TARGET_RMS));
-  micCalSumSq = 0;
-  micCalCount = 0;
-  micCalStartAt = performance.now();
-  micCalActive = true;
-  dlog(`[ALSA] Mic-gain calibration started (${micCalDurationMs}ms, target RMS ${micCalTargetRms.toFixed(2)})`);
-  return { started: true, durationMs: micCalDurationMs, targetRms: micCalTargetRms };
-}
-
-export function getMicGainCalibrationStatus() {
-  if (micCalActive) {
-    const elapsed = performance.now() - micCalStartAt;
-    return {
-      active: true,
-      elapsedMs: Math.round(elapsed),
-      durationMs: micCalDurationMs,
-      targetRms: micCalTargetRms,
-      samples: micCalCount,
-      lastResult: micCalLastResult,
-    };
-  }
-  return { active: false, lastResult: micCalLastResult };
-}
-
-function finishMicCalibration(): void {
-  micCalActive = false;
-  if (micCalCount < 100) {
-    dlog(`[ALSA] Mic-gain calibration: too few samples (${micCalCount}), aborting`);
-    micCalLastResult = { ok: false, measuredRms: 0, newGain: micGainBase, oldGain: micGainBase, targetRms: micCalTargetRms, samples: micCalCount, at: Date.now() };
-    return;
-  }
-  const measuredRms = Math.sqrt(micCalSumSq / micCalCount);
-  if (measuredRms < 1e-6) {
-    dlog(`[ALSA] Mic-gain calibration: silence (rms=${measuredRms.toExponential(2)}), aborting`);
-    micCalLastResult = { ok: false, measuredRms, newGain: micGainBase, oldGain: micGainBase, targetRms: micCalTargetRms, samples: micCalCount, at: Date.now() };
-    return;
-  }
-  const oldGain = micGainBase;
-  const newGain = Math.max(0.1, Math.min(AUTO_GAIN_MAX, micCalTargetRms / measuredRms));
-  micGainBase = newGain;
-  micGainAuto = newGain;
-  updateEffectiveGain();
-  saveMicState();
-  micCalLastResult = { ok: true, measuredRms, newGain, oldGain, targetRms: micCalTargetRms, samples: micCalCount, at: Date.now() };
-  dlog(`[ALSA] Mic-gain calibration DONE: measuredRms=${measuredRms.toFixed(4)} → base gain ${oldGain.toFixed(2)}x → ${newGain.toFixed(2)}x (target ${micCalTargetRms.toFixed(2)})`);
-}
-
-
-/** Kurvan är alltid gain-källan — behålls för API-kompatibilitet. */
-export function isAutoGainEnabled(): boolean { return true; }
-
-export function getGainCalPoints(): { point1: GainCalPoint | null; point2: GainCalPoint | null } {
-  return { point1: calPoint1, point2: calPoint2 };
-}
-
-/** A3: cal-gain måste vara positiv och finit — annars ger Math.log() NaN som
- *  förgiftar micGain → alla band-RMS → hela ljus-kedjan, utan återhämtning. */
-function sanitizeCalPoint(p: GainCalPoint | null): GainCalPoint | null {
-  if (!p) return null;
-  if (!Number.isFinite(p.vol) || !Number.isFinite(p.gain)) return null;
-  const gain = Math.max(AUTO_GAIN_MIN, Math.min(AUTO_GAIN_MAX, p.gain));
-  if (!(gain > 0)) return null;
-  return { vol: Math.max(0, Math.min(100, p.vol)), gain };
-}
-
-export function setGainCalPoints(p1: GainCalPoint | null, p2: GainCalPoint | null): void {
-  calPoint1 = sanitizeCalPoint(p1);
-  calPoint2 = sanitizeCalPoint(p2);
-  p1 = calPoint1; p2 = calPoint2;
-  saveMicState();
-  if (p1 && p2) {
-    dlog(`[ALSA] Gain cal: point1=(vol=${p1.vol}, gain=${p1.gain.toFixed(1)}), point2=(vol=${p2.vol}, gain=${p2.gain.toFixed(1)})`);
-    // Räkna om direkt från senast kända volym så slider-ändringar syns omedelbart
-    if (lastSonosVol != null) recomputeAutoGain(lastSonosVol);
-    else { micGainAuto = interpolateGain(p1.vol); updateEffectiveGain(); }
-  }
-}
-
-function interpolateGain(sonosVolume: number): number {
-  if (!calPoint1 || !calPoint2) return micGainBase;
-  const v1 = calPoint1.vol, g1 = calPoint1.gain;
-  const v2 = calPoint2.vol, g2 = calPoint2.gain;
-  // A3: log(0)/log(neg) → -Inf/NaN. Bättre ett trubbigt base-gain än NaN i kedjan.
-  if (!(g1 > 0) || !(g2 > 0) || !Number.isFinite(sonosVolume)) return micGainBase;
-  if (v1 === v2) return g1;
-  const logG1 = Math.log(g1), logG2 = Math.log(g2);
-  const t = (sonosVolume - v1) / (v2 - v1);
-  const logG = logG1 + t * (logG2 - logG1);
-  const out = Math.exp(logG);
-  if (!Number.isFinite(out)) return micGainBase;
-  return Math.max(AUTO_GAIN_MIN, Math.min(AUTO_GAIN_MAX, out));
-}
-
-// ── FIX 4b: lärd volym→gain, "lär → LÅS → sparat" (per volym) ──
-// Anpassar sig mot SONOS-VOLYMEN, inte mot ljudnivån. Per volym ackumuleras ett
-// STABILT AGGREGAT (löpande medel av 4s-p90 över alla låtar) — INTE en EMA som
-// dras mot senaste låten. Efter lgLockAfterMs gate:ad musik låses ref:et och
-// gainen står helt still. Omlärning sker explicit via relearnGain().
-export type LgEntry = { ref: number; sum: number; count: number; learnMs: number; locked: boolean };
-
-let lgEnabled = true;
-let lgTarget = 0.6;
-let lgWinSec = 4;
-let lgLockAfterMs = 1_200_000;  // 20 min gate:ad musik → lås
-const LG_SETTLE_MS = 3000;      // frys efter volymbyte
-const LG_NOISE_FLOOR = 0.0015;  // under detta = tystnad
-/** ROBUST INLARNING (2026-09-20 16:40). Brus i rummet 14:13-14:36 (bredbandigt, RMS 0,12-0,19 mot musikens 0,04) lardes in
- *  i vol 21: ref 0,157 mot grannarna 0,043/0,075 -> gain 3,8 i stallet for ~12 -> nivan under taket, motorn i permanent
- *  'breaking', ljuset platt ("lite dynamik"). Tva skydd: (1) ref = MEDIAN av fonstrens p90 (bunden ring), inte lopande medel;
- *  (2) ett fonster vars implicerade gain avviker > LG_PRIOR_RATIO fran tvapunktskurvan (manuell kalibrering) forkastas. */
-const LG_PRIOR_RATIO = 2.5;
-const LG_RING_MAX = 400;        // 400 x 4 s = 27 min fonster -> medianen tacker laset (20 min)
-const lgWinHist = new Map<number, number[]>();   // vol -> fonstrens p90 (bunden)
-
-const lgTable = new Map<number, LgEntry>();   // volym → tillstånd (persisteras)
-
-let lgRing: number[] = [];
-let lgRingVol: number | null = null;
-let lgVolChangedAt = -1e9;
-let _lgLastVol: number | null = null;
-let lgLearnAllowed = false;      // sätts av index: spelar && ej TV-läge
-let lgSaveTimer: ReturnType<typeof setTimeout> | null = null;
-
-/** Gate:ar inlärningen. TV-läge har icke-normaliserat ljud → skulle korrumpera tabellen. */
+/** Gatar inlärningen: bara musik, inte TV-läge (icke-normaliserat ljud). */
 export function setGainLearnGate(playing: boolean, tvMode: boolean): void {
-  lgLearnAllowed = playing && !tvMode;
+  agLearnAllowed = playing && !tvMode;
 }
 
-export function setLearnedGainParams(p: { enabled?: boolean; target?: number; winSec?: number; lockAfterMs?: number }): void {
-  if (typeof p.enabled === 'boolean') lgEnabled = p.enabled;
-  if (Number.isFinite(p.target) && (p.target as number) > 0) lgTarget = p.target as number;
-  if (Number.isFinite(p.winSec) && (p.winSec as number) > 0) lgWinSec = p.winSec as number;
-  if (Number.isFinite(p.lockAfterMs) && (p.lockAfterMs as number) > 0) lgLockAfterMs = p.lockAfterMs as number;
+function scheduleAgSave(): void {
+  if (agSaveTimer) return;
+  agSaveTimer = setTimeout(() => { agSaveTimer = null; saveMicState(); }, 30000);
+  (agSaveTimer as any)?.unref?.();
 }
 
-function scheduleLgSave(): void {
-  if (lgSaveTimer) return;
-  lgSaveTimer = setTimeout(() => { lgSaveTimer = null; saveMicState(); }, 30000);
-  (lgSaveTimer as any)?.unref?.();
-}
-
-function gainFromRef(ref: number): number {
-  return Math.max(AUTO_GAIN_MIN, Math.min(AUTO_GAIN_MAX, lgTarget / ref));
-}
-
-function learnGainSample(): void {
-  const blockRms = _mn.blockRms, blockSec = _mn.blockSec;   // (skrapjakten 10-18: forr argument, boxades per ljudperiod)
-  if (!lgEnabled) return;
-  const v = lastSonosVol;
-  if (v == null || !(v > 0) || !lgLearnAllowed) return;
-  if (v !== _lgLastVol) { _lgLastVol = v; lgVolChangedAt = performance.now(); }
-  if (!(blockRms > LG_NOISE_FLOOR)) return;
-  if (performance.now() - lgVolChangedAt < LG_SETTLE_MS) { lgRing.length = 0; return; }
-  let e = lgTable.get(v);
-  if (e && e.locked) return;                    // LÅST → rör inte
-  if (lgRingVol !== v) { lgRing.length = 0; lgRingVol = v; }
-  const winN = Math.max(8, Math.round(lgWinSec / Math.max(1e-4, blockSec)));
-  lgRing.push(blockRms);
-  if (lgRing.length > winN) lgRing.shift();
-  if (lgRing.length < winN) return;
-  const s = [...lgRing].sort((a, b) => a - b);
-  const measured = s[Math.floor(s.length * 0.9)];
-  if (!(measured > 0) || !Number.isFinite(measured)) return;
-  // (2) RIMLIGHET mot tvapunktskurvan: brus/mattning ger fonster langt fran priorn -> raknas inte
-  if (calPoint1 && calPoint2) {
-    const prior = interpolateGain(v); const implied = gainFromRef(measured);
-    if (prior > 0 && (implied / prior > LG_PRIOR_RATIO || prior / implied > LG_PRIOR_RATIO)) { lgRing.length = 0; return; }
+/** Gain för en volym: egen post → log-interpolerade grannar → närmaste granne → AG_DEFAULT. */
+function gainForVolume(v: number): number {
+  const own = agTable.get(v);
+  if (own != null) return own;
+  const ks = [...agTable.keys()].sort((a, b) => a - b);
+  const lo = ks.filter(k => k < v).pop();
+  const hi = ks.find(k => k > v);
+  if (lo != null && hi != null) {
+    const t = (v - lo) / (hi - lo);
+    return Math.exp(Math.log(agTable.get(lo)!) + t * (Math.log(agTable.get(hi)!) - Math.log(agTable.get(lo)!)));
   }
-  if (!e) e = { ref: measured, sum: 0, count: 0, learnMs: 0, locked: false };
-  // (1) AGGREGAT: median av fonstrens p90 (bunden ring) - ett langt avvikande parti (brus) far inte dra referensen
-  let h = lgWinHist.get(v); if (!h) { h = []; lgWinHist.set(v, h); }
-  h.push(measured); if (h.length > LG_RING_MAX) h.shift();
-  const hs = [...h].sort((a, b) => a - b); e.ref = hs[hs.length >> 1];
-  e.sum += measured;
-  e.count += 1;
-  e.learnMs += blockSec * 1000;
-  if (e.learnMs >= lgLockAfterMs) {
-    e.locked = true;
-    dlog(`[ALSA] Lärd gain LÅST vid vol=${v}: ref=${e.ref.toFixed(5)} gain=${gainFromRef(e.ref).toFixed(2)}x`);
-  }
-  lgTable.set(v, e);
-  scheduleLgSave();
+  if (lo != null) return agTable.get(lo)!;
+  if (hi != null) return agTable.get(hi)!;
+  return AG_DEFAULT;
 }
 
-/** Gain för en volym: lärt värde → interpolerade lärda grannar → tvåpunkts-prior. */
-function learnedGainFor(v: number): number | null {
-  const e = lgTable.get(v);
-  if (e && e.ref > 1e-6) return gainFromRef(e.ref);
-  const ks = [...lgTable.keys()].sort((a, b) => a - b);
-  const lo = ks.filter(k => k <= v).pop();
-  const hi = ks.find(k => k >= v);
-  if (lo != null && hi != null && lo !== hi) {
-    const rl = lgTable.get(lo)!.ref, rh = lgTable.get(hi)!.ref, t = (v - lo) / (hi - lo);
-    const r = Math.exp(Math.log(rl) + t * (Math.log(rh) - Math.log(rl)));
-    if (!(r > 1e-6)) return null;
-    return gainFromRef(r);
-  }
-  return null;   // olärt → cold start (tvåpunkts-prior)
-}
-
-/** Lås upp en volym (eller alla) → lär om från prior. För rums-/uppställningsändring. */
-export function relearnGain(vol?: number): void {
-  if (vol == null) { lgTable.clear(); lgWinHist.clear(); }
-  else { lgTable.delete(vol); lgWinHist.delete(vol); }
-  lgRing.length = 0;
-  lgRingVol = null;
-  saveMicState();
-  refreshAutoGain();
-}
-
-export function getLearnedGainState(): {
-  enabled: boolean;
-  target: number;
-  lockAfterMs: number;
-  entries: Array<{ vol: number; ref: number; gain: number; learnMs: number; locked: boolean }>;
-} {
-  return {
-    enabled: lgEnabled,
-    target: lgTarget,
-    lockAfterMs: lgLockAfterMs,
-    entries: [...lgTable.entries()].sort((a, b) => a[0] - b[0]).map(([vol, e]) => ({
-      vol, ref: e.ref, gain: gainFromRef(e.ref), learnMs: Math.round(e.learnMs), locked: e.locked,
-    })),
-  };
-}
-
-
-function recomputeAutoGain(sonosVolume: number): void {
-  // Volym 0 = mutad/ingen uppspelning, INTE "svag signal som behöver mer gain".
-  // Tidigare AUTO_GAIN_MAX (300×) här → rumsbrus pinnade ljuset på 100 % i tyst rum.
-  // Ren fallthrough duger inte: kurvan extrapolerar (vol 0 → ~28×). Att behålla
-  // föregående gain är rätt i båda fallen: äkta mute → tystnadsgolvet tar ljuset
-  // till idle ändå; falsk 0:a från pollning → ändringen blir osynlig. `!(v > 0)`
-  // fångar även NaN.
-  if (!(sonosVolume > 0)) return;
-  if (lgEnabled) {
-    const g = learnedGainFor(sonosVolume);
-    if (g != null) { micGainAuto = g; updateEffectiveGain(); return; }
-  }
-  micGainAuto = interpolateGain(sonosVolume);
+function setAutoGain(g: number): void {
+  if (!Number.isFinite(g) || lastSonosVol == null) return;
+  micGainAuto = Math.max(AUTO_GAIN_MIN, Math.min(AUTO_GAIN_MAX, g));
+  agTable.set(lastSonosVol, micGainAuto);
   updateEffectiveGain();
+  scheduleAgSave();
 }
 
-/** Kör periodiskt (1 Hz) så micGainAuto följer det långsamt förfinade ref:et. */
-export function refreshAutoGain(): void {
-  if (lastSonosVol != null) recomputeAutoGain(lastSonosVol);
+/** Per bandram från emitBands: rms = analysatorns ingångsnivå (utan gain). */
+function autoGainFrame(rms: number): void {
+  const now = performance.now();
+  if (!agLearnAllowed || !(lastSonosVol != null && lastSonosVol > 0) || _junkSince > 0 || _contentFreezeStreak > 0
+      || now - agVolChangedAt < AG_SETTLE_MS || !(rms > 0)) {
+    agClipRun = 0; agClipMaxRms = 0; agUpAt = now;
+    return;
+  }
+  if (rms * micGainAuto > 1) {
+    agClipRun++;
+    if (rms > agClipMaxRms) agClipMaxRms = rms;
+    if (agClipRun >= AG_CLIP_FRAMES) {
+      const was = micGainAuto;
+      setAutoGain(1 / agClipMaxRms);
+      dlog(`[ALSA] Autogain vol=${lastSonosVol}: klipp → ${was.toFixed(2)}x → ${micGainAuto.toFixed(2)}x`);
+      agClipRun = 0; agClipMaxRms = 0;
+    }
+    agUpAt = now;
+    return;
+  }
+  agClipRun = 0; agClipMaxRms = 0;
+  if (rms < AG_SILENCE_RMS) { agUpAt = now; return; }
+  const dt = now - agUpAt;
+  if (dt >= 1000) {
+    agUpAt = now;
+    setAutoGain(micGainAuto * Math.pow(10, (AG_UP_DB_PER_MIN * dt / 60000) / 20));
+  }
 }
 
 export function setAutoGainFromVolume(sonosVolume: number): void {
+  // Volym 0 = mutad / falsk 0:a från pollning → behåll gainen (tystnadsgolvet tar ljuset till idle ändå).
+  if (!(sonosVolume > 0)) return;
+  if (sonosVolume !== lastSonosVol) agVolChangedAt = performance.now();
   lastSonosVol = sonosVolume;
-  recomputeAutoGain(sonosVolume);
-  dlog(`[ALSA] Gain-kurva: vol=${sonosVolume} → gain=${micGainAuto.toFixed(2)}x`);
+  micGainAuto = gainForVolume(sonosVolume);
+  updateEffectiveGain();
 }
 
-
 // Restore persisted state vid modulinit. Körs efter att alla let:s deklarerats.
-// Krasch/restart mitt i låt → samma gain/cal som innan.
 (function restoreMicState() {
-  const s = loadMicState();
-  if (!s) { dlog('[ALSA] No persisted mic-state found, using defaults'); return; }
-  // A3: typeof NaN === 'number' → NaN slank igenom förr. Kräv finita värden.
-  if (Number.isFinite(s.micGainBase)) micGainBase = Math.max(0.1, Math.min(AUTO_GAIN_MAX, s.micGainBase as number));
-  const p1 = sanitizeCalPoint(s.calPoint1 ?? null);
-  const p2 = sanitizeCalPoint(s.calPoint2 ?? null);
-  if (p1) calPoint1 = p1;
-  if (p2) calPoint2 = p2;
-  if (s.learnedGain) {
-    for (const [k, e] of Object.entries(s.learnedGain)) {
-      const vol = Number(k);
-      if (!Number.isFinite(vol) || vol <= 0 || !e || !Number.isFinite(e.ref) || !(e.ref > 0)) continue;
-      lgTable.set(vol, {
-        ref: e.ref,
-        sum: Number.isFinite(e.sum) ? e.sum : e.ref,
-        count: Number.isFinite(e.count) && e.count > 0 ? e.count : 1,
-        learnMs: Number.isFinite(e.learnMs) ? e.learnMs : 0,
-        locked: e.locked === true,
-      });
-    }
-  } else if (s.learnedGainRefs) {
-    // Migrera gammalt format (volym→number): gamla värdet blir seed, aggregatet
-    // byggs om rent och mognar till lås.
-    for (const [k, v] of Object.entries(s.learnedGainRefs)) {
-      const vol = Number(k);
-      if (Number.isFinite(vol) && vol > 0 && Number.isFinite(v) && (v as number) > 0) {
-        lgTable.set(vol, { ref: v as number, sum: v as number, count: 1, learnMs: 0, locked: false });
-      }
-    }
-  }
-  if (lgTable.size > 0) {
-    const locked = [...lgTable.values()].filter(e => e.locked).length;
-    dlog(`[ALSA] Restored ${lgTable.size} lärda gain-punkter (${locked} låsta)`);
-  }
-
-  micGainAuto = calPoint1 && calPoint2 ? interpolateGain(calPoint1.vol) : micGainBase;
-
-  updateEffectiveGain();
-  dlog(`[ALSA] Restored mic-state: gain=${micGainAuto.toFixed(1)}x cal=${calPoint1 && calPoint2 ? 'yes' : 'no'}`);
+  const st = loadMicState();
+  if (!st) { dlog('[ALSA] No persisted mic-state found, using defaults'); return; }
+  const put = (k: string, g: number) => {
+    const vol = Number(k);
+    if (Number.isFinite(vol) && vol > 0 && Number.isFinite(g) && g > 0) agTable.set(vol, Math.max(AUTO_GAIN_MIN, Math.min(AUTO_GAIN_MAX, g)));
+  };
+  if (st.autoGain) for (const [k, g] of Object.entries(st.autoGain)) put(k, g);
+  else if (st.learnedGain) for (const [k, e] of Object.entries(st.learnedGain)) put(k, 0.6 / (e?.ref ?? NaN));   // gamla tabellen = startvärden
+  dlog(`[ALSA] Autogain: ${agTable.size} volymer laddade`);
 })();
 
 
@@ -1333,8 +1082,6 @@ function onAudioData(buf: Buffer): void {
   const mask = RING_MASK;
   // Debug-peak (pre-gain) — nivå-hälsan mäts på bandenergin i emitBands().
   let prePeak = 0;
-  // Kalibrering: samma rawPre²-summa som ljus-tappen → commit från den.
-  const calOn = micCalActive;
   // LJUS-TAPP: block-RMS på rå signal (gain appliceras efteråt → linjärt).
   let lightSumLocal = 0;
   // SKRÄPKANALEN (12-13): höger I2S-kanal är oanvänd och exakt 0 när styrenheten är frisk.
@@ -1412,7 +1159,6 @@ function onAudioData(buf: Buffer): void {
     const dt = frameCount / SAMPLE_RATE;
     const a = 1 - Math.exp(-dt / 0.13);
     _mn.lightRawRms = _mn.lightRawRms === 0 ? blockRms : _mn.lightRawRms + (blockRms - _mn.lightRawRms) * a;
-    _mn.blockRms = blockRms; _mn.blockSec = dt; learnGainSample();   // FIX 4: lärd volym→gain (gate:ad, långsam); talen via _mn (ingen box per anrop)
     if (_fine) {
       // Energisumma, inte RMS-medel: en RMS av RMS:er viktar korta block fel.
       _fineSum += blockRms * blockRms * frameCount;
@@ -1462,11 +1208,6 @@ function onAudioData(buf: Buffer): void {
 
 
 
-  if (calOn && micCalActive) {
-    micCalSumSq += lightSumLocal;
-    micCalCount += frameCount;
-    if (performance.now() - micCalStartAt >= micCalDurationMs) finishMicCalibration();
-  }
 
 
 

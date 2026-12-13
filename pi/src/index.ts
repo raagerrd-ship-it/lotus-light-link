@@ -206,19 +206,14 @@ function applySonosStateToEngine(state: {
     engineInstance.setTvMode(false);
   }
 
-  // FIX 4: lärd volym→gain lär BARA när musik spelar och inte i TV-läge
-  // (icke-normaliserat TV-ljud skulle korrumpera per-volym-inlärningen).
+  // Autogainen lär BARA när musik spelar och inte i TV-läge (icke-normaliserat TV-ljud).
   const isPlaying = state.playbackState.includes('PLAYING');
   alsaMic?.setGainLearnGate?.(isPlaying, state.isTvMode);
   alsaMic?.setMicPlaybackGate?.(isPlaying);
 
   if (state.volume != null) {
     engineInstance.setVolume(state.volume);
-    // Gain-kurvan är alltid aktiv (2026-08-23) — inget auto-läge att slå på.
-    // 2026-07-22: aktivera auto-gain automatiskt första gången vi ser
-    // en Sonos-volym — annars måste user gå in i UI:t på fresh install.
-    // Respekterar explicit user-override: har användaren stängt av auto-gain
-    // via PUT /api/auto-gain {enabled:false} slår den aldrig på sig själv igen.
+    // Autogain per Sonos-volym (12-13).
     alsaMic?.setAutoGainFromVolume(state.volume);
   }
 
@@ -646,9 +641,6 @@ async function main() {
     });
   }
 
-  // FIX 4: lärd volym→gain förfinas långsamt (~minuter) → följ den även utan
-  // volymbyte. Ändringstakten är omärkbar inom en låt.
-  everySeconds(1, () => { alsaMic?.refreshAutoGain?.(); });
 
   // ── BLE-down-larm (FIX 8): när BLE tappas under MOTOR_ON fryser ljus-pipelinen
   // tyst — micen är frisk så ingen befintlig watchdog ser det. Larma EN gång per

@@ -12,7 +12,6 @@ import {
   getSlotLeaseMs, setSlotLeaseMs,
   getAllSubsystemStates, getSubsystemState, getSubsystemTransitions, type SubsystemId,
 } from './ble/index.js';
-import type { GainCalPoint } from './alsaMic.js';
 import { FRAME_MS } from './alsaMic.js';
 import type { PiLightEngine } from './piEngine.js';
 import { loadTvCalibration, TV_CAL_DEFAULTS } from './piEngine.js';
@@ -826,7 +825,7 @@ export function startConfigServer(port = 3050): void {
         nextArtist: sonos?.nextArtistName ?? null,
         playbackState: sonos?.playbackState ?? null,
         queue: queueLen,
-        learnedGain: (getMic() as any)?.getLearnedGainState?.()?.entries ?? null,
+        autoGain: (getMic() as any)?.getAutoGainTable?.() ?? null,
 
       },
       engine: engine
@@ -1298,95 +1297,16 @@ export function startConfigServer(port = 3050): void {
 
 
 
-  // --- Mic gain (software) ---
-  app.get('/api/mic-gain', (_req, res) => {
-    const mic = getMic();
-    res.json({ gain: mic ? mic.getMicGain() : 15 });
-  });
-
-  app.put('/api/mic-gain', (req, res) => {
-    const mic = requireMic(res);
-    if (!mic) return;
-    const { gain } = req.body;
-    if (typeof gain === 'number' && gain >= 0.1 && gain <= 300) {
-      mic.setMicGain(gain);   // A2: persisteras av mic-setter (mic-state.json)
-      res.json({ ok: true, gain });
-    } else {
-      res.status(400).json({ error: 'gain must be 0.1-300' });
-    }
-   });
-
    // --- Auto-gain toggle ---
+   // Autogain (12-13): ingen ratt — gainen sänks vid klipp och kryper upp mycket sakta, per Sonos-volym.
    app.get('/api/auto-gain', (_req, res) => {
      const mic = getMic();
      res.json({
-       enabled: mic ? mic.isAutoGainEnabled() : false,
-       multiplier: mic ? mic.getAutoGainMultiplier() : 1,
-      effective: mic ? mic.getEffectiveGain() : 15,
-      health: mic ? mic.getMicHealth() : null,
-
+       effective: mic ? mic.getEffectiveGain() : null,
+       health: mic ? mic.getMicHealth() : null,
+       table: mic ? mic.getAutoGainTable() : [],
      });
    });
-   // --- Gain calibration (two-point) ---
-   app.get('/api/gain-calibration', (_req, res) => {
-     const mic = getMic();
-     const points = mic ? mic.getGainCalPoints() : { point1: null, point2: null };
-     res.json(points);
-   });
-
-    app.put('/api/gain-calibration', (req, res) => {
-      const mic = requireMic(res);
-      if (!mic) return;
-      // Partiell PUT: saknade/null-punkter nollar INTE kurvan (Spara-buggen som
-      // gav gain=1). Endast punkter med giltig gain skriver över.
-      const valid = (p: any) => p && typeof p.vol === 'number' && typeof p.gain === 'number' && p.gain > 0;
-      const cur = mic.getGainCalPoints();
-      const point1 = valid(req.body?.point1) ? req.body.point1 : cur.point1;
-      const point2 = valid(req.body?.point2) ? req.body.point2 : cur.point2;
-      mic.setGainCalPoints(point1 ?? null, point2 ?? null);  // A2: persisteras i mic-state.json
-      res.json({ ok: true, ...mic.getGainCalPoints() });
-    });
-
-
-    app.delete('/api/gain-calibration', (_req, res) => {
-      const mic = getMic();
-      mic?.setGainCalPoints(null, null);   // A2: persisteras i mic-state.json
-      res.json({ ok: true });
-    });
-
-    // --- Mic-gain kalibrering (15s auto-mät → sätter base gain så RMS ≈ target) ---
-    app.get('/api/mic-gain-calibration', (_req, res) => {
-      const mic = getMic() as any;
-      if (!mic?.getMicGainCalibrationStatus) return res.json({ available: false });
-      res.json({ available: true, ...mic.getMicGainCalibrationStatus() });
-    });
-    app.post('/api/mic-gain-calibration/start', (req, res) => {
-      const mic = requireMic(res) as any;
-      if (!mic) return;
-      if (!mic.startMicGainCalibration) return res.status(501).json({ error: 'not supported' });
-      const { durationMs, targetRms } = req.body || {};
-      const started = mic.startMicGainCalibration({ durationMs, targetRms });
-      res.json({ ok: true, ...started });
-    });
-
-    // --- FIX 4b: lärd gain per volym (lär → LÅS → sparat) ---
-    app.get('/api/learned-gain', (_req, res) => {
-      const mic = getMic() as any;
-      if (!mic?.getLearnedGainState) return res.json({ available: false });
-      res.json({ available: true, ...mic.getLearnedGainState() });
-    });
-    app.post('/api/learned-gain/relearn', (req, res) => {
-      const mic = requireMic(res) as any;
-      if (!mic) return;
-      if (!mic.relearnGain) return res.status(501).json({ error: 'not supported' });
-      const vol = Number(req.body?.vol);
-      mic.relearnGain(Number.isFinite(vol) && vol > 0 ? vol : undefined);
-      res.json({ ok: true, ...mic.getLearnedGainState() });
-    });
-
-
-
-
    // --- Dimming gamma ---
   app.get('/api/dimming-gamma', (_req, res) => {
     res.json({ gamma: getDimmingGamma() });
@@ -1595,10 +1515,7 @@ export function startConfigServer(port = 3050): void {
         transientGain: cal.transientGain,
       },
       micGain: {
-        base: mic ? mic.getMicGain() : 15,
-        autoGainEnabled: true,
-        autoMultiplier: mic ? mic.getAutoGainMultiplier() : 1,
-        effective: mic ? mic.getEffectiveGain() : 15,
+        effective: mic ? mic.getEffectiveGain() : null,
         health: mic ? mic.getMicHealth() : null,
       },
 
