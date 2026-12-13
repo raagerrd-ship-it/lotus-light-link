@@ -258,6 +258,13 @@ export function getMicStableContentFrozenMs(): number {
   return _mn.stableRmsSince > 0 ? Math.round(performance.now() - _mn.stableRmsSince) : 0;
 }
 
+const JUNK_RMS_MIN = 0.001;   // −60 dBFS i den oanvända högerkanalen
+let _junkSince = 0;
+/** Ms som den oanvända högerkanalen burit skräp i följd (0 = frisk). */
+export function getMicJunkChannelMs(): number {
+  return _junkSince > 0 ? Math.round(performance.now() - _junkSince) : 0;
+}
+
 /** Ms som mic-buffertens innehåll varit byte-identiskt (0 = ej fruset). */
 export function getMicContentFrozenMs(): number {
   return _contentFreezeStreak > 0 ? Math.round(performance.now() - _contentFreezeAt) : 0;
@@ -1311,7 +1318,7 @@ function onAudioData(buf: Buffer): void {
     dlog(`[ALSA] audio cb count=${_audioCbCount}, totalBytes=${_mn.audioCbBytes}, analyserHops=${analyserHopCount}`);
   }
   // Stereo interleaved → ta bara vänster kanal.
-  // INMP441 har ett mic-element; L/R är samma signal duplicerad eller R tyst.
+  // INMP441 har ett mic-element; R är tyst (exakt 0) — används av skräpkanal-detektorn nedan.
   // Hi-shelf (single-pole) inlinad i loop:en — sparar en function call per sample.
   // RINGEN ÄR O-GAINAD (2026-08-24): användarens gain appliceras inte här längre.
   // Analys-tappen skalas ENBART av analysatorns AGC; ljus-tappen med micGain på
@@ -1330,6 +1337,8 @@ function onAudioData(buf: Buffer): void {
   const calOn = micCalActive;
   // LJUS-TAPP: block-RMS på rå signal (gain appliceras efteråt → linjärt).
   let lightSumLocal = 0;
+  // SKRÄPKANALEN (12-13): höger I2S-kanal är oanvänd och exakt 0 när styrenheten är frisk.
+  let junkSum = 0;
   let frameCount = 0;
   // INSPELAREN (egen modul): rasamplen samlas i ett block och lamnas efter loopen - ingen kostnad utan inspelare.
   const rec = _recorder;
@@ -1348,6 +1357,7 @@ function onAudioData(buf: Buffer): void {
     const INV_S32 = 1 / 2147483648;
     for (let i = 0; i < frameCount; i++) {
       const rawPre = samples[i << 1] * INV_S32;
+      const rj = samples[(i << 1) + 1] * INV_S32; junkSum += rj * rj;
       lightSumLocal += rawPre * rawPre;
       if (rec) recBuf[i] = rawPre;
       if (acrCaptureActive && acrLen < ACR_MAX_SAMPLES && ++acrDecimCount >= ACR_DECIM) {
@@ -1370,6 +1380,7 @@ function onAudioData(buf: Buffer): void {
     const INV_S16 = 1 / 32768;
     for (let i = 0; i < frameCount; i++) {
       const rawPre = samples[i << 1] * INV_S16;
+      const rj = samples[(i << 1) + 1] * INV_S16; junkSum += rj * rj;
       lightSumLocal += rawPre * rawPre;
       if (rec) recBuf[i] = rawPre;
       if (acrCaptureActive && acrLen < ACR_MAX_SAMPLES && ++acrDecimCount >= ACR_DECIM) {
@@ -1424,6 +1435,14 @@ function onAudioData(buf: Buffer): void {
     }
   }
 
+
+  // Skräpkanal-detektor (12-13): I2S-strömmen i trasigt läge gav skräpbitar i BÅDA kanalerna (vänster −19 dBFS brus
+  // under 300 Hz i tyst rum, höger −26 dBFS, toppar 1,0); frisk är höger exakt 0. Frysvakten såg det inte (signalen rör sig),
+  // motoromstart hjälpte inte, omstart av Pi:n gjorde. Höger över −60 dBFS = skräp.
+  if (frameCount > 0) {
+    if (junkSum > JUNK_RMS_MIN * JUNK_RMS_MIN * frameCount) { if (_junkSince === 0) _junkSince = performance.now(); }
+    else _junkSince = 0;
+  }
 
   // Innehålls-frys-detektor: en wedged I2S-DMA matar IDENTISKA bytes varje callback.
   // lightSumLocal är en deterministisk summa av blocket → byte-identiskt block ⇒
@@ -1597,6 +1616,7 @@ export function stopMic(): void {
   _lastFrameCount = -1;
   _contentFreezeStreak = 0;
   _contentFreezeAt = 0;
+  _junkSince = 0;
   _mn.stableRmsSince = 0;
   _mn.stableRmsValue = 0;
   latestBands.flux = 0;

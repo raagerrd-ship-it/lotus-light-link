@@ -826,6 +826,8 @@ async function main() {
             const frozenMs = alsaMic?.getMicContentFrozenMs?.() ?? 0;
             const stableFrozenMs = alsaMic?.getMicStableContentFrozenMs?.() ?? 0;
             const hardFreezeMs = frozenMs >= CONTENT_FREEZE_MS ? frozenMs : 0;
+            const junkMsRaw = alsaMic?.getMicJunkChannelMs?.() ?? 0;
+            const junkMs = junkMsRaw >= CONTENT_FREEZE_MS ? junkMsRaw : 0;   // skräpkanal (12-13): höger ≠ 0 i 4 s
 
             // Andra villkoret: flera av nattens frysningar hade micContentFrozenMs=0
             // medan micen var helt död — wdb låste sig på ett värde som varierade i
@@ -845,6 +847,7 @@ async function main() {
 
             const freezeMs = Math.max(
               hardFreezeMs,
+              junkMs,
               stableFrozenMs >= STABLE_CONTENT_FREEZE_MS ? stableFrozenMs : 0,
               wdbStuckMs,
             );
@@ -866,7 +869,7 @@ async function main() {
             }
             healthySince = 0;
             contentSteps++;
-            const kind = hardFreezeMs > 0 ? 'byte-identisk' : (wdbStuckMs > 0 ? 'wdb-låst' : 'nästan-konstant RMS');
+            const kind = hardFreezeMs > 0 ? 'byte-identisk' : junkMs > 0 ? 'skräpkanal' : (wdbStuckMs > 0 ? 'wdb-låst' : 'nästan-konstant RMS');
             console.warn(`[Content-Freeze] mic-innehåll fruset ${freezeMs}ms (${kind}) — steg ${contentSteps}`);
             if (contentSteps === 1) {
               alsaMic?.restartCapture?.('content-freeze');       // steg 1: reopen ALSA (rör ej BLE)
@@ -879,7 +882,7 @@ async function main() {
             }
           } catch { /* watchdog must never crash */ }
         });
-        console.log('[Boot] Content-Freeze-Watchdog active (byte-identisk buffert, nästan-konstant RMS, wdb-låst 20s med tick+audio-liveness)');
+        console.log('[Boot] Content-Freeze-Watchdog active (byte-identisk buffert, skräpkanal 4s, nästan-konstant RMS, wdb-låst 20s med tick+audio-liveness)');
       }
 
     } catch (e: any) {
