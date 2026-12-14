@@ -93,12 +93,8 @@ const WRITE_PENDING_TIMEOUT_MS = 150;
 // skickar fler ACL-paket än så utan att vänta på Number_Of_Completed_Packets
 // börjar kärnan tappa paket och logga warnings ("hci_send_acl ... no slot").
 // Vi låser oss en marginal under taket (6) för att alltid lämna headroom.
-// Override via env BLE_ACL_MAX_OUTSTANDING=N (1–7) för tuning utan rebuild.
-const ACL_MAX_OUTSTANDING = (() => {
-  const raw = parseInt(process.env.BLE_ACL_MAX_OUTSTANDING ?? '', 10);
-  if (Number.isFinite(raw) && raw >= 1 && raw <= 7) return raw;
-  return 6;
-})();
+// (Forr 6 med env-override; se konstanten.)
+const ACL_MAX_OUTSTANDING = 2;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan BLE_ACL_MAX_OUTSTANDING ar borta). Tak 2 = kon ar 0 efter varje kvitto (btmon 09-21: tak 6 gav 8 % paket 45-133 ms gamla, tak 3 ett kvitto sent for varje paket).
 
 type QueuedFrame = { r: number; g: number; b: number; brightness: number };
 let queuedFrame: QueuedFrame | null = null;

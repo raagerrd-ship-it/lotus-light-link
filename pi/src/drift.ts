@@ -15,7 +15,7 @@ const GC_FN: (() => void) | null = typeof (globalThis as any).gc === 'function' 
  *  om gamla minnet nått <andel> av gränsen (levande efter senaste storstädning x tillväxtfaktorn ur nodens egna flaggor), högst en per
  *  60 s. En tvingad GC är en stopp-städning utan inkrementell märkning (~100 ms på Zero 2 W, 09-30) - därför bara när den annars snart
  *  hade kommit mitt i musiken. 0 = av. Loggas '[gc] låtbyte: ...'. */
-const GC_TRACK_FRAC = Number(process.env.LOTUS_GC_TRACK ?? 0);
+const GC_TRACK_FRAC = 0.6;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan LOTUS_GC_TRACK ar borta). 0,35 var matlaget 10-18.
 const HEAP_GROW = (() => { const a = process.execArgv.find((x) => x.startsWith('--heap-growing-percent=')); return a ? 1 + Number(a.split('=')[1]) / 100 : 1.4; })();
 function oldUsedBytes(): number {   // allt utom unga generationen (det är den som fylls mot gränsen)
   let n = getHeapStatistics().used_heap_size;

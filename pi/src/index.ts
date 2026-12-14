@@ -25,8 +25,8 @@ logDebugBanner();
  *  for 30 s-tempofangsten tas en lang snutt fran 5 s in i laten for hogst LOTUS_SECTION_CAPTURE_MAX latar (40). PC:n kor
  *  all-in-one pa hela snutten -> sektionsetiketter som facit for analysatorns realtidssektioner (frame.section). Byter laten
  *  mitt i behalls snutten och events.truncatedAtMs sager var PC:n ska klippa. Raknaren ligger i DATA_DIR/section-captures.json. */
-const SECTION_CAPTURE_S = Math.min(150, Number(process.env.LOTUS_SECTION_CAPTURE_S) || 0);
-const SECTION_CAPTURE_MAX = Number(process.env.LOTUS_SECTION_CAPTURE_MAX) || 40;
+const SECTION_CAPTURE_S: number = 0;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan LOTUS_SECTION_CAPTURE_S ar borta). 0 = langfangsten av sedan 09-22; satt 150 har om sektionsfacit behover fler latar.
+const SECTION_CAPTURE_MAX = 200;
 const bootCrash = (tag: string) => (e: unknown) => {
   console.error(`[Fatal/boot:${tag}]`, e);
   process.exit(1);

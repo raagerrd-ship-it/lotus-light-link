@@ -23,7 +23,7 @@ import { getAttachedHandle } from './controllerDrain.js';
 const HCI_EVENT_PKT = 0x04;
 const EVT_NUMBER_OF_COMPLETED_PACKETS = 0x13;
 
-const UNITS = Math.max(6, Math.min(3200, Number(process.env.LOTUS_BLE_INTERVAL_UNITS) || 12));
+const UNITS = 14;   // samma startvarde som forceConnInterval.ts (flaggan LOTUS_BLE_INTERVAL_UNITS ar borta 2026-12-14)
 /** Nominell period ur konfigurerat intervall — startvärde och reserv när inga kvitton kommit. */
 export const NOMINAL_PERIOD_MS = UNITS * 1.25;
 

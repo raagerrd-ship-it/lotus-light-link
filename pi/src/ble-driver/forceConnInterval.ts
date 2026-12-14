@@ -130,8 +130,8 @@ const REASSERT_MS = 25_000;
  * central oppnar anda varje handelse. Den frigor darfor lite pa Pi:ns radio;
  * det ar INTERVALLET som gor det. Latency finns med for att kunna utesluta den.
  */
-let _connIntervalUnits = Math.max(6, Math.min(3200, Number(process.env.LOTUS_BLE_INTERVAL_UNITS) || 12));
-/** Startvarde ur env (12 = 15 ms). Runtime: setConnIntervalUnits(). */
+let _connIntervalUnits = 14;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan LOTUS_BLE_INTERVAL_UNITS ar borta). 14 = 17,5 ms; 13 gav styrenhetsstopp (09-18).
+/** Startvarde (14 = 17,5 ms). Runtime: setConnIntervalUnits(). */
 export const CONN_INTERVAL_UNITS = _connIntervalUnits;
 export function getConnIntervalUnits(): number { return _connIntervalUnits; }
 /**

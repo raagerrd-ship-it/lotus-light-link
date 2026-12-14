@@ -153,7 +153,7 @@ const RING_MASK = RING_SIZE - 1;
 // (46,9 Hz), 9 -> 24,0 (41,7 Hz). Env for kedje-svepet 2026-09-18 (farre paket/s till remsan,
 // intervallet matas live mot varje period). Byts ALLTID med omstart: FRAME_MS och onset-
 // konstanterna harleds harifran vid load. Leasen (tick-ms) ska ligga strax UNDER perioden.
-const BAND_EVERY_HOPS = Math.max(3, Math.min(20, Number(process.env.LOTUS_BAND_EVERY_HOPS) || 7));
+const BAND_EVERY_HOPS = 3;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan LOTUS_BAND_EVERY_HOPS ar borta). 3 = 8 ms, farskt underlag at tick-synken (tickSynk.ts).
 let bandHopCounter = 0;
 
 // ── BandResult ur analysatorns oktavband ──
