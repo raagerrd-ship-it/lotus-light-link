@@ -272,7 +272,7 @@ export function onFluxReady(cb: (() => void) | null): void {
 const ANALYSER_HOP = 128;
 
 /**
- * LOTUS_FFT_EVERY (heltal 1-4, default 1): kor analysatorn (512-FFT, var 3:e
+ * FFT_EVERY (konstant 1 sedan 2026-12-14; forr provratten LOTUS_FFT_EVERY 1-4, provet med 2 blev aldrig matt): kor analysatorn (512-FFT, var 3:e
  * anrop 2048-FFT, onset/kick/tempo) bara var N:e 128-hop. A/B 2026-09-18 av
  * fragan "racker 5,33 ms stampelupplosning nar ljuspaketet ar 18,67 ms?".
  *
@@ -291,12 +291,7 @@ const ANALYSER_HOP = 128;
  * klockan (satts VARJE 128-hop), landmarkenas tidsbas och band-cadencen rors
  * inte. Tak 4 = fftSize/128: fonstret far inte glida langre an sig sjalvt.
  */
-const FFT_EVERY = (() => {
-  const raw = process.env.LOTUS_FFT_EVERY;
-  const n = raw === undefined ? 1 : Math.floor(Number(raw));
-  return Number.isFinite(n) && n >= 1 && n <= 4 ? n : 1;
-})();
-if (FFT_EVERY !== 1) console.log(`[ALSA] LOTUS_FFT_EVERY=${FFT_EVERY}: analysator-hop ${ANALYSER_HOP * FFT_EVERY} (${(SAMPLE_RATE / (ANALYSER_HOP * FFT_EVERY)).toFixed(1)} Hz), paketperiod oforandrad`);
+const FFT_EVERY = 1;
 
 /**
  * Sann dirigent-takt: emitBands fyras var BAND_EVERY_HOPS:te analysator-hop.

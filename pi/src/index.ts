@@ -316,12 +316,12 @@ async function ensureEngineInstance(): Promise<void> {
     // pa forst nar den ar matt pa den har hardvaran.
     // Landmarken behovs BARA for latlaset ("Anvand inspelning"). Med togglen av
     // ar vagen rent slöseri (~6 hashramar/s + rostning for ett las ingen laser).
-    // Foljer darfor togglen (aven live, se PUT /api/calibration); env tvingar pa.
+    // Foljer darfor togglen (aven live, se PUT /api/calibration). Flaggan LOTUS_FP ar borta 2026-12-14.
     let _useRec = false;
     try { _useRec = !!JSON.parse(getItem('light-calibration') || '{}').useRecording; } catch { /* ingen kal an */ }
-    if (process.env.LOTUS_FP === '1' || _useRec) {
+    if (_useRec) {
       engineInstance.enableLandmarks(true);
-      console.log(`[fingerprint] landmarkesvagen PA (${process.env.LOTUS_FP === '1' ? 'LOTUS_FP' : 'useRecording'})`);
+      console.log('[fingerprint] landmarkesvagen PA (useRecording)');
     } else {
       console.log('[fingerprint] landmarkesvagen AV (useRecording av)');
     }
