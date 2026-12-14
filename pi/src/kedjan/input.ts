@@ -42,6 +42,8 @@ export interface LotusInfo {
   showTvatt: () => number;
   /** Klapp-läget: blixt på (onset inom 150 ms). */
   klappPa: boolean;
+  /** Sonos-volymen (0 = okänd). */
+  sonosVol: number;
 }
 
 export class LotusInput implements InputBlock<LotusInfo> {
