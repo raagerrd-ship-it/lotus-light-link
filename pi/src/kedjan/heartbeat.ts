@@ -23,7 +23,7 @@
  * PULSEN (SNABB, se AndningPuls): en funktion av tiden ur analysatorns klocka plus effektens lead och form. Den ger stigtiden och
  * leaden till hjärtslagets klockslag, och statusens puls och fas.
  */
-import { ceilingFrom, pulseSplit, pulseEnvelope, pulseAmpFor, PULSE_NOMINAL, type PulseSplitOut, type PulseShapeParams } from '../heartbeat/heartbeat.js';
+import { ceilingFrom, pulseSplit, pulseEnvelope, pulseAmpFor, PULSE_NOMINAL, type PulseSplitOut, type PulseShapeParams } from './puls.js';
 import type { HeartbeatBlock } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { DirigentVal } from './dirigent.js';
@@ -391,7 +391,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
         }
       }
     }
-    // TAKET (heartbeat/heartbeat.ts ceilingFrom): nivåform × uppbyggnad, ettan lyfter. Ingen sektionsdynamik (11-30).
+    // TAKET (kedjan/puls.ts ceilingFrom): nivåform × uppbyggnad, ettan lyfter. Ingen sektionsdynamik (11-30).
     const ceil = ceilingFrom(shapeUse, bu, cal.buildUpGain ?? 0, one, cal.barAccentLift ?? 0.30, 0, 0, 1);
 
     // DROPS UR MINNET: fyras DROP_PRE_MS före sin tidpunkt. Index går bara framåt; hoppar positionen bakåt (seek) söks det om.

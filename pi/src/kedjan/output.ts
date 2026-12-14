@@ -21,7 +21,7 @@
 import { sendToBLE, type WriteResult } from '../ble-driver/protocol.js';
 import { bleStats } from '../ble-driver/state.js';
 import { getDimmingGamma } from '../ble-driver/protocol.js';
-import { toNormalized } from '../heartbeat/heartbeat.js';
+import { toNormalized } from './puls.js';
 import type { TickConstants } from '../installningar.js';
 import type { OutputBlock } from './motor.js';
 import type { LotusInfo } from './input.js';

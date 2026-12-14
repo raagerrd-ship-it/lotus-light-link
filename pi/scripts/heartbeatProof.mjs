@@ -1,7 +1,7 @@
-// BEVIS: heartbeat/heartbeat.ts ar en VERBATIM utbrytning ur piEngine steg 6 (2026-09-23). Referensfunktionerna har ar
+// BEVIS: kedjan/puls.ts (fore 12-14: heartbeat/heartbeat.ts) ar en VERBATIM utbrytning ur piEngine steg 6 (2026-09-23). Referensfunktionerna har ar
 // ordagranna kopior av den gamla inline-koden; modulen ska ge bit-identiska tal pa 200 000 slumpade indata + en simulerad
 // pulsring. Kor: node pi/scripts/heartbeatProof.mjs   (efter npx tsc)
-import { pulseEnvelope, pulseAmpFor, PulseTrack, pulseSplit, trustRaw, trustSmooth, ceilingFrom, composeEnergy, toNormalized } from '../dist/heartbeat/heartbeat.js';
+import { pulseEnvelope, pulseAmpFor, PulseTrack, pulseSplit, trustRaw, trustSmooth, ceilingFrom, composeEnergy, toNormalized } from '../dist/kedjan/puls.js';
 
 // ── referens (gamla piEngine-koden, ordagrant) ──
 function refPpEnv(dt, amp, cal, pulseIntervalMs, shapeRel) {
