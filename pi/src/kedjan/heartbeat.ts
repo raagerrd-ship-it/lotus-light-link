@@ -148,7 +148,10 @@ export const TYST_EFTER_MS = 1000;
  *  under. Vid trog 1 är hörbarheten × (1 − pulsMinus): klockans slag och ljudets lyft blir hälften så höga, ljuset ligger lugnare
  *  kring vilan. Fallet rörs inte (kärnans minFall 1,4 är redan golvet i lugn kväll), stigningen och leaden inte heller: toppen landar
  *  där den alltid gjort. TV-läget rörs inte. */
-export const TROG_VOLYM = { fran: 15, full: 5, pulsMinus: 0.5 };
+export const TROG_VOLYM = { fran: 15, full: 5, pulsMinus: 0.5, hystPct: 6 };
+
+/** Takten räknas som säker efter ms i följd låst med tempot inom andel (12-14). */
+export const TAKT_SAKER = { ms: 2000, andel: 0.05 };
 
 export const STAMNING = {
   takMs: 400, toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
@@ -231,6 +234,8 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _pbEnergy: number[] | null = null;   // 0..255, 100 ms-raster
   private _pbRef = 0;                          // låtens 95-percentil
 
+  private _taktSedan = NaN;    // när takten blev låst med nuvarande tempo (NaN = olåst)
+  private _taktBpm = 0;
   private _underSedan = NaN;   // när nivån gick under tystnadsgrinden (NaN = över)
   constructor(private readonly periodMs: number, private readonly diag: EffektDiag) {}
 
@@ -249,7 +254,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   }
 
   /** Ny session (play/anslutning): formen och pulsen börjar om. TV-ankaret behålls (09-21). */
-  nollstallSession(): void { this._underSedan = NaN; this.hjartslag.nollstall(); this.puls.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
+  nollstallSession(): void { this._underSedan = NaN; this._taktSedan = NaN; this.hjartslag.nollstall(); this.puls.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
   /** Ny tickperiod/initiering (initOnsetBuffer). */
   nollstallForm(): void { this._wlevelSm = undefined; this._bassSm = undefined; this._wdbSlow = undefined; this.shapeSm = undefined; }
   sanera(): void {
@@ -450,7 +455,13 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     // ── 6. EFFEKTEN HJÄRTSLAG. ──
     // TAKTENS VIKT w (0..1): in över cal.dirigentInMs (0,3 s) när takten låser, ut över cal.dirigentUtMs (1,5 s) när den tappas.
     // Klockans slag gäller först när w nått hälften, så en takt som bara blinkar till tänder inga slag.
-    { const _mal = info.takt ? 1 : 0, _ms = info.takt ? cal.dirigentInMs : cal.dirigentUtMs;
+    // TAKTEN SÄKER (12-14, ägaren: fladder "mellan att den inte visste takten till att den visste den"; mätt efter ett låtbyte: låst/olåst
+    // 12 gånger och tempot 86-150 BPM på 30 s). Klockan gäller först när takten varit låst TAKT_SAKER.ms i följd med tempot inom
+    // TAKT_SAKER.andel; den släpps direkt när takten tappas, som förut.
+    if (!info.takt) this._taktSedan = NaN;
+    else if (!(this._taktSedan === this._taktSedan) || Math.abs(info.bpm - this._taktBpm) > TAKT_SAKER.andel * this._taktBpm) { this._taktSedan = info.visasMs; this._taktBpm = info.bpm; }
+    const takt = info.takt && info.visasMs - this._taktSedan >= TAKT_SAKER.ms;
+    { const _mal = takt ? 1 : 0, _ms = takt ? cal.dirigentInMs : cal.dirigentUtMs;
       this._taktW = +_ms > 0 ? this._taktW + (_mal - this._taktW) * glid(tickMs, _ms) : _mal; }
     const w = this._taktW < 0.001 ? 0 : this._taktW;
     // EFFEKTEN STYR NIVÅN SJÄLV OCH HOPPAR ÖVER HEARTBEAT (ägaren 11-30 i källaren: "Kanske bättre att effekten styr även nivån? och
@@ -479,7 +490,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     const per = info.bpm > 40 ? 60000 / info.bpm : this._kIntervall;
     const H = this.puls.riseMs * (cal.onsetRiseHoldK ?? 2.0);
     // KLOCKANS SLAG: ett per klockslag (analysatorns klocka, ANDNING.fasMs). Utan takt eller i tystnad räknas tiden vidare.
-    if (info.takt && _f && !tyst) {
+    if (takt && _f && !tyst) {
       const ankare = _f.beatPhaseMs - ANDNING.fasMs, lead = this.puls.leadMs - STAMNING.toppMs;
       const sk = ankare + Math.floor((t + lead - ankare) / per) * per - lead;
       if (!(this._slagStart === this._slagStart) || sk - this._slagStart > per / 2) this._slagStart = sk;
@@ -497,7 +508,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
       } else if (!(this._kVakt === this._kVakt) || t - this._kVakt > STAMNING.kickVakt * per) { this._kSen = t; this._kVakt = t; }
     }
     // HJÄRTSLAG: klockans slag (bara med takt) och basens energi ur analysatorn.
-    let form = this.hjartslag.steg(_f ? _f.bassEnergy : 0, w >= 0.5 && info.takt ? this._slagStart : NaN, 0, per, H, t, tickMs, this._takV, hor, kk, lugn, tyst);
+    let form = this.hjartslag.steg(_f ? _f.bassEnergy : 0, w >= 0.5 && takt ? this._slagStart : NaN, 0, per, H, t, tickMs, this._takV, hor, kk, lugn, tyst);
     // JÄMN KURVA (jokern j1). 1) Samma visningsögonblick = samma ljus (a3b del C): två ticks för samma paket fick förut olika
     // övergångsvikt/slag och fladdrade 1 enhet mitt i en stigning (47, 46). 2) Riktningsspärren (a2 D1): samma riktning följs direkt,
     // en vändning först när den är minst STAMNING.hystPct procent; toppar och dalar ligger kvar exakt. Tystnad och 0 går rakt igenom.
@@ -509,7 +520,9 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
         const sg = d > 0 ? 1 : -1;
         // Bara vändningar UPPÅT spärras (12-01): toppens fall släpps direkt, annars stod ljuset still efter toppen och föll sedan
         // ett snäpp (flimmer i lugn kvälls långsamma fall, ägaren: "lotus flimrar lite").
-        if (sg === this._hDir || sg < 0 || Math.abs(d) * 95 >= STAMNING.hystPct) this._hDir = sg; else form = this._formUt;
+        // Under volym TROG_VOLYM.fran gäller TROG_VOLYM.hystPct (12-14, ägaren: "B": små ryck mitt i fallet, 7 per s vid volym 8).
+        const hyst = trog > 0 ? TROG_VOLYM.hystPct : STAMNING.hystPct;
+        if (sg === this._hDir || sg < 0 || Math.abs(d) * 95 >= hyst) this._hDir = sg; else form = this._formUt;
       }
     }
     this._visT = t; this._formUt = form;
