@@ -150,8 +150,6 @@ export const TYST_EFTER_MS = 1000;
  *  där den alltid gjort. TV-läget rörs inte. */
 export const TROG_VOLYM = { fran: 15, full: 5, pulsMinus: 0.5 };
 
-/** Takten räknas som säker efter ms i följd låst med tempot inom andel (12-14). */
-export const TAKT_SAKER = { ms: 2000, andel: 0.05 };
 
 export const STAMNING = {
   takMs: 400, toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
@@ -234,8 +232,6 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _pbEnergy: number[] | null = null;   // 0..255, 100 ms-raster
   private _pbRef = 0;                          // låtens 95-percentil
 
-  private _taktSedan = NaN;    // när takten blev låst med nuvarande tempo (NaN = olåst)
-  private _taktBpm = 0;
   private _underSedan = NaN;   // när nivån gick under tystnadsgrinden (NaN = över)
   constructor(private readonly periodMs: number, private readonly diag: EffektDiag) {}
 
@@ -254,7 +250,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   }
 
   /** Ny session (play/anslutning): formen och pulsen börjar om. TV-ankaret behålls (09-21). */
-  nollstallSession(): void { this._underSedan = NaN; this._taktSedan = NaN; this.hjartslag.nollstall(); this.puls.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
+  nollstallSession(): void { this._underSedan = NaN; this.hjartslag.nollstall(); this.puls.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
   /** Ny tickperiod/initiering (initOnsetBuffer). */
   nollstallForm(): void { this._wlevelSm = undefined; this._bassSm = undefined; this._wdbSlow = undefined; this.shapeSm = undefined; }
   sanera(): void {
@@ -455,12 +451,8 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     // ── 6. EFFEKTEN HJÄRTSLAG. ──
     // TAKTENS VIKT w (0..1): in över cal.dirigentInMs (0,3 s) när takten låser, ut över cal.dirigentUtMs (1,5 s) när den tappas.
     // Klockans slag gäller först när w nått hälften, så en takt som bara blinkar till tänder inga slag.
-    // TAKTEN SÄKER (12-14, ägaren: fladder "mellan att den inte visste takten till att den visste den"; mätt efter ett låtbyte: låst/olåst
-    // 12 gånger och tempot 86-150 BPM på 30 s). Klockan gäller först när takten varit låst TAKT_SAKER.ms i följd med tempot inom
-    // TAKT_SAKER.andel; den släpps direkt när takten tappas, som förut.
-    if (!info.takt) this._taktSedan = NaN;
-    else if (!(this._taktSedan === this._taktSedan) || Math.abs(info.bpm - this._taktBpm) > TAKT_SAKER.andel * this._taktBpm) { this._taktSedan = info.visasMs; this._taktBpm = info.bpm; }
-    const takt = info.takt && info.visasMs - this._taktSedan >= TAKT_SAKER.ms;
+    // TAKTEN SÄKER: dirigentens nyckel takt (kedjan/effekt.ts TAKT_SAKER: låst 2 s i följd med stabilt tempo, släpper direkt).
+    const takt = info.takt && _val.nycklar.takt === true;
     { const _mal = takt ? 1 : 0, _ms = takt ? cal.dirigentInMs : cal.dirigentUtMs;
       this._taktW = +_ms > 0 ? this._taktW + (_mal - this._taktW) * glid(tickMs, _ms) : _mal; }
     const w = this._taktW < 0.001 ? 0 : this._taktW;

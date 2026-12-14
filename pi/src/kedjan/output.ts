@@ -27,11 +27,7 @@ import type { OutputBlock } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { LotusLjus } from './effekt.js';
 
-/** Färgtiltens utjämning av basandelen (ms, 12-14). */
-const TILT_MS = 1000;
-
 export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
-  private _bassShareSm = NaN;
   // ── färgen ──
   color: [number, number, number] = [255, 80, 0];
   /** Fade-mål: setColor/setPalette sätter detta; ticken tvinar `color` hit över colorFadeMs. */
@@ -162,18 +158,11 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
       const on = info.klappPa;
       pct = on ? 100 : 5; isPunch = on; this.lastSentPct = -1;   // ingen deadband: varje tick skickas
     }
-    // FÄRG-TILT på spektralbalansen (aldrig brightness): bas-tung mix → varmare, diskant-tung → svalare.
-    const tilt = cal.colorSpectralTilt;
+    // FÄRG-TILT: effektens varm (kedjan/effekt.ts), vilar i tystnad.
     let cr = this.color[0], cg = this.color[1], cb = this.color[2];
-    // Basandelen jämnas ut över TILT_MS (12-14, ägaren: kvarvarande fladder = rött hoppade 5-10 steg per paket med basandelen).
-    const _bs = info.bands.bassShare ?? 0.5;
-    this._bassShareSm = this._bassShareSm === this._bassShareSm ? this._bassShareSm + (_bs - this._bassShareSm) * Math.min(1, info.tickMs / TILT_MS) : _bs;
-    if (tilt > 0 && !ljus.tyst) {
-      const balance = this._bassShareSm * 2 - 1;
-      const warm = 1 + balance * tilt;
-      const cool = 1 - balance * tilt;
-      cr = Math.min(255, cr * warm);
-      cb = Math.min(255, cb * cool);
+    if (ljus.varm !== 0 && !ljus.tyst) {
+      cr = Math.min(255, cr * (1 + ljus.varm));
+      cb = Math.min(255, cb * (1 - ljus.varm));
     }
     this.kalibrera(cr, cg, cb, tc);
     const fc = this.finalColor;
