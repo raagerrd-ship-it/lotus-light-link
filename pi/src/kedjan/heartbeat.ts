@@ -148,7 +148,7 @@ export const TYST_EFTER_MS = 1000;
  *  under. Vid trog 1 är hörbarheten × (1 − pulsMinus): klockans slag och ljudets lyft blir hälften så höga, ljuset ligger lugnare
  *  kring vilan. Fallet rörs inte (kärnans minFall 1,4 är redan golvet i lugn kväll), stigningen och leaden inte heller: toppen landar
  *  där den alltid gjort. TV-läget rörs inte. */
-export const TROG_VOLYM = { fran: 15, full: 5, pulsMinus: 0.5, hystPct: 6 };
+export const TROG_VOLYM = { fran: 15, full: 5, pulsMinus: 0.5 };
 
 /** Takten räknas som säker efter ms i följd låst med tempot inom andel (12-14). */
 export const TAKT_SAKER = { ms: 2000, andel: 0.05 };
@@ -520,9 +520,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
         const sg = d > 0 ? 1 : -1;
         // Bara vändningar UPPÅT spärras (12-01): toppens fall släpps direkt, annars stod ljuset still efter toppen och föll sedan
         // ett snäpp (flimmer i lugn kvälls långsamma fall, ägaren: "lotus flimrar lite").
-        // Under volym TROG_VOLYM.fran gäller TROG_VOLYM.hystPct (12-14, ägaren: "B": små ryck mitt i fallet, 7 per s vid volym 8).
-        const hyst = trog > 0 ? TROG_VOLYM.hystPct : STAMNING.hystPct;
-        if (sg === this._hDir || sg < 0 || Math.abs(d) * 95 >= hyst) this._hDir = sg; else form = this._formUt;
+        if (sg === this._hDir || sg < 0 || Math.abs(d) * 95 >= STAMNING.hystPct) this._hDir = sg; else form = this._formUt;
       }
     }
     this._visT = t; this._formUt = form;
