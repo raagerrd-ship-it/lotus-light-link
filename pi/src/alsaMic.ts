@@ -14,7 +14,8 @@
  */
 
 import { dlog, isDebugEnabled } from "./debugLog.js";
-import { getItem, setItem } from './storage.js';
+import { micGainAuto, autoGainFrame, seedAnalyserGain, kopplaAutogain } from './autogain.js';
+import { _junkSince, i2sVaktPeriod, i2sVaktNollstall } from './i2sVakt.js';
 import { readFileSync } from 'node:fs';
 import { createAnalyser, type Frame, type Analyser } from './audio-analyser/index.js';
 import { Analyser as AnalyserClass } from './audio-analyser/index.js';   // uppvarmningens skrapinstans
@@ -26,38 +27,6 @@ import { noteOverrun, noteNativeCall, SLOW_NATIVE_MS } from './runtimeHealth.js'
 
 let _overrunLogAt = 0;
 
-// Persistens av mic-state över restart. Tappades tidigare vid varje crash/restart →
-// användaren upplevde "den glömde autogain mitt i låten" som en buggig auto-update.
-// Sparas i DATA_DIR/mic-state.json via samma storage-shim som resten av engine.
-const MIC_STATE_KEY = 'mic-state';
-interface PersistedMicState {
-  /** AUTOGAIN (12-13): Sonos-volym → gain. */
-  autoGain?: Record<string, number>;
-  /** Gammalt format (FIX 4b, t.o.m. 12-13): volym → {ref}. Blir startvärden (gain = 0,6/ref) vid första laddningen. */
-  learnedGain?: Record<string, { ref: number }>;
-}
-function saveMicState(): void {
-  try {
-    const autoGain: Record<string, number> = {};
-    for (const [vol, g] of agTable) autoGain[String(vol)] = Math.round(g * 1000) / 1000;
-    const st: PersistedMicState = { autoGain };
-    setItem(MIC_STATE_KEY, JSON.stringify(st));
-  } catch (e: any) {
-    dlog(`[ALSA] saveMicState failed: ${e?.message ?? e}`);
-  }
-}
-
-
-function loadMicState(): PersistedMicState | null {
-  try {
-    const raw = getItem(MIC_STATE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as PersistedMicState;
-  } catch (e: any) {
-    dlog(`[ALSA] loadMicState failed: ${e?.message ?? e}`);
-    return null;
-  }
-}
 
 // Dynamic import — alsa-capture is vendored as a fork in pi/vendor/alsa-capture/
 // (upstream nan@2.17 is incompatible with Node 24 V8). The fork bumps nan to ^2.26.2.
@@ -250,12 +219,8 @@ export function getMicStableContentFrozenMs(): number {
   return _mn.stableRmsSince > 0 ? Math.round(performance.now() - _mn.stableRmsSince) : 0;
 }
 
-const JUNK_RMS_MIN = 0.001;   // −60 dBFS i den oanvända högerkanalen
-let _junkSince = 0;
-/** Ms som den oanvända högerkanalen burit skräp i följd (0 = frisk). */
-export function getMicJunkChannelMs(): number {
-  return _junkSince > 0 ? Math.round(performance.now() - _junkSince) : 0;
-}
+// SKRÄPKANALEN (12-13) ligger i i2sVakt.ts.
+export { getMicJunkChannelMs } from './i2sVakt.js';
 
 /** Ms som mic-buffertens innehåll varit byte-identiskt (0 = ej fruset). */
 export function getMicContentFrozenMs(): number {
@@ -363,6 +328,7 @@ const ANALYSER_CFG = {
   onsetEnhancements: process.env.LOTUS_ONSET_ENH === '1',
 };
 const analyser = createAnalyser(ANALYSER_CFG);
+kopplaAutogain((seed) => analyser.resetGain(seed));   // autogainens AGC-seed (autogain.ts)
 analyser.setGainLock(false);
 
 /**
@@ -694,7 +660,7 @@ function emitBands(frame: Frame): void {
   // NIVÅN UR ANALYSATORN (11-29, ägaren: "in i analysator skall rå ljuddata gå. Ut skall vi få full information om ljudet"):
   // amplituden = frame.inputRms (ingångens nivå utan AGC, rå per hopp sedan 11-29, analysatorns snabba väg) × micGain (tvåpunkts Sonos-kurva).
   // Förr räknades den här ur mikrofonens råa block-RMS (lightRawRms, som nu bara mäter mic-hälsan, den lärda gainen och synken).
-  autoGainFrame(frame.inputRms);
+  autoGainFrame(frame.inputRms, _junkSince > 0 || _contentFreezeStreak > 0);
   let amp = frame.inputRms * micGainAuto;
   if (amp > 1) amp = 1;
 
@@ -797,136 +763,8 @@ const BYTES_PER_SAMPLE = currentFormat === 'S32_LE' ? 4 : 2;
 
 
 
-// ── AUTOGAIN (12-13, ägaren: "ta bort reglagen, och den bara löpande kollar om den skall sänka gain"; "sakta upp, men det skall vara mycket sakta") ──
-// En gain per Sonos-volym. Gainen skalar BARA ljusvägens nivå (tystnadsgrinden, TV-läget, nivåstapeln) — analysatorn har egen
-// nivåreglering (08-24). NED direkt: nivån (frame.inputRms × gain) > 1 i AG_CLIP_FRAMES ramar i följd → gainen sätts så att den
-// högsta av dem hamnar på 1,0 (full upplösning vid låtens topp; bara nya, högre toppar sänker igen). UPP mycket sakta: AG_UP_DB_PER_MIN medan musiken spelar utan klipp.
-// Lär bara när musik spelar, inte i TV-läge, inte direkt efter volymbyte och bara när micen är frisk (ingen skräpkanal/frysning:
-// 12-13 hade skräpbitarna annars tryckt gainen till en sjättedel). Ersätter tvåpunktskurvan med reglagen, 15 s-mätningen och den
-// låsta inlärningen (FIX 4b).
-const AUTO_GAIN_MAX = 300.0;
-const AUTO_GAIN_MIN = 0.1;
-const AG_DEFAULT = 12;            // olärd volym utan grannar (= gamla kurvans punkt vid vol 12)
-const AG_CLIP_FRAMES = 3;         // 3 bandramar (~24 ms) — ett ensamt knäpp sänker inte
-const AG_UP_DB_PER_MIN = 0.1;     // 1 dB per 10 min musik utan klipp
-const AG_SILENCE_RMS = 0.003;     // under detta (−50 dBFS) är det inte musik → ingen uppkrypning
-const AG_SETTLE_MS = 3000;        // efter volymbyte: vänta in Sonos-rampen
-const agTable = new Map<number, number>();   // Sonos-volym → gain (persisteras)
-let micGainAuto = AG_DEFAULT;
-let prevGainForSeed = AG_DEFAULT;
-let lastSonosVol: number | null = null;
-let agVolChangedAt = -1e9;
-let agLearnAllowed = false;
-let agClipRun = 0;
-let agClipMaxRms = 0;
-let agUpAt = 0;
-let agSaveTimer: ReturnType<typeof setTimeout> | null = null;
-
-function updateEffectiveGain(): void {
-  const prev = prevGainForSeed;
-  prevGainForSeed = micGainAuto;
-  // Seeda analysatorns AGC-startvärde när gainen flyttar sig markant (>1.5×) — bara ett startvärde, AGC:n fortsätter fritt.
-  if (prev > 0 && (micGainAuto / prev > 1.5 || prev / micGainAuto > 1.5)) seedAnalyserGain('gain-change');
-}
-
-function seedAnalyserGain(reason: string): void {
-  const seed = Math.max(0.5, Math.min(AUTO_GAIN_MAX, micGainAuto));
-  analyser.resetGain(seed);
-  dlog(`[ALSA] AGC seedad till ${seed.toFixed(1)}x (${reason})`);
-}
-
-export function getEffectiveGain(): number { return micGainAuto; }
-
-/** Tabellen för /api/auto-gain. */
-export function getAutoGainTable(): Array<{ vol: number; gain: number }> {
-  return [...agTable.entries()].sort((a, b) => a[0] - b[0]).map(([vol, gain]) => ({ vol, gain }));
-}
-
-/** Gatar inlärningen: bara musik, inte TV-läge (icke-normaliserat ljud). */
-export function setGainLearnGate(playing: boolean, tvMode: boolean): void {
-  agLearnAllowed = playing && !tvMode;
-}
-
-function scheduleAgSave(): void {
-  if (agSaveTimer) return;
-  agSaveTimer = setTimeout(() => { agSaveTimer = null; saveMicState(); }, 30000);
-  (agSaveTimer as any)?.unref?.();
-}
-
-/** Gain för en volym: egen post → log-interpolerade grannar → närmaste granne → AG_DEFAULT. */
-function gainForVolume(v: number): number {
-  const own = agTable.get(v);
-  if (own != null) return own;
-  const ks = [...agTable.keys()].sort((a, b) => a - b);
-  const lo = ks.filter(k => k < v).pop();
-  const hi = ks.find(k => k > v);
-  if (lo != null && hi != null) {
-    const t = (v - lo) / (hi - lo);
-    return Math.exp(Math.log(agTable.get(lo)!) + t * (Math.log(agTable.get(hi)!) - Math.log(agTable.get(lo)!)));
-  }
-  if (lo != null) return agTable.get(lo)!;
-  if (hi != null) return agTable.get(hi)!;
-  return AG_DEFAULT;
-}
-
-function setAutoGain(g: number): void {
-  if (!Number.isFinite(g) || lastSonosVol == null) return;
-  micGainAuto = Math.max(AUTO_GAIN_MIN, Math.min(AUTO_GAIN_MAX, g));
-  agTable.set(lastSonosVol, micGainAuto);
-  updateEffectiveGain();
-  scheduleAgSave();
-}
-
-/** Per bandram från emitBands: rms = analysatorns ingångsnivå (utan gain). */
-function autoGainFrame(rms: number): void {
-  const now = performance.now();
-  if (!agLearnAllowed || !(lastSonosVol != null && lastSonosVol > 0) || _junkSince > 0 || _contentFreezeStreak > 0
-      || now - agVolChangedAt < AG_SETTLE_MS || !(rms > 0)) {
-    agClipRun = 0; agClipMaxRms = 0; agUpAt = now;
-    return;
-  }
-  if (rms * micGainAuto > 1) {
-    agClipRun++;
-    if (rms > agClipMaxRms) agClipMaxRms = rms;
-    if (agClipRun >= AG_CLIP_FRAMES) {
-      const was = micGainAuto;
-      setAutoGain(1 / agClipMaxRms);
-      dlog(`[ALSA] Autogain vol=${lastSonosVol}: klipp → ${was.toFixed(2)}x → ${micGainAuto.toFixed(2)}x`);
-      agClipRun = 0; agClipMaxRms = 0;
-    }
-    agUpAt = now;
-    return;
-  }
-  agClipRun = 0; agClipMaxRms = 0;
-  if (rms < AG_SILENCE_RMS) { agUpAt = now; return; }
-  const dt = now - agUpAt;
-  if (dt >= 1000) {
-    agUpAt = now;
-    setAutoGain(micGainAuto * Math.pow(10, (AG_UP_DB_PER_MIN * dt / 60000) / 20));
-  }
-}
-
-export function setAutoGainFromVolume(sonosVolume: number): void {
-  // Volym 0 = mutad / falsk 0:a från pollning → behåll gainen (tystnadsgolvet tar ljuset till idle ändå).
-  if (!(sonosVolume > 0)) return;
-  if (sonosVolume !== lastSonosVol) agVolChangedAt = performance.now();
-  lastSonosVol = sonosVolume;
-  micGainAuto = gainForVolume(sonosVolume);
-  updateEffectiveGain();
-}
-
-// Restore persisted state vid modulinit. Körs efter att alla let:s deklarerats.
-(function restoreMicState() {
-  const st = loadMicState();
-  if (!st) { dlog('[ALSA] No persisted mic-state found, using defaults'); return; }
-  const put = (k: string, g: number) => {
-    const vol = Number(k);
-    if (Number.isFinite(vol) && vol > 0 && Number.isFinite(g) && g > 0) agTable.set(vol, Math.max(AUTO_GAIN_MIN, Math.min(AUTO_GAIN_MAX, g)));
-  };
-  if (st.autoGain) for (const [k, g] of Object.entries(st.autoGain)) put(k, g);
-  else if (st.learnedGain) for (const [k, e] of Object.entries(st.learnedGain)) put(k, 0.6 / (e?.ref ?? NaN));   // gamla tabellen = startvärden
-  dlog(`[ALSA] Autogain: ${agTable.size} volymer laddade`);
-})();
+// AUTOGAIN (12-13) ligger i autogain.ts; härifrån läses micGainAuto, och autoGainFrame anropas per bandram i emitBands.
+export { getEffectiveGain, getAutoGainTable, setGainLearnGate, setAutoGainFromVolume } from './autogain.js';
 
 
 export function getAlsaDevice(): string {
@@ -1182,13 +1020,7 @@ function onAudioData(buf: Buffer): void {
   }
 
 
-  // Skräpkanal-detektor (12-13): I2S-strömmen i trasigt läge gav skräpbitar i BÅDA kanalerna (vänster −19 dBFS brus
-  // under 300 Hz i tyst rum, höger −26 dBFS, toppar 1,0); frisk är höger exakt 0. Frysvakten såg det inte (signalen rör sig),
-  // motoromstart hjälpte inte, omstart av Pi:n gjorde. Höger över −60 dBFS = skräp.
-  if (frameCount > 0) {
-    if (junkSum > JUNK_RMS_MIN * JUNK_RMS_MIN * frameCount) { if (_junkSince === 0) _junkSince = performance.now(); }
-    else _junkSince = 0;
-  }
+  i2sVaktPeriod(junkSum, frameCount);   // skräpkanal-detektorn (i2sVakt.ts)
 
   // Innehålls-frys-detektor: en wedged I2S-DMA matar IDENTISKA bytes varje callback.
   // lightSumLocal är en deterministisk summa av blocket → byte-identiskt block ⇒
@@ -1357,7 +1189,7 @@ export function stopMic(): void {
   _lastFrameCount = -1;
   _contentFreezeStreak = 0;
   _contentFreezeAt = 0;
-  _junkSince = 0;
+  i2sVaktNollstall();
   _mn.stableRmsSince = 0;
   _mn.stableRmsValue = 0;
   latestBands.flux = 0;
