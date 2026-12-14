@@ -140,6 +140,9 @@ export class AndningPuls {
  *   JÄMN KURVA   ljus = takets skala; hystPct = minsta vändning uppåt i lampans procent (2,5 %, syns aldrig som trappsteg).
  * takMs och takLugnMs läses inte sedan 12-01 (taket går upp direkt).
  */
+/** Nivån ska ha legat under cal.tickEnergyFloor så här länge innan det räknas som tystnad (12-14). */
+export const TYST_EFTER_MS = 1000;
+
 export const STAMNING = {
   takMs: 400, toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
   fallHard: 3.5, fallMjuk: 1.2,
@@ -221,6 +224,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _pbEnergy: number[] | null = null;   // 0..255, 100 ms-raster
   private _pbRef = 0;                          // låtens 95-percentil
 
+  private _underSedan = NaN;   // när nivån gick under tystnadsgrinden (NaN = över)
   constructor(private readonly periodMs: number, private readonly diag: EffektDiag) {}
 
   /** Effektens tystnad: ingångsnivån under cal.tickEnergyFloor är rumsbrus, inte musik (inte i klapp-läget).
@@ -228,11 +232,17 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
    *  ljuset skulle ändras - se LAGET.md 11-29. */
   tystnad(info: LotusInfo): boolean {
     const tickFloor = info.cal.tickEnergyFloor;
-    return !info.klapp && tickFloor > 0 && info.level < tickFloor;
+    const under = !info.klapp && tickFloor > 0 && info.level < tickFloor;
+    // TYST FÖRST EFTER EN STUND (12-14, ägaren: fladder vid låg volym; mätt vol 8: grinden slog till 14 ggr/170 s mitt i lugna
+    // partier, 0,2-0,5 s åt gången, ljuset -10..-25 pp). Nivån skiljer inte musik från maskinerna vid låg volym (pausat: bakgrund
+    // p50 -50 dBFS, lugna partier -62..-55), varaktigheten gör det: låtbyten är tysta i sekunder, dippar i musiken kortare.
+    if (!under) { this._underSedan = NaN; return false; }
+    if (!(this._underSedan === this._underSedan)) this._underSedan = info.tickStart;
+    return info.tickStart - this._underSedan >= TYST_EFTER_MS;
   }
 
   /** Ny session (play/anslutning): formen och pulsen börjar om. TV-ankaret behålls (09-21). */
-  nollstallSession(): void { this.hjartslag.nollstall(); this.puls.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
+  nollstallSession(): void { this._underSedan = NaN; this.hjartslag.nollstall(); this.puls.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
   /** Ny tickperiod/initiering (initOnsetBuffer). */
   nollstallForm(): void { this._wlevelSm = undefined; this._bassSm = undefined; this._wdbSlow = undefined; this.shapeSm = undefined; }
   sanera(): void {
