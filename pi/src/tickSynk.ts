@@ -14,9 +14,9 @@ import { renderBegin, renderEnd } from './perfStats.js';   // GC/tick/loop allti
 import { dlog, isDebugEnabled } from './debugLog.js';
 
 const TICK_SYNC_GUARD_MS = Math.max(1, Math.min(16, Number(process.env.LOTUS_TICK_SYNC_GUARD_MS) || 4));
-/** Självsökande guard (LOTUS_TICK_SYNC_ADAPT=0 stänger av): bergsklättring 1 ms/2 s-fönster på write→kvitto p50.
+/** Självsökande guard (alltid på; flaggan LOTUS_TICK_SYNC_ADAPT togs bort 12-14): bergsklättring 1 ms/2 s-fönster på write→kvitto p50.
  *  Kurvan är en sågtand — för liten guard missar radiohändelsen och paketet tar nästa (+intervall). */
-const TICK_SYNC_ADAPT = process.env.LOTUS_TICK_SYNC_ADAPT !== '0';
+const TICK_SYNC_ADAPT = true;
 export const TICK_PERIOD_MS = NOMINAL_PERIOD_MS;
 
 export class TickSynk {

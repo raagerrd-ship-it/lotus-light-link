@@ -25,12 +25,12 @@
  *  for urvattnad for att duga som latens farg, hur olik den an ar. Gatewayens
  *  egen grind slapper igenom ner till ~18, sa 35 behaller ovre tva tredjedelar
  *  av spannet. */
-const CHROMA_FLOOR = Number(process.env.LOTUS_COLOR_CHROMA_FLOOR) || 35;
+const CHROMA_FLOOR = 35;
 
 /** En icke-dominant farg maste sla den dominanta med SA har mycket dE for att
  *  vara vard att valja. Utan detta byter vi bort latens identitetsfarg for en
  *  skillnad ogat anda inte ser. */
-const MIN_GAIN_DE = Number(process.env.LOTUS_COLOR_MIN_GAIN_DE) || 12;
+const MIN_GAIN_DE = 12;
 
 type RGB = [number, number, number];
 

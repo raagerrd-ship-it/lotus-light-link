@@ -21,12 +21,12 @@ const GRID_ON_CONF = 0.35;   // COAST: konfidensen dippar i breakdowns/brus men
 const GRID_COAST_MS = 4000;   // så länge håller vi gridet på svag konfidens
 
 const TRUST_REPEAT_BEATS = 2, TRUST_REPEAT_TOL = 0.06;   // TILLITEN
-const TRUST_UP = Number(process.env.DMX_TRUST_UP || '0.12'), TRUST_LEAK_MS = Number(process.env.DMX_TRUST_LEAK_MS || '4000');   // PROVRATTAR 2026-11-07
+const TRUST_UP = 0.12, TRUST_LEAK_MS = 4000;   // provrattarna DMX_TRUST_UP/DMX_TRUST_LEAK_MS (2026-11-07) är konstanter sedan 12-14
 const ONSET_WIN_MS = 5000, ONSET_EVERY_MS = 250, ONSET_BINS = 48, ONSET_RING = 1024, ONSET_MIN_PEAK = 1.5;   // LÖPANDE TAKT
 const FEED_RISE_HOPS = 6;   // BASENS STIGNING
 const PH_B = 6, PH_W = 4, PH_LAG_A = 0.05, PH_LAG_MAX = 30;   // FASEN UR BANDEN (a6)
 const BREAK_HOLD_MS = 20000;   // TVÅ RUTNÄT
-const BREAK_RESTORE_MS = Number(process.env.DMX_BREAK_RESTORE_MS ?? String(BREAK_HOLD_MS));
+const BREAK_RESTORE_MS = BREAK_HOLD_MS;   // provratten DMX_BREAK_RESTORE_MS är konstant sedan 12-14
 const BAR_DECAY = 0.99, BAR_MIN = 16, BAR_MARGIN = 0.06, BAR_W_BASS = 0.5, BAR_WIN0 = -0.2, BAR_WIN1 = 0.3, BAR_RISE_HOPS = 6, BAR_R_MAX = 2, BAR_W_BEAT = 0.25, BAR_Q = 8, BAR_BEAT_Q = 2;   // ETTAN I EFFEKTKLOCKANS RUTNÄT
 const TG_HOLD = 1.35;   // HELA TEMPOOMRÅDET
 const TG_SIB = [Math.round(Math.log2(4 / 3) * 139), Math.round(Math.log2(3 / 2) * 139)];   // 4:3 och 3:2 i rutnätets steg

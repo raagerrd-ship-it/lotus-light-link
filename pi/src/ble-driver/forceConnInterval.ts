@@ -116,7 +116,7 @@ const REASSERT_MS = 25_000;
  * LANKPARAMETRAR SOM MILJOVARIABLER — for att kunna A/B-testa utan ombygge.
  *
  *   LOTUS_BLE_INTERVAL_UNITS  anslutningsintervall i 1,25 ms-enheter (12 = 15 ms)
- *   LOTUS_BLE_LATENCY         slave latency: hur manga tomma handelser periferin
+ *   (LOTUS_BLE_LATENCY, borttagen 12-14: alltid 0) slave latency: hur manga tomma handelser periferin
  *                             far hoppa over (0 = svara pa varje)
  *
  * VARFOR DETTA AR EN A/B OCH INTE EN ANDRING: 15 ms med latency 0 ar den mest
@@ -155,7 +155,7 @@ export async function setConnIntervalUnits(
   log(`[forceConnInterval] runtime -> ${ms}ms (${u} enh) ${r.ok ? 'OK' : 'FAIL exit=' + r.exitCode}`);
   return { ok: r.ok, units: u, ms, handle, error: r.ok ? undefined : r.stderr };
 }
-export const CONN_LATENCY = Math.max(0, Math.min(50, Number(process.env.LOTUS_BLE_LATENCY) || 0));
+export const CONN_LATENCY = Math.max(0, Math.min(50, 0));
 /** 500 × 10 ms = 5 s supervision timeout — måste skickas med i BÅDA anropen. */
 export const SUPERVISION_UNITS = 500;
 const AGE_ALARM_MS = 60;

@@ -324,8 +324,8 @@ const ANALYSER_CFG = {
   // A/B-kontrollerad DSP: log-kompression, per-bin-whitening och novelty-normalisering.
   // AV SOM STANDARD (2026-09-19): 09-04-bygget ignorerade flaggan tyst; nar ett HEAD-bygge deployades 17:10
   // slog den till skarpt for forsta gangen och tempotraffen foll 30/64 -> 12/64 pa samma korpus (bench.mjs),
-  // live 50 % -> 16 % ok. LOTUS_ONSET_ENH=1 slar pa den - bara efter korbanksvinst.
-  onsetEnhancements: process.env.LOTUS_ONSET_ENH === '1',
+  // live 50 % -> 16 % ok. Flaggan LOTUS_ONSET_ENH togs bort 12-14 (aldrig satt): av i koden.
+  onsetEnhancements: false,
 };
 const analyser = createAnalyser(ANALYSER_CFG);
 kopplaAutogain((seed) => analyser.resetGain(seed));   // autogainens AGC-seed (autogain.ts)
@@ -336,7 +336,7 @@ analyser.setGainLock(false);
  * stund och kastar optimerad kod varje gang en gren kors forsta gangen (drop, tystnad, latgrans, tempokandidat) - matt pa
  * lotus: 0,3-0,85 s ren CPU-stallar de forsta 1-2 min efter varje kallstart (omstart 05:00, deploy). En SKRAP-instans med
  * samma konfig och samma roll (fast vid LOTUS_ANALYSER_SPLIT, annars all) kor DMX:s 74 s-klipp i bitar om hogst
- * LOTUS_WARMUP_BUDGET_MS (4) per setImmediate-varv -> samma funktioner och objektformer blir varma, tillstandet kastas.
+ * 4 ms (forr flaggan LOTUS_WARMUP_BUDGET_MS, borttagen 12-14) per setImmediate-varv -> samma funktioner och objektformer blir varma, tillstandet kastas.
  * Bitarna halls korta (ALSA-bufferten) - pi-dmx 09-27: en synkron variant blockerade event-loopen 30-50 s.
  * LOTUS_WARMUP=<sokvag> valjer fil, LOTUS_WARMUP=0 stanger av.
  */
@@ -345,7 +345,7 @@ export function warmUpAnalyserInBackground(path: string, done: (r: { hops: numbe
   try { d = readFileSync(path); } catch { done(null); return; }
   if (d.length < 48 || d.toString('ascii', 0, 4) !== 'RIFF' || d.readUInt16LE(22) !== 1 || d.readUInt32LE(24) !== SAMPLE_RATE || d.readUInt16LE(34) !== 16) { done(null); return; }
   const n = (d.length - 44) >> 1, HOP = ANALYSER_CFG.hopSize;
-  const BUDGET_MS = Math.max(1, Math.min(50, Number(process.env.LOTUS_WARMUP_BUDGET_MS) || 4));
+  const BUDGET_MS = Math.max(1, Math.min(50, 4));
   const split = process.env.LOTUS_ANALYSER_SPLIT === 'worker' || process.env.LOTUS_ANALYSER_SPLIT === 'inline';
   // Ingen worker kopplas till skrapets ringbuffert - fast-rollen skriver bara (blockerar aldrig) och laser ett tomt tillstand.
   const an = split ? new AnalyserClass(ANALYSER_CFG, { role: 'fast', split: createSplitBuffers() }) : new AnalyserClass(ANALYSER_CFG);
@@ -418,7 +418,7 @@ export function resetLandmarks(): void { fingerprinter.reset(); }
  */
 const HOP_MS = (ANALYSER_HOP / SAMPLE_RATE) * 1000;
 /**
- * LJUDKLOCKAN AR PA SOM DEFAULT (LOTUS_AUDIO_CLOCK=0 stanger av).
+ * LJUDKLOCKAN AR PA (flaggan LOTUS_AUDIO_CLOCK togs bort 12-14; setAudioClockEnabled stanger av).
  *
  * MATT 2026-09-04, samma lat pa bada sidor, AV/PA vaxlat var 90:e s inuti
  * laten, 17 segment, ~2300 onset-intervall per villkor (tools/kick-ab.py):
@@ -434,7 +434,7 @@ const HOP_MS = (ANALYSER_HOP / SAMPLE_RATE) * 1000;
  * Mic-omstartsrisken (ljudklockan star still medan offset-filtret slapar) ar
  * stangd med en diskontinuitetsvakt i Analyser.setAudioClockMs.
  */
-let AUDIO_CLOCK_ON = process.env.LOTUS_AUDIO_CLOCK !== '0';
+let AUDIO_CLOCK_ON = true;
 /**
  * Runtime-brytare (fran kalibreringen `audioClock`). Kravdes for en arlig A/B:
  * miljovariabeln kraver omstart, och omstarten korsade en latgrans — darav
@@ -1056,7 +1056,7 @@ function onAudioData(buf: Buffer): void {
     for (let i = 0; i < ANALYSER_HOP; i++) dst[i] = ringBuf[(start + i) & mask];
     // Ljudklockan VARJE hop, FORE ett ev. process(): slagtiden stamplas da ur
     // sampelraknaren, inte ur vaggklockan vid leverans. Se Analyser.setAudioClockMs.
-    // LOTUS_AUDIO_CLOCK=0 stanger av matningen -> analysatorn faller tillbaka pa
+    // setAudioClockEnabled(false) stanger av matningen -> analysatorn faller tillbaka pa
     // Date.now(), alltsa exakt det gamla beteendet. Finns for A/B av fixen live;
     // replay-banken kan inte mata den (den kor redan pa sampelklockan).
     // (Med FFT_EVERY>1 matas den ocksa pa hop utan process(): offset-EMA:ns

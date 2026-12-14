@@ -27,7 +27,7 @@ const IGNITION_REENTRY_GRACE_MS = 180_000;
 /** LJUSPAUS (2026-09-20, anvandaren: "skickar Sonos PAUSE sa kan du ga in i IDLE direkt ... lagg till 2 sek"): PAUSED -> efter
  *  PAUSE_LIGHT_GRACE_MS gar motorn i idle (loop av, vilofarg, keep-alive haller BLE) i stallet for att lyssna pa rummet i
  *  3 min tills nedstangningen. Nedstangningen (mic + BLE av) ligger kvar pa IGNITION_REENTRY_GRACE_MS. PLAYING cancellerar. */
-const PAUSE_LIGHT_GRACE_MS = Number(process.env.LOTUS_PAUSE_LIGHT_MS) || 2000;
+const PAUSE_LIGHT_GRACE_MS = 2000;
 let pauseLightTimer: ReturnType<typeof setTimeout> | null = null;
 
 let state: LifecycleState = 'IGNITION';
