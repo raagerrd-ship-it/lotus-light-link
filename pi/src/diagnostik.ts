@@ -1,7 +1,6 @@
 /**
  * DIAGNOSTIK (lotus): diagnostikbilden (/api/live, /api/status), taktinfon (getBeatInfo), ram-inspelaren (recordFrames ->
- * frames.csv) och klapp-läget (mätning ljud->ljus). Styr inget ljus utom klapp-läget, som är ett mätläge. Utbrutet ur piEngine.ts
- * 2026-11-30 utan att ändra något.
+ * frames.csv). Styr inget ljus. Utbrutet ur piEngine.ts 2026-11-30.
  */
 import { writeFile } from 'node:fs';
 import { join } from 'node:path';
@@ -116,7 +115,7 @@ export class Diagnostik {
     }
 
     // ── Diagnostics ──
-    const fc = out.finalColor, isPunch = out.vit;
+    const fc = out.finalColor;
     diag.bassNorm = normalizeFixed(bands.bassRms);
     { const _fb = inf.frame as any; diag.anBass = _fb?.bassEnergy ?? 0; diag.anBassShort = _fb?.bassEnergyShort ?? 0; diag.anBassPart = _fb?.bassLevel ?? 0; }
     diag.midHiNorm = normalizeFixed(bands.midHiRms);
@@ -132,9 +131,9 @@ export class Diagnostik {
     diag.onsetBoost = ef.puls.varde;
     diag.brightnessPct = pct;
     diag.bleScaleRaw = pct / 100;
-    diag.finalR = isPunch ? 255 : fc[0];
-    diag.finalG = isPunch ? 255 : fc[1];
-    diag.finalB = isPunch ? 255 : fc[2];
+    diag.finalR = fc[0];
+    diag.finalG = fc[1];
+    diag.finalB = fc[2];
     diag.tickCount++;
     diag.lastTickUs = ((performance.now() - inf.tickStart) * 1000 + 0.5) | 0;
     diag.inSilence = tyst;
@@ -182,24 +181,4 @@ export function beatInfo(eff: LotusHeartbeat, dirVal: DirigentVal, cal: LightCal
     coasting: false,   // klockan rullar sjalv (analysatorn); motorn har ingen egen utrullning langre
     reacquiring: now < reacqUntil,
   };
-}
-
-/** KLAPP-LAGE (2026-09-21, matning ljud->ljus): bredbands-onset (flux) -> vit 100 % i 150 ms, annars 5 %. Inga grindar,
- *  ingen takt, ingen nivakanal. Slow-mo-video av en klapp ger da: hander mots (bild) vs ljudspik (A/V-offset) vs lampans blixt.
- *  Musiken far vara stoppad: klapp-laget haller motorn i aktivt lage (setPlaying(false) ignoreras sa lange laget ar pa). */
-export class Klapp {
-  pa = false;
-  private _lastMs = 0;
-  private _avg = 0;
-  satt(on: boolean): void { this.pa = on; this._lastMs = 0; this._avg = 0; }
-  /** Band-ramen: onset på flux (max 4/s). */
-  detect(flux: number): void {
-    const now = Date.now();
-    if (flux > Math.max(0.01, 4 * this._avg) && now - this._lastMs > 250) { this._lastMs = now; console.log(`[klapp] onset flux ${flux.toFixed(3)} (medel ${this._avg.toFixed(3)})`); }
-    this._avg += (flux - this._avg) * 0.02;
-  }
-  /** Blixten är på (onset inom 150 ms). */
-  blixt(tickStart: number): boolean {
-    return this.pa && this._lastMs > 0 && (tickStart >= 0 ? Date.now() - this._lastMs : 1e9) < 150;
-  }
 }

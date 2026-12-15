@@ -25,8 +25,6 @@ export interface LampaKrokar {
   nollstallKedjan(): void;
   /** Play: TV-ankaret får följa snabbt en stund (volymen kan ha bytts under pausen). */
   vaknar(): void;
-  /** Klapp-läget håller motorn i aktivt läge. */
-  arKlapp(): boolean;
 }
 
 export class Lampa {
@@ -192,7 +190,6 @@ export class Lampa {
   }
 
   setPlaying(playing: boolean): void {
-    if (!playing && this.k.arKlapp()) { dlog('[klapp] setPlaying(false) ignoreras i klapp-lage'); return; }
     const now = Date.now();
     const wasPlaying = this.playing;
     if (playing === wasPlaying) return;

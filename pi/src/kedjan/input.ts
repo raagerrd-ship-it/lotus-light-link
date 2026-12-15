@@ -3,7 +3,7 @@
  * senaste information och lämnar den OFÖRÄNDRAD till motorn - nivån klampas bara till 0..1 (tvåpunktsgainens skala).
  *
  * LotusInfo är det motorn skickar genom kedjan: analysatorns frame + band (Grund/Snabb/Långsam) och det lotus-ramen (piEngine)
- * fyller i före varje tick: kalibreringen, lägena (TV/klapp) och när paketet visas (radions nästa händelse). Takten (takt/bpm) läses ur analysatorns klocka (frame.bpm, bpmConfidence, beatPhaseMs) - motorn har ingen egen klocka.
+ * fyller i före varje tick: kalibreringen, TV-läget och när paketet visas (radions nästa händelse). Takten (takt/bpm) läses ur analysatorns klocka (frame.bpm, bpmConfidence, beatPhaseMs) - motorn har ingen egen klocka.
  */
 import { getLatestBands, getLatestFrame, type BandResult } from '../alsaMic.js';
 import { MIN_BEAT_CONFIDENCE } from '../audio-analyser/beatClock.js';
@@ -26,15 +26,12 @@ export interface LotusInfo {
   cal: LightCalibration;
   tc: TickConstants;
   tv: boolean;
-  klapp: boolean;
   /** Analysatorns klocka har ett pålitligt tempo (bpm > 40, ankare, konfidens >= MIN_BEAT_CONFIDENCE = det hasBeat kallar låst)
    *  och dess BPM (0 utan klocka). */
   takt: boolean;
   bpm: number;
   /** Väggtid (Date.now-ms) då paketet som räknas nu visas: radions nästa händelse (tick-synken). Pulsen räknas för den. */
   visasMs: number;
-  /** Klapp-läget: blixt på (onset inom 150 ms). */
-  klappPa: boolean;
   /** Sonos-volymen (0 = okänd). */
   sonosVol: number;
 }

@@ -544,7 +544,6 @@ export function startConfigServer(port = 3050): void {
     if (!/^cpuprofile-[0-9TZ-]+\.cpuprofile$/.test(f)) { res.status(400).json({ error: 'ogiltigt filnamn' }); return; }
     res.sendFile(`${DATA_DIR}/${f}`);
   });
-  // KLAPP-LAGE (matning ljud->ljus): PUT {enabled:true} -> lampan blixtrar vitt pa varje bredbands-onset (klapp), inget annat.
   // FELSOKNINGSLOGG (2026-10-04): periodiska rader ([gc] 10 s, [raster] period, alla dlog) bara nar brytaren ar pa.
   // PUT {enabled:true|false, record?:true}; startlaget = LOTUS_DEBUG, galler till omstart. 88 % av engine.log var annars dessa rader.
   // record styr fangsterna OM inspelaren ar laddad (LOTUS_RECORDER=1, samma brytare som DMX_RECORDER); utan den ar record alltid false.
@@ -555,10 +554,6 @@ export function startConfigServer(port = 3050): void {
     if (_captureSet) _captureSet(on && req.body?.record === true);
     const st = await _debugState();
     console.log(`[debug] felsokningslogg ${st.enabled ? 'PA' : 'AV'}, inspelning ${st.record ? 'PA' : 'AV'}`); res.json(st);
-  });
-  app.put('/api/debug/clap', (req, res) => {
-    const engine = requireEngine(res); if (!engine) return;
-    const on = req.body?.enabled === true; (engine as any).setClapMode?.(on); res.json({ ok: true, enabled: on });
   });
   app.get('/api/tempo/capture-enabled', (_req, res) => res.json({ enabled: _captureGet ? _captureGet() : false }));
   app.put('/api/tempo/capture-enabled', (req, res) => {
@@ -687,7 +682,6 @@ export function startConfigServer(port = 3050): void {
       section: sectionBlock(),
       sync: (engine as any)?.getSyncDiag?.() ?? null,   // tick-synk mot BLE-rastret (raster.ts), mätare även när synken är av
       captureEnabled: _captureGet ? _captureGet() : false,
-      clapMode: (engine as any)?.isClapMode?.() ?? false,
     });
   });
 

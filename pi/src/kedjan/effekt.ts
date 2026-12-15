@@ -4,21 +4,17 @@
  * (kedjan/heartbeat.ts = energilagret). Effekten äger också (flyttat ordagrant ur output 12-15):
  *   FÄRGEN     palettens mål, övertoningen (colorFadeMs, 3 s) och färgtilten på spektralbalansen (vilar i tystnad).
  *   TYSTNADEN  effektens tystnadsgrind (förr i heartbeat-blocket; färgtilten behöver den i samma tick).
- *   KLAPPLÄGET mätläget: 100 % vitt på onset, annars 5 %, förbi heartbeat ("Nej"-vägen) och rakt till lampan.
  */
 import type { EffektBlock, EffektUt } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { DirigentVal, EffektVal, Nyckel } from './dirigent.js';
 
 /** Ljuset genom lotus-kedjan: form = ljuset 0..1 (effektens fulla ljus, som HEARTBEAT lägger låtens energi på), tyst = effektens
- *  tystnad, r/g/b = färgen före lampans kalibrering (0..255, flyttal), vit = vitt i stället för färgen, rak = mätläge: formen är
- *  lampans procent rakt av (output hoppar över golv/tak, strobeskydd och dödband). */
-export interface LotusLjus { form: number; tyst: boolean; r: number; g: number; b: number; vit: boolean; rak: boolean }
+ *  tystnad, r/g/b = färgen före lampans kalibrering (0..255, flyttal). */
+export interface LotusLjus { form: number; tyst: boolean; r: number; g: number; b: number }
 
 /** Nivån ska ha legat under cal.tickEnergyFloor så här länge innan det räknas som tystnad (12-14). */
 export const TYST_EFTER_MS = 1000;
-/** KLAPPLÄGETS vila (andel av lampans ljus) mellan blixtarna. */
-const KLAPP_VILA = 0.05;
 
 /** Takten räknas som säker efter ms i följd låst med tempot inom andel (12-14, ägaren: fladder "mellan att den inte visste takten
  *  till att den visste den"; mätt efter ett låtbyte: låst/olåst 12 gånger och tempot 86-150 BPM på 30 s). */
@@ -48,7 +44,7 @@ export const LOTUS_EFFEKTER: ReadonlyArray<EffektVal<LotusInfo> & { namn: LotusE
 ];
 
 export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLjus> {
-  private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 1, tyst: false, r: 0, g: 0, b: 0, vit: false, rak: false }, heartbeat: 1 };
+  private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 1, tyst: false, r: 0, g: 0, b: 0 }, heartbeat: 1 };
   private _basSm = NaN;
   private _underSedan = NaN;   // när nivån gick under tystnadsgrinden (NaN = över)
   // ── färgen ──
@@ -64,12 +60,12 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   /** Ny session (play/anslutning). */
   nollstallSession(): void { this._underSedan = NaN; this._lastTickAtForFade = 0; }
 
-  /** Effektens tystnad: ingångsnivån under cal.tickEnergyFloor är rumsbrus, inte musik (inte i klapp-läget).
+  /** Effektens tystnad: ingångsnivån under cal.tickEnergyFloor är rumsbrus, inte musik.
    *  Kvar som nivågrind (inte frame.silent): analysatorns tystnad mäts på den AGC-utjämnade nivån mot en annan gräns, så
    *  ljuset skulle ändras - se LAGET.md 11-29. */
   private tystnad(info: LotusInfo): boolean {
     const tickFloor = info.cal.tickEnergyFloor;
-    const under = !info.klapp && tickFloor > 0 && info.level < tickFloor;
+    const under = tickFloor > 0 && info.level < tickFloor;
     // TYST FÖRST EFTER EN STUND (12-14, ägaren: fladder vid låg volym; mätt vol 8: grinden slog till 14 ggr/170 s mitt i lugna
     // partier, 0,2-0,5 s åt gången, ljuset -10..-25 pp). Nivån skiljer inte musik från maskinerna vid låg volym (pausat: bakgrund
     // p50 -50 dBFS, lugna partier -62..-55), varaktigheten gör det: låtbyten är tysta i sekunder, dippar i musiken kortare.
@@ -78,10 +74,10 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     return info.tickStart - this._underSedan >= TYST_EFTER_MS;
   }
 
-  /** Fullt ljus, heartbeat på, tystnaden och färgen. Klappläget: eget ljus förbi heartbeat. */
+  /** Fullt ljus, heartbeat på, tystnaden och färgen. */
   steg(info: LotusInfo, _val: DirigentVal): EffektUt<LotusLjus> {
     const ut = this.ut, ljus = ut.ljus;
-    ljus.form = 1; ut.heartbeat = 1; ljus.vit = false; ljus.rak = false;
+    ljus.form = 1; ut.heartbeat = 1;
     const tyst = this.tystnad(info);
     ljus.tyst = tyst;
     // FÄRG-TILT på spektralbalansen (aldrig ljusstyrka): bas-tung mix → varmare, diskant-tung → svalare. Basandelen utjämnad.
@@ -123,12 +119,6 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
       cb = Math.min(255, cb * (1 - varm));
     }
     ljus.r = cr; ljus.g = this.color[1]; ljus.b = cb;
-
-    // ── KLAPPLÄGET (mätläge): blixt = 100 % vitt, annars vilan; förbi heartbeat och rakt till lampan ──
-    if (info.klapp) {
-      const on = info.klappPa;
-      ljus.form = on ? 1 : KLAPP_VILA; ljus.vit = on; ljus.rak = true; ut.heartbeat = 0;
-    }
     return ut;
   }
 }

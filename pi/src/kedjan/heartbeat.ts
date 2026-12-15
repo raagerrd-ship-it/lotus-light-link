@@ -399,7 +399,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     // LÄGG PÅ: effektens fulla ljus × (taket × vågen). pa = 1 ger exakt form; pa = 0 släpper effektens ljus orört förbi.
     let f = ljus.form * (1 - pa + pa * form);
     // TV-TONINGEN (bara i TV-läget, flyttad ur output 12-15): egen upp/ner-tidskonstant på ljuset ut (cal.tvFadeInMs/OutMs).
-    if (info.tv && !info.klapp && ((cal.tvFadeInMs ?? 0) > 0 || (cal.tvFadeOutMs ?? 0) > 0)) {
+    if (info.tv && ((cal.tvFadeInMs ?? 0) > 0 || (cal.tvFadeOutMs ?? 0) > 0)) {
       if (this.tvSm < 0) this.tvSm = f;
       else {
         const ms = (f > this.tvSm ? cal.tvFadeInMs : cal.tvFadeOutMs) ?? 0;

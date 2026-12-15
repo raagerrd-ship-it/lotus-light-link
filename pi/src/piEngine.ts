@@ -8,7 +8,7 @@
  *     tickSynk.ts       ticken i fas med radions anslutningshändelser, guard-svepet, rastermätaren
  *     lampa.ts          BLE-ägarskapet, play/paus, viloläget och frånkopplingen, ägarvakten, mic-safe-mode
  *     drift.ts          minnet och GC (låtbytesstädningen, GC-mätaren)
- *     diagnostik.ts     diagnostikbilden, taktinfon, ram-inspelaren, klapp-läget
+ *     diagnostik.ts     diagnostikbilden, taktinfon, ram-inspelaren
  *
  * Pipeline: Mic PCM → analysatorn (alsaMic, band-ramen) ... tick i fas med radion → kedjan → BLE write.
  * Ljuset, takten och pulsen räknas i blocken (takten = analysatorns klocka), inte här.
@@ -26,7 +26,7 @@ import { Show } from './show.js';
 import { TickSynk, TICK_PERIOD_MS } from './tickSynk.js';
 import { Lampa } from './lampa.js';
 import { Drift } from './drift.js';
-import { Diagnostik, Klapp, beatInfo, diag, type BeatInfo, type DiagSnapshot } from './diagnostik.js';
+import { Diagnostik, beatInfo, diag, type BeatInfo, type DiagSnapshot } from './diagnostik.js';
 import { dlog } from './debugLog.js';
 import { noteTick } from './runtimeHealth.js';
 
@@ -48,7 +48,6 @@ export class PiLightEngine {
   private readonly _synk = new TickSynk((): void => this.tickInner());
   private readonly _drift = new Drift();
   private readonly _diagn = new Diagnostik();
-  private readonly _klapp = new Klapp();
 
   // ── KEDJAN (ritningen 11-29): blocken och motorn som kör dem. Samma info-objekt varje tick (inget skräp per tick). ──
   private readonly _eff = new LotusEffekt();
@@ -57,8 +56,8 @@ export class PiLightEngine {
   private readonly _out = new LotusOutput();
   private readonly _info: LotusInfo = {
     frame: null, bands: null as any, level: 0, dtMs: 0, tickStart: 0, tickMs: 0, cal: null as any, tc: null as any,
-    tv: false, klapp: false, takt: false, bpm: 0, visasMs: 0,
-    klappPa: false, sonosVol: 0,
+    tv: false, takt: false, bpm: 0, visasMs: 0,
+    sonosVol: 0,
   };
   private readonly _inp = new LotusInput(this._info);
   private readonly _motor = new Motor<LotusInfo, DirigentVal, LotusLjus>(this._inp, this._dir, this._eff, this._hb, this._out);
@@ -68,7 +67,6 @@ export class PiLightEngine {
     loopStopp: (): void => this._synk.stopLoop(),
     nollstallKedjan: (): void => { this._eff.nollstallSession(); this._hb.nollstallSession(); this._out.nollstallSession(); this._inp.nollstall(); },
     vaknar: (): void => { this._hb.ankareSnabbtTill = Date.now() + 20_000; },   // TV-ankaret: volymen kan ha bytts under pausen
-    arKlapp: (): boolean => this._klapp.pa,
   });
 
   constructor(tickMs = 25) {
@@ -163,21 +161,15 @@ export class PiLightEngine {
   /** Pulsstarter (väggtid = slaget − lead) sedan sinceMs, kronologiskt - räknade i effekten andning (events.pulses för PC-analysens slagfas). */
   getRecentPulses(sinceMs: number): number[] { return this._hb.puls.pulser(sinceMs); }
   getSyncDiag() { return this._synk.getSyncDiag(); }
-  setClapMode(on: boolean): void {
-    this._klapp.satt(on); this._out.lastSentPct = -1; console.log(`[klapp] lage ${on ? 'PA' : 'AV'}`);
-    if (on && !this._lampa.playing) this.setPlaying(true);
-  }
-  isClapMode(): boolean { return this._klapp.pa; }
 
   /** Initialize engine — call once at boot. Loop only starts when setPlaying(true). */
   start(): void {
     if (this._running) return;
     this._running = true;
 
-    // Band-ramen: klapp-läget, tempofacit och analys-tapen. Ticken går på radiorastret (tick-synken).
+    // Band-ramen: tempofacit och analys-tapen. Ticken går på radiorastret (tick-synken).
     onFluxReady(() => {
       const flux = getLatestBands().flux;   // samma tal som alsaMic forr skickade som argument (satt strax fore anropet)
-      if (this._klapp.pa) this._klapp.detect(flux);
       if (this._synk.aktiv && this._lampa.playing && this._lampa.owner === 'active') {
         const bands = getLatestBands();
         // Tempofacit och inlärning (statistik, styr inget ljus). Takten och pulsen räknas i blocken ur analysatorns klocka.
@@ -250,10 +242,9 @@ export class PiLightEngine {
       // ── Lotus-ramens del av informationen ──
       const inf = this._info, inst = this._inst;
       inf.tickStart = _tickStart; inf.tickMs = inst.tickMs; inf.cal = inst.cal; inf.tc = inst.tc;
-      inf.tv = inst.tvMode; inf.klapp = this._klapp.pa; inf.sonosVol = this.volume ?? 0;
+      inf.tv = inst.tvMode; inf.sonosVol = this.volume ?? 0;
       // När paketet visas: radions nästa händelse (tick-synken). Effekten räknar pulsen för det ögonblicket.
       inf.visasMs = this._synk.visasMs();
-      inf.klappPa = this._klapp.blixt(_tickStart);
 
       // ── MOTORN: INPUT → (analysatorn) → DIRIGENT → EFFEKT → HEARTBEAT → OUTPUT ──
       if (!this._motor.tick()) return;
