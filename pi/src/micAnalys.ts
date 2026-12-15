@@ -15,7 +15,7 @@ import { SAMPLE_RATE, RING_MASK, ANALYSER_HOP, BAND_EVERY_HOPS, HOP_MS } from '.
 //  • ANALYS-tappen: RÅ signal → analysatorns AGC gör HELA gainen dynamiskt
 //    (mål 0.8 = 80 % med headroom). INGEN fast pre-gain: en fast faktor före
 //    AGC:n kan bränna in klippning som AGC:n inte kan ta bort (uppmätt v1.0.743:
-//    level pinnad 100 → ostabilt beat-lås). Klampen höjs istället till 600× så
+//    level pinnad 100 → ostabilt beat-lås). Taket för AGC:n är maxGain 200× (nedan), så
 //    AGC:n själv når målet från rå mic-nivå. Tystnad hanteras av noiseFloor-
 //    gaten i analysatorn (AGC:n fryser då och förstärker inte mic-brus).
 //    Användarens gain rör ALDRIG denna väg.
@@ -165,8 +165,6 @@ export function analysNollstall(): void { analyserSamplesReceived = 0; }
 export function analysPeriod(ringBuf: Float32Array, ringPos: number, frameCount: number): void {
   const mask = RING_MASK;
   // Dränera alla hela hopp som samlats: 256 ramar per period ger oftast 2 hopp, jitter kan ge 1 eller 3. Läser bakåt från ringPos.
-  // Dränera alla kompletta 128-block som ackumulerats. periodSize=256 → oftast
-  // 2 hops per callback; jitter kan ge 1 eller 3. Läser bakåt från ringPos.
   analyserSamplesReceived += frameCount;
   while (analyserSamplesReceived >= ANALYSER_HOP) {
     const off = analyserSamplesReceived;
