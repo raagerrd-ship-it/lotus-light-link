@@ -18,7 +18,7 @@ import { dlog, isDebugEnabled } from "./debugLog.js";
 import { i2sVaktPeriod, i2sVaktNollstall } from './i2sVakt.js';
 import { frysPeriod, frysNollstall } from './frysVakt.js';
 import { bandTopp, bandNollstall, bandRaknareNollstall } from './micBand.js';
-import { analysPeriod, analyserHopCount, varmUppAnalysatorn } from './micAnalys.js';
+import { analysPeriod, analysNollstall, analyserHopCount, varmUppAnalysatorn } from './micAnalys.js';
 import { SAMPLE_RATE, RING_SIZE, RING_MASK, ANALYSER_HOP, BAND_EVERY_HOPS } from './micTakt.js';
 import type { Recorder } from './recorder/recorder.js';
 import { noteOverrun, noteNativeCall, SLOW_NATIVE_MS } from './runtimeHealth.js';
@@ -393,6 +393,7 @@ export function stopMic(): void {
   hsState[0] = 0;
   ringPos = 0;
   ringBuf.fill(0);
+  analysNollstall();
   bandNollstall();
   frysNollstall();
   i2sVaktNollstall();

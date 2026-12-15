@@ -154,6 +154,10 @@ export function getAnalyserCost(): { msEMA: number; msMax: number; hops: number;
 // Bandtakten: räknar hopp till nästa bandram.
 let bandHopCounter = 0;
 
+/** Micen stoppas (stopMic nollar ringen): sampel som väntar på ett helt hopp kastas, så att första hoppet efter en
+ *  omöppning börjar på första nya sampel och inte på nollor ur den tömda ringen. */
+export function analysNollstall(): void { analyserSamplesReceived = 0; }
+
 /**
  * EN LJUDPERIOD HAR KOMMIT: dränera alla hela hopp ur micens ring (alsaMic.ts äger ringen; ringPos = nästa skrivplats,
  * frameCount = periodens ramar), kör analysatorn på vart och ett och lämna en bandram var BAND_EVERY_HOPS:e hopp.
