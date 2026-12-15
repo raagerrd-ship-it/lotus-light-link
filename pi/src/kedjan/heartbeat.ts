@@ -98,6 +98,9 @@ export class Slagtider {
  *   JÄMN KURVA   ljus = takets skala; hystPct = minsta vändning uppåt i lampans procent (2,5 %, syns aldrig som trappsteg).
  */
 
+/** Utan takt stiger ljuset mot formen över så här lång tid (ms, 12-15). Med takt (w = 1) orört. */
+export const UTAN_TAKT_UPP_MS = 300;
+
 export const STAMNING = {
   toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
   fallHard: 3.5, fallMjuk: 1.2,
@@ -131,12 +134,13 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   /** Taket som ljusvågen har nått (v5): vågen tonar upp till taket över slagets halva stigtid, ner följer den taket direkt. */
   private _takV = 0;
   /** Klockans slag som gäller nu (visningstid, ms; NaN = inget än). */
+  private _mjuk = -1;   // ljuset förra ticken för MJUKT UTAN TAKT (-1 = inget)
   private _slagStart = NaN;
   private _visT = NaN; private _formUt = -1; private _hDir = 0;   // jämna kurvan (j1): senaste visning, ljuset ut, riktningen
   private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469; private _kVakt = NaN;   // kickarna: dalen sedan förra kicken, dess tid, intervallet, senaste räknade slaget
 
   /** Ny session (play/anslutning): pulsen börjar om. */
-  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; }
+  nollstallSession(): void { this._mjuk = -1; this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; }
   steg(ljus: LotusLjus, pa: number, info: LotusInfo, _val: DirigentVal): LotusLjus {
     const cal = info.cal;
     // ── 1-2. NIVÅN som taket ska följa, och TYSTNADEN (rumsbrus -> nivån 0) ──
@@ -206,6 +210,12 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     }
     // HJÄRTSLAG: klockans slag (bara med takt) och basens energi ur analysatorn.
     let form = this.hjartslag.steg(_f ? _f.bassEnergy : 0, w >= 0.5 && takt ? this._slagStart : NaN, 0, per, H, t, tickMs, this._takV, hor, kk, lugn, tyst);
+    // MJUKT UTAN TAKT (12-15, ägaren: "MYCKET hellre mjukare när takt inte är låst än fladder"). Utan klockslag lyfte varje anslag
+    // ljuset på 45 ms (2,4 vändningar/s mot 1,3 med takt). Uppåt följer ljuset nu formen över UTAN_TAKT_UPP_MS, i proportion till hur
+    // lite takten väger (1 − w); med full takt orört. Nedåt följer det formen direkt: fallet blir aldrig snabbare.
+    { const mj = 1 - w;
+      if (!tyst && mj > 0 && this._mjuk >= 0 && form > this._mjuk) form = this._mjuk + (form - this._mjuk) * Math.min(1, tickMs / (UTAN_TAKT_UPP_MS * mj));
+      this._mjuk = tyst ? -1 : form; }
     // JÄMN KURVA (jokern j1). 1) Samma visningsögonblick = samma ljus (a3b del C): två ticks för samma paket fick förut olika
     // övergångsvikt/slag och fladdrade 1 enhet mitt i en stigning (47, 46). 2) Riktningsspärren (a2 D1): samma riktning följs direkt,
     // en vändning först när den är minst STAMNING.hystPct procent; toppar och dalar ligger kvar exakt. Tystnad och 0 går rakt igenom.
