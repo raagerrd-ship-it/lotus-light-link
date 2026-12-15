@@ -321,7 +321,6 @@ export function statusVagar(app: Express): void {
     if (!engine) return;
     const mic = getMic();
     const diag = engine.getDiagnostics();
-    const cal = engine.getCalibration();
     res.json({
       pipeline: diag,
       ble: bleStats,

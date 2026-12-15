@@ -9,7 +9,7 @@ export type AlsaMicModule = typeof import('./alsaMic.js');
 
 export let attachedEngine: PiLightEngine | null = null;
 export let attachedMic: AlsaMicModule | null = null;
-/** Latminnet. Valfritt: saknas det svarar endpointsen tomt i stallet for att fela. */
+/** Tömmer motorns cache av vilofärgen (index.ts kopplar in den); PUT /api/idle-color anropar den. */
 export let invalidateIdleColorCacheFn: (() => void) | null = null;
 
 export interface SubsystemStarters {
