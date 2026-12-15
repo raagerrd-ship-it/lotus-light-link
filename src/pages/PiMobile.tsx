@@ -15,10 +15,12 @@ import { useLiveFeed } from "@/lib/liveFeed";
 // EN global inställnings-uppsättning — profiler/presets borttagna 2026-08-25.
 type Cal = {
   utGolv: number; utTak: number;
+  mjukhet: number;
 };
 
 const DEFAULT_CAL: Cal = {
   utGolv: 30, utTak: 100,
+  mjukhet: 1,
 };
 
 /* ── Settings View ── */
@@ -423,6 +425,7 @@ export default function PiMobile() {
       const calPayload = {
         utGolv: cal.utGolv,
         utTak: cal.utTak,
+        mjukhet: cal.mjukhet,
       };
       const results = await Promise.allSettled([
         putJson('/api/calibration', calPayload),
@@ -477,6 +480,7 @@ export default function PiMobile() {
       const mapStoredToCal = (c: any): Cal => ({
         utGolv: c?.utGolv ?? DEFAULT_CAL.utGolv,
         utTak: c?.utTak ?? DEFAULT_CAL.utTak,
+        mjukhet: c?.mjukhet ?? DEFAULT_CAL.mjukhet,
       });
 
       if (calRes && typeof calRes === 'object') setCal(mapStoredToCal(calRes));
@@ -636,6 +640,14 @@ export default function PiMobile() {
                   min={0} max={100}
                   onChange={(v) => { const k = Math.round(v); setCal({ ...cal, utTak: k, utGolv: Math.min(cal.utGolv, k) }); }}
                   hint="100 = fullt ljus. Högt golv och lågt tak = liten dynamik."
+                />
+                <Slider
+                  label="Mjukhet"
+                  value={cal.mjukhet}
+                  display={cal.mjukhet.toFixed(2).replace('.', ',')}
+                  min={0} max={1} step={0.05}
+                  onChange={(v) => setCal({ ...cal, mjukhet: Math.round(v * 20) / 20 })}
+                  hint="0 = hård puls, 0,5 = bryggkväll, 1 = lugn kväll."
                 />
               </Panel>
 
