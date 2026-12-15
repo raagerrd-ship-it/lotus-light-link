@@ -1,5 +1,5 @@
 /**
- * INSTÄLLNINGARNA (lotus): kalibreringen (LightCalibration), dess standardvärden, inläsning/sparning och borttagna nycklar,
+ * INSTÄLLNINGARNA (lotus): kalibreringen (LightCalibration), dess standardvärden, inläsning/sparning genom vitlistan,
  * TV-överlägget, idle-färgen och tick-konstanterna (färg-LUT:en som OUTPUT läser).
  * Utbrutet ur piEngine.ts 2026-11-30 utan att ändra något.
  *
@@ -118,7 +118,6 @@ export interface LightCalibration {
    *  Ljuset 0..1 mappas om till golvet..taket. 0 och 100 = hela lampan, som förut. */
   utGolv: number;
   utTak: number;
-  [key: string]: any;
 }
 
 const DEFAULT_CAL: LightCalibration = {
@@ -160,45 +159,14 @@ const DEFAULT_CAL: LightCalibration = {
 };
 
 
-/** Rensa bort borttagna legacy-fält ur sparade inställningar (2026-08-25:
- *  Dirigenten omskriven — dynamicCenter/dynamics/perceptual-kurvan/profiler
- *  finns inte längre).
- *  LÄRDOM 2026-08-28: återanvänd ALDRIG ett namn som ligger i denna lista för en
- *  ny funktion. 'lightBassWeight' återinfördes i FIX 3 som ett nytt fält och
- *  raderades vid varje loadCalibration() → bas-viktningen var aldrig aktiv. */
-const DROPPED_CAL_KEYS = [
-  'transientBoost', 'perceptualCurve', 'perceptualGamma',
-  'dynamicDamping', 'dynamicsEnabled', 'intensityInfluence',
-  'lightScale', 'centerAdaptSeconds',
-  'maxRisePerSec', 'maxFallPerSec', 'saturation',
-  'peakBoost',
-  'refrangInMs', 'refrangUtMs', 'heartbeatRefrang', 'heartbeatAndning', 'heartbeatNiva',   // effekten REFRANG borttagen 11-29 (ägaren: nivå och andning, nycklar)
-  // TAKTBESLUTEN UR MOTORN 11-30 (tempots oktav, halvslag och ettan = analysatorns): oktavregeln, energidelningen och dess
-  // energiberoende fade (neutral 1/1 på Pi:n).
-  'beatOctaveRule', 'energySubdiv', 'subdivHiOn', 'subdivHiOff', 'subdivMinHoldMs', 'fadeEnergyCalm', 'fadeEnergyIntense',
-  'beatGridPulse',   // pulsen i effekten andning (11-30): den går alltid med analysatorns klocka (ppTick läste aldrig fältet)
-  // DROP-BLIXTEN BORTTAGEN 11-30 (egen basdetektor som skrev full styrka förbi kedjan; av live). Analysatorns drop (frame.dropCount)
-  // och låtminnets drops i effekten är kvar.
-  'dropEnabled', 'dropSensitivity', 'dropFlashMs', 'dropSource',
-  'useRecording',   // den inspelade showen och låtminnets ljus borttagna 12-15: ljuset har en väg (kedjan)
-  // DÖDA RATTAR BORTTAGNA 12-15 (ingen kod läste dem): onset-vägen och rå-läget, PLL:en och tilliten i motorn, effektens fall,
-  // ljusgolvet och pulsdjupet (golvet är utGolv, pulsen formas av hjärtslag).
-  'bassWeight', 'brightnessFloor', 'transientGain', 'onsetEnergyFloor', 'beatSource', 'beatCutoffHz',
-  'beatBpmGain', 'beatBpmKeep', 'beatSyncStrength', 'beatTempoSmoothS',
-  'beatTrustLoConf', 'beatTrustHiConf', 'beatTrustSmoothMs', 'beatTrustFloor', 'beatTrustDownMs', 'beatSyncErrFrac',
-  'effektFallMs', 'fallTopBpm', 'beatDepth',
-  // KLOCKANS PULS borttagen 12-15 (envelopen formade inte ljuset sedan 12-01; ettans accent var av = 1): pulsens form och effektval.
-  'barAccent', 'barAccentLift', 'beatMultiplier', 'beatDoubleBelowBpm', 'fadeMode', 'fadeIntervalK', 'fadeTauMin', 'fadeTauMax',
-  'recordEnabled',   // låtminnet och insamlaren borttagna 12-15
-  'punchWhiteThreshold',   // vit-punchen i output borttagen 12-15 (100 = av överallt, inget reglage)
-];
-
-
-function migrateLegacyCalibration(cal: any): any {
-  if (!cal || typeof cal !== 'object') return cal;
-  const out = { ...cal };
-  for (const k of DROPPED_CAL_KEYS) delete out[k];
-  return out;
+/** VITLISTAN: bara nycklar som koden känner till (standardvärdenas nycklar och TV-toningen) läses ur och sparas i
+ *  'light-calibration' och 'tv-calibration'. Allt annat faller bort, så en borttagen ratt behöver ingen egen rensning.
+ *  null/undefined släpps inte igenom: de får inte skugga standardvärdet. */
+const CAL_KEYS = new Set<string>([...Object.keys(DEFAULT_CAL), 'tvFadeInMs', 'tvFadeOutMs']);
+export function kandaNycklar(cal: unknown): Partial<LightCalibration> {
+  const out: Record<string, unknown> = {};
+  if (cal && typeof cal === 'object') for (const [k, v] of Object.entries(cal)) if (v != null && CAL_KEYS.has(k)) out[k] = v;
+  return out as Partial<LightCalibration>;
 }
 
 
@@ -206,11 +174,7 @@ export function loadCalibration(): LightCalibration {
   try {
     const raw = getItem('light-calibration');
     if (raw) {
-      const parsed = migrateLegacyCalibration(JSON.parse(raw));
-      // C1: null/undefined i en sparad profil får INTE skugga DEFAULT_CAL —
-      // annars föll het-pathen tillbaka på divergerande inline-literaler.
-      const clean = Object.fromEntries(Object.entries(parsed).filter(([, v]) => v != null));
-      return { ...DEFAULT_CAL, ...clean } as LightCalibration;
+      return { ...DEFAULT_CAL, ...kandaNycklar(JSON.parse(raw)) };
     }
   } catch {}
   return { ...DEFAULT_CAL };
@@ -238,7 +202,7 @@ export const TV_CAL_DEFAULTS: Partial<LightCalibration> = {
   anchorOffsetDb: 12, windowDb: 10,
 };
 export function loadTvCalibration(): Partial<LightCalibration> {
-  try { const raw = getItem('tv-calibration'); if (raw) return { ...TV_CAL_DEFAULTS, ...JSON.parse(raw) }; } catch {}
+  try { const raw = getItem('tv-calibration'); if (raw) return { ...TV_CAL_DEFAULTS, ...kandaNycklar(JSON.parse(raw)) }; } catch {}
   return { ...TV_CAL_DEFAULTS };
 }
 

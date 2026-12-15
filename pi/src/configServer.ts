@@ -15,6 +15,7 @@ import {
 import { FRAME_MS } from './alsaMic.js';
 import type { PiLightEngine } from './piEngine.js';
 import { loadTvCalibration, TV_CAL_DEFAULTS } from './piEngine.js';
+import { kandaNycklar } from './installningar.js';
 import { getRuntimeHealth, getBleDownForMs } from './runtimeHealth.js';
 import { getPerf } from './perfStats.js';
 
@@ -953,25 +954,25 @@ export function startConfigServer(port = 3050): void {
     res.json({ active: attachedEngine?.isTvMode() ?? false, calibration: loadTvCalibration(), defaults: TV_CAL_DEFAULTS });
   });
   app.put('/api/tv-calibration', (req, res) => {
-    const merged = { ...loadTvCalibration(), ...(req.body ?? {}) };
+    const merged = { ...loadTvCalibration(), ...kandaNycklar(req.body) };
     setItem('tv-calibration', JSON.stringify(merged));
     attachedEngine?.reloadTvCalibration();
     res.json({ ok: true, active: attachedEngine?.isTvMode() ?? false, calibration: merged });
   });
 
   app.get('/api/calibration', (_req, res) => {
-    res.json(getJson<Record<string, unknown>>('light-calibration', {}));
+    res.json(kandaNycklar(getJson<Record<string, unknown>>('light-calibration', {})));
   });
 
   app.put('/api/calibration', (req, res) => {
     const engine = requireEngine(res);
     if (!engine) return;
-    const merged = { ...getJson<Record<string, unknown>>('light-calibration', {}), ...req.body };
+    const merged = kandaNycklar({ ...getJson<Record<string, unknown>>('light-calibration', {}), ...req.body });
     setItem('light-calibration', JSON.stringify(merged));
     engine.reloadCalibration();
-    // `audioClock` i kalibreringen styr ljudklockan i REALTID (A/B utan omstart).
-    if ('audioClock' in req.body) {
-      import('./alsaMic.js').then((m) => m.setAudioClockEnabled(!!(merged as any).audioClock)).catch(() => {});
+    // `audioClock` i anropet styr ljudklockan i REALTID (A/B utan omstart, pi/tools/kick-ab.py). Sparas inte.
+    if (req.body && 'audioClock' in req.body) {
+      import('./alsaMic.js').then((m) => m.setAudioClockEnabled(!!req.body.audioClock)).catch(() => {});
     }
     res.json({ ok: true });
   });
