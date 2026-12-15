@@ -1,16 +1,17 @@
 /**
- * ALSA microphone input → analysator → BandResult.
- * Uses native alsa-capture (direct snd_pcm_readi, no subprocess) — HARD REQUIRED.
- * Engine refuses to start mic if vendored binding can't be loaded (no arecord
- * fallback, since arecord adds ~30-50ms latency we deliberately avoid).
+ * MICEN (lotus): ALSA-infångningen och ljudperioden. Native alsa-capture (direkt snd_pcm_readi, ingen underprocess) är ett
+ * HÅRT KRAV: motorn vägrar starta micen om bindningen inte går att ladda (ingen arecord-reserv, den kostar 30-50 ms latens).
  *
- * EN KÄLLA (2026-08-23): den egna 1024-FFT-pipen är BORTA. Allt spektrum
- * beräknas nu EN gång, i audio-analyser (512 @375 Hz + 2048 @125 Hz), och
- * motorns BandResult härleds ur analysatorns oktavband/onsets. Ingen signal
- * beräknas längre två gånger → en plats att felsöka, en kalibrering.
- *
- * Event-driven: onFluxReady fyras på BAND_HOP-takt (~75 Hz) direkt
- * efter en analysator-hop, så motorn får noll extra latens.
+ * Varje ljudperiod (256 ramar, onAudioData): vänster kanal genom hi-shelven in i ringen, rå till inspelaren, och periodens
+ * summor vidare till delarna. Varje del äger sitt tillstånd och sin nollställning; start, stopp och låtbyte anropar dem:
+ *   frysVakt.ts   frysdetektorerna (byte-identisk buffert, nästan konstant RMS)
+ *   i2sVakt.ts    skräpkanalvakten på den oanvända högerkanalen
+ *   micAnalys.ts  analysatorn: hoppen ur ringen, ljudklockan, senaste ramen, kickringen, uppvärmningen
+ *   micBand.ts    motorns BandResult ur analysatorns ram, nivåhälsan, onFluxReady (väcker motorn var BAND_EVERY_HOPS:e hopp)
+ *   autogain.ts   gainen per Sonos-volym
+ *   micTakt.ts    ljudets fasta mått (sampeltakt, hopp, bandtakt, ring)
+ * Här ligger: ALSA-modulen, enheten, väntan på första ljudet, ringen, inspelarens genomgång, start, ljudperioden, vakten, stopp.
+ * Allt spektrum räknas EN gång, i analysatorn (2026-08-23); inget ljud räknas två gånger.
  */
 
 import { dlog, isDebugEnabled } from "./debugLog.js";
@@ -22,13 +23,10 @@ import { SAMPLE_RATE, RING_SIZE, RING_MASK, ANALYSER_HOP, BAND_EVERY_HOPS } from
 import type { Recorder } from './recorder/recorder.js';
 import { noteOverrun, noteNativeCall, SLOW_NATIVE_MS } from './runtimeHealth.js';
 
-
-let _overrunLogAt = 0;
-
-
+// ── ALSA-MODULEN ────────────────────────────────────────────────────────────────────────────────────
 // Dynamic import — alsa-capture is vendored as a fork in pi/vendor/alsa-capture/
 // (upstream nan@2.17 is incompatible with Node 24 V8). The fork bumps nan to ^2.26.2.
-// Resolution order: vendored fork → upstream npm pkg → arecord subprocess fallback.
+// Resolution order: vendored fork → upstream npm pkg. Ingen arecord-reserv (se HARD-FAIL nedan).
 let AlsaCapture: any = null;
 let useNative = false;
 let micBackend: 'alsa-vendored' | 'alsa-npm' | 'none' = 'none';
@@ -64,7 +62,36 @@ export function getMicBackend(): 'alsa-vendored' | 'alsa-npm' | 'none' {
   return micBackend;
 }
 
+// ── ENHETEN ─────────────────────────────────────────────────────────────────────────────────────────
+let capture: any = null;
+// LÄGSTA LATENS: hw:0,0 = rå hårdvara, ingen ALSA plugin-konvertering.
+// Kräver att engine matchar exakt format som soundcardet stödjer (INMP441
+// via google-voicehat-soundcard overlay = S32_LE 48kHz stereo — vilket är
+// precis vad vi konfigurerar i startMic). plughw skulle ge ~1-2ms extra.
+let currentDevice = process.env.ALSA_DEVICE ?? 'hw:0,0';
+// INMP441 (Google voiceHAT-soundcard overlay) levererar bara S32_LE.
+// Default till S32_LE; kan överridas via ALSA_FORMAT env för andra mikar.
+let currentFormat: 'S16_LE' | 'S32_LE' = (process.env.ALSA_FORMAT as any) ?? 'S32_LE';
 
+export function getAlsaDevice(): string {
+  return currentDevice;
+}
+
+export function setAlsaDevice(device: string): void {
+  if (device === currentDevice && capture) return;
+  currentDevice = device;
+  if (capture) {
+    stopMic();
+    startMic();
+  }
+}
+
+/** True om ALSA-capture är aktiv just nu. Används av idle-disconnect-pathen. */
+export function isMicActive(): boolean {
+  return capture !== null;
+}
+
+// ── FÖRSTA LJUDET ───────────────────────────────────────────────────────────────────────────────────
 type MicReadyWaiter = {
   resolve: () => void;
   reject: (error: Error) => void;
@@ -117,11 +144,7 @@ export function waitForFirstAudio(timeoutMs = 2500): Promise<void> {
   });
 }
 
-
-
-
-
-
+// ── RINGEN OCH LJUDPERIODENS TILLSTÅND ──────────────────────────────────────────────────────────────
 // Ring buffer for incoming PCM samples
 const ringBuf = new Float32Array(RING_SIZE);
 let ringPos = 0;
@@ -131,47 +154,29 @@ let ringPos = 0;
 // sampel (256 x 16 B per callback = ~750 kB/s skrap, halften av huvudtradens allt). En typad array ger en ren
 // float64 in och ut; vardet ar exakt detsamma.
 const hsState = new Float64Array(1);
-
-// TAL SOM SKRIVS PER LJUDPERIOD/HOP (skrapjakten 10-18): en modulvariabel (let) som far ett decimaltal far en ny HeapNumber
-// vid varje skrivning i V8 10 (Node 18 = Pi:ns version); falt i ett objekt skrivs pa plats. Samma varden som forr.
-const _mn = { lastAudioCbAt: 0, audioCbBytes: 0 };
-
-// FRYSVAKTEN (12-15) ligger i frysVakt.ts; sampelloopens summa lämnas dit per ljudperiod (frysPeriod).
-export { setMicPlaybackGate, getMicStableContentFrozenMs, getMicContentFrozenMs } from './frysVakt.js';
-
-// SKRÄPKANALEN (12-13) ligger i i2sVakt.ts.
-export { getMicJunkChannelMs } from './i2sVakt.js';
-
-
-
-// BANDEN OCH NIVÅHÄLSAN (12-15) ligger i micBand.ts; emitBands anropas därifrån var BAND_EVERY_HOPS:e hopp.
-export { onFluxReady, getLatestBands, getLastFFTTimestamp, getFFTFrameCount, getMicHealth, type BandResult, type MicHealth } from './micBand.js';
-
-// ANALYSATORN (12-15) ligger i micAnalys.ts; ringen här dräneras därifrån en gång per ljudperiod (analysPeriod).
-export { FRAME_MS } from './micTakt.js';
-export { setAudioClockEnabled, getLatestFrame, getAnalyserBeatErr, hintAnalyserTrackChange, setAnalyserBoundSure, getAnalyserBoundSure, getRecentKicks, getAnalyserCost } from './micAnalys.js';
-/** Uppvärmningen av analysatorns kod i tomgång (micAnalys.ts); avbryts om micen är öppen. */
-export function warmUpAnalyserInBackground(path: string, done: (r: { hops: number; ms: number; secs: number } | null) => void): void {
-  varmUppAnalysatorn(path, isMicActive, done);
-}
-
+// Hi-shelven räknas inne i sampelloopen (onAudioData), inte i en funktion: ett anrop per sampel är mätbart på Pi Zero 2 W.
 const hsGain = Math.pow(10, 9 / 20);  // +9dB hi-shelf for INMP441 at ~1m distance
 const HS_ALPHA = 0.15;
 // ring = hs + (rawPre - hs) * hsGain, med hs redan uppdaterad → återanvänd deltat:
 // (rawPre - hs_new) = (1 - HS_ALPHA) * d, alltså ring = hs_new + d * HS_D_COEFF.
 const HS_D_COEFF = (1 - HS_ALPHA) * hsGain;
 
+// TAL SOM SKRIVS PER LJUDPERIOD/HOP (skrapjakten 10-18): en modulvariabel (let) som far ett decimaltal far en ny HeapNumber
+// vid varje skrivning i V8 10 (Node 18 = Pi:ns version); falt i ett objekt skrivs pa plats. Samma varden som forr.
+const _mn = { lastAudioCbAt: 0, audioCbBytes: 0 };
 
+let _audioCbCount = 0;
+// (_audioCbBytes bor i _mn.audioCbBytes: passerar Smi-gransen 2^31 efter ~1,5 h ljud och gav sedan en ny HeapNumber per callback)
+let _audioCbFirstAt = 0;
+export function getAudioCbStats() {
+  return { count: _audioCbCount, bytes: _mn.audioCbBytes, firstAt: _audioCbFirstAt };
+}
 
+/** onAudioData:s återanvända periodbuffert (se SKRÄPJAKTEN i funktionen). */
+let _cbBytes = new Uint8Array(4096), _cbI32 = new Int32Array(_cbBytes.buffer), _cbI16 = new Int16Array(_cbBytes.buffer);
+let _overrunLogAt = 0;
 
-
-
-
-
-
-
-
-// ── INSPELAREN (flyttad 2026-09-24 till recorder/recorder.ts) ─────────
+// ── INSPELAREN (recorder/recorder.ts) ───────────────────────────────────────────────────────────────
 // Forbuffert, ra-fangst och fangstlogik bor i en egen modul BREDVID analysatorn (samma fil i pi-dmx).
 // Input-lagret lamnar bara rasamplen (vanster kanal, fore gain/EQ - samma som forr) per callback.
 // Funktionerna nedan finns kvar som tunna delegater sa konfigservern och ovriga anropare ar orda.
@@ -197,50 +202,32 @@ export function getRawCaptureLabel(): string { return _recorder ? _recorder.rawL
 /** WAV av det som samlats. Frigör bufferten — den behövs inte i drift. */
 export function getRawCaptureWav(): Buffer | null { return _recorder ? _recorder.takeWav() : null; }
 
-// NOTE: applyHighShelfSample inlined directly into onAudioData hot loop
-// (function call overhead per sample × 1920/cb = measurable on Pi Zero 2W).
+// ── DELARNA ─────────────────────────────────────────────────────────────────────────────────────────
+// FRYSVAKTEN ligger i frysVakt.ts; sampelloopens summa lämnas dit per ljudperiod (frysPeriod).
+export { setMicPlaybackGate, getMicStableContentFrozenMs, getMicContentFrozenMs } from './frysVakt.js';
+// SKRÄPKANALEN ligger i i2sVakt.ts.
+export { getMicJunkChannelMs } from './i2sVakt.js';
+// BANDEN OCH NIVÅHÄLSAN ligger i micBand.ts.
+export { onFluxReady, getLatestBands, getLastFFTTimestamp, getFFTFrameCount, getMicHealth, type BandResult, type MicHealth } from './micBand.js';
+// ANALYSATORN ligger i micAnalys.ts; ringen här dräneras därifrån en gång per ljudperiod (analysPeriod).
+export { FRAME_MS } from './micTakt.js';
+export { setAudioClockEnabled, getLatestFrame, getAnalyserBeatErr, hintAnalyserTrackChange, setAnalyserBoundSure, getAnalyserBoundSure, getRecentKicks, getAnalyserCost } from './micAnalys.js';
+// AUTOGAIN ligger i autogain.ts; den matas per bandram i micBand.ts.
+export { getEffectiveGain, getAutoGainTable, setGainLearnGate, setAutoGainFromVolume } from './autogain.js';
 
+/** Uppvärmningen av analysatorns kod i tomgång (micAnalys.ts); avbryts om micen är öppen. */
+export function warmUpAnalyserInBackground(path: string, done: (r: { hops: number; ms: number; secs: number } | null) => void): void {
+  varmUppAnalysatorn(path, isMicActive, done);
+}
 
+/** Låtbyte m.m.: bandens nivåer, frysvaktens nivå och analysatorns hopp börjar om. */
 export function resetFluxState(): void {
   bandNollstall();
   frysNivaNollstall();
   analysNollstall();
 }
 
-
-
-let capture: any = null;
-// LÄGSTA LATENS: hw:0,0 = rå hårdvara, ingen ALSA plugin-konvertering.
-// Kräver att engine matchar exakt format som soundcardet stödjer (INMP441
-// via google-voicehat-soundcard overlay = S32_LE 48kHz stereo — vilket är
-// precis vad vi konfigurerar i startMic). plughw skulle ge ~1-2ms extra.
-let currentDevice = process.env.ALSA_DEVICE ?? 'hw:0,0';
-// INMP441 (Google voiceHAT-soundcard overlay) levererar bara S32_LE.
-// Default till S32_LE; kan överridas via ALSA_FORMAT env för andra mikar.
-let currentFormat: 'S16_LE' | 'S32_LE' = (process.env.ALSA_FORMAT as any) ?? 'S32_LE';
-
-
-
-// AUTOGAIN (12-13) ligger i autogain.ts; härifrån läses micGainAuto, och autoGainFrame anropas per bandram i emitBands.
-export { getEffectiveGain, getAutoGainTable, setGainLearnGate, setAutoGainFromVolume } from './autogain.js';
-
-
-export function getAlsaDevice(): string {
-  return currentDevice;
-}
-
-export function setAlsaDevice(device: string): void {
-  if (device === currentDevice && capture) return;
-  currentDevice = device;
-  if (capture) {
-    stopMic();
-    startMic();
-  }
-}
-
-// (ALSA-watchdog removed in FIX 25 — Playback-watchdog in src/index.ts now
-// covers ALSA-stuck recovery via tickOkCount monitoring.)
-
+// ── START ───────────────────────────────────────────────────────────────────────────────────────────
 export function startMic(): void {
   if (capture) return;
 
@@ -299,23 +286,7 @@ export function startMic(): void {
   }
 }
 
-/** Shared audio data handler for both native and fallback paths */
-let _audioCbCount = 0;
-// (_audioCbBytes bor i _mn.audioCbBytes: passerar Smi-gransen 2^31 efter ~1,5 h ljud och gav sedan en ny HeapNumber per callback)
-let _audioCbFirstAt = 0;
-export function getAudioCbStats() {
-  return { count: _audioCbCount, bytes: _mn.audioCbBytes, firstAt: _audioCbFirstAt };
-}
-
-/** True om ALSA-capture är aktiv just nu. Används av idle-disconnect-pathen. */
-export function isMicActive(): boolean {
-  return capture !== null;
-}
-
-
-/** onAudioData:s återanvända periodbuffert (se SKRÄPJAKTEN i funktionen). */
-let _cbBytes = new Uint8Array(4096), _cbI32 = new Int32Array(_cbBytes.buffer), _cbI16 = new Int16Array(_cbBytes.buffer);
-
+// ── LJUDPERIODEN ────────────────────────────────────────────────────────────────────────────────────
 function onAudioData(buf: Buffer): void {
   const _cbT0 = performance.now();
   _mn.lastAudioCbAt = _cbT0;
@@ -355,7 +326,6 @@ function onAudioData(buf: Buffer): void {
   const needRec = buf.byteLength >> (currentFormat === 'S32_LE' ? 3 : 2);
   if (rec && _recScratch.length < needRec) _recScratch = new Float32Array(needRec);
   const recBuf = _recScratch;
-
 
   // SKRÄPJAKTEN 2026-10-17: en ny Int32Array/Int16Array-vy per ljudperiod (~190/s) var micvägens skräp (39 kB/s). Bytena kopieras i
   // stället till en återanvänd buffert med fasta vyer (2 kB memcpy per period); samma tal läses.
@@ -404,16 +374,7 @@ function onAudioData(buf: Buffer): void {
 
   frysPeriod(lightSumLocal, frameCount);   // frysdetektorerna (frysVakt.ts)
 
-
   i2sVaktPeriod(junkSum, frameCount);   // skräpkanal-detektorn (i2sVakt.ts)
-
-
-
-
-
-
-
-
 
   analysPeriod(ringBuf, ringPos, frameCount);   // analysatorns hopp och bandramarna (micAnalys.ts)
 
@@ -426,7 +387,7 @@ function onAudioData(buf: Buffer): void {
   noteNativeCall('alsa-audio-cb', _cbMs, _cbMs >= SLOW_NATIVE_MS ? `bytes=${buf.byteLength} hops=${analyserHopCount}` : undefined); }
 }
 
-// ── Mic-stall-watchdog (2026-08-25) ──
+// ── VAKTEN ──────────────────────────────────────────────────────────────────────────────────────────
 // ALSA-capturen kan sluta leverera audio-callbacks utan att fyra 'error' eller
 // 'close' (controller/DMA-stall). Då kommer inga FFT-frames → motorns tick
 // fryser → playback-watchdogen hard-restartade hela processen. Nu re-initieras
@@ -483,9 +444,9 @@ export function restartCapture(reason: string): boolean {
   return true;
 }
 
+// ── STOPP ───────────────────────────────────────────────────────────────────────────────────────────
 export function stopMic(): void {
   if (!capture) return;
-  
 
   if (_audioCbCount === 0) {
     rejectMicReadyWaiters('[ALSA] Microphone stopped before first audio callback');
@@ -499,7 +460,6 @@ export function stopMic(): void {
   hsState[0] = 0;
   ringPos = 0;
   ringBuf.fill(0);
-  // (smoothing-state finns inte längre i alsaMic — körs i engine.tickInner)
   bandNollstall();
   frysNollstall();
   i2sVaktNollstall();

@@ -171,7 +171,7 @@ let bandHopCounter = 0;
  */
 export function analysPeriod(ringBuf: Float32Array, ringPos: number, frameCount: number): void {
   const mask = RING_MASK;
-  // Portable analyser: egen 128-hop-tap (375 Hz), decoupled från 480-hop-FFT:n.
+  // Analysatorns egen 128-hop-tapp (375 Hz).
   // Dränera alla kompletta 128-block som ackumulerats. periodSize=256 → oftast
   // 2 hops per callback; jitter kan ge 1 eller 3. Läser bakåt från ringPos.
   analyserSamplesReceived += frameCount;
