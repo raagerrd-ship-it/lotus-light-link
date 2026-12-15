@@ -17,10 +17,10 @@ export interface BandResult {
   bassShare: number;
 }
 
-// Latest computed bands (static object — mutated in place)
+// Senaste banden (ett fast objekt som skrivs på plats).
 const latestBands: BandResult = { bassRms: 0, midHiRms: 0, totalRms: 0, flux: 0, bassShare: 0.5 };
 
-// TAL SOM SKRIVS PER BANDRAM (skrapjakten 10-18): falt i ett objekt skrivs pa plats, en modulvariabel (let) med decimaltal far en
+// TAL SOM SKRIVS PER LJUDPERIOD (skräpjakten 10-18): fält i ett objekt skrivs på plats, en modulvariabel (let) med decimaltal får en
 // ny HeapNumber vid varje skrivning.
 const _b = { debugPeakRaw: 0 };
 
@@ -34,8 +34,8 @@ export function bandTopp(prePeak: number): void {
   if (peak > _b.debugPeakRaw) _b.debugPeakRaw = peak;
 }
 
-// ── Event-driven band-callback ──
-let _onFluxReady: (() => void) | null = null;   // flux lases ur getLatestBands().flux (skrapjakten 10-18: forr ett boxat argument per band-event)
+// ── Motorn väcks per bandram ──
+let _onFluxReady: (() => void) | null = null;   // flux läses ur getLatestBands().flux (skräpjakten 10-18: förr ett boxat argument per bandram)
 
 export function onFluxReady(cb: (() => void) | null): void {
   _onFluxReady = cb;
@@ -58,7 +58,7 @@ let healthClipPct = 0;
 export interface MicHealth {
   /** Peak bandenergi 0..1+ i senaste fönstret (1.0 = 100 % ljus). */
   peak: number;
-  /** Andel band-frames (0..1) som slog i 100 %-taket. */
+  /** Andel bandramar (0..1) som slog i 100 %-taket. */
   clipPct: number;
   /** 'low' = för lite gain (peak < 0.15), 'hot' = i taket, annars 'ok'. */
   status: 'low' | 'ok' | 'hot';

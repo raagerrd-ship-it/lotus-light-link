@@ -28,10 +28,8 @@ const ANALYSER_CFG = {
   autoGainTarget: 0.75,
   maxGain: 200,
   noiseFloor: 0.0015,
-  // A/B-kontrollerad DSP: log-kompression, per-bin-whitening och novelty-normalisering.
-  // AV SOM STANDARD (2026-09-19): 09-04-bygget ignorerade flaggan tyst; nar ett HEAD-bygge deployades 17:10
-  // slog den till skarpt for forsta gangen och tempotraffen foll 30/64 -> 12/64 pa samma korpus (bench.mjs),
-  // live 50 % -> 16 % ok. Flaggan LOTUS_ONSET_ENH togs bort 12-14 (aldrig satt): av i koden.
+  // Onset-förbättringarna (log-kompression, vitning per bin, normaliserad novelty) är AV (2026-09-19): första gången de
+  // slog till skarpt föll tempoträffen 30/64 -> 12/64 på samma korpus (bench.mjs), live 50 % -> 16 % ok.
   onsetEnhancements: false,
 };
 const analyser = createAnalyser(ANALYSER_CFG);
@@ -39,13 +37,13 @@ kopplaAutogain((seed) => analyser.resetGain(seed));   // autogainens AGC-seed (a
 analyser.setGainLock(false);
 
 /**
- * UPPVARMNING I BAKGRUNDEN (2026-10-04, portad fran pi-dmx warmup.ts). V8 optimerar process() forst nar den varit het en
- * stund och kastar optimerad kod varje gang en gren kors forsta gangen (drop, tystnad, latgrans, tempokandidat) - matt pa
- * lotus: 0,3-0,85 s ren CPU-stallar de forsta 1-2 min efter varje kallstart (omstart 05:00, deploy). En SKRAP-instans med
- * samma konfig och samma roll (fast vid LOTUS_ANALYSER_SPLIT, annars all) kor DMX:s 74 s-klipp i bitar om hogst
- * 4 ms (forr flaggan LOTUS_WARMUP_BUDGET_MS, borttagen 12-14) per setImmediate-varv -> samma funktioner och objektformer blir varma, tillstandet kastas.
- * Bitarna halls korta (ALSA-bufferten) - pi-dmx 09-27: en synkron variant blockerade event-loopen 30-50 s.
- * LOTUS_WARMUP=<sokvag> valjer fil, LOTUS_WARMUP=0 stanger av.
+ * UPPVÄRMNING I BAKGRUNDEN (2026-10-04, portad från pi-dmx warmup.ts). V8 optimerar process() först när den varit het en
+ * stund och kastar optimerad kod varje gång en gren körs första gången (drop, tystnad, låtgräns, tempokandidat) - mätt på
+ * lotus: 0,3-0,85 s rena CPU-stopp de första 1-2 min efter varje kallstart (omstart 05:00, utläggning). En SKRÄP-instans med
+ * samma konfig och samma roll (fast vid LOTUS_ANALYSER_SPLIT, annars all) kör DMX:s 74 s-klipp i bitar om högst
+ * 4 ms per setImmediate-varv -> samma funktioner och objektformer blir varma, tillståndet kastas.
+ * Bitarna hålls korta (ALSA-bufferten) - pi-dmx 09-27: en synkron variant blockerade händelseloopen 30-50 s.
+ * LOTUS_WARMUP=<sökväg> väljer fil, LOTUS_WARMUP=0 stänger av.
  */
 export function varmUppAnalysatorn(path: string, micAktiv: () => boolean, done: (r: { hops: number; ms: number; secs: number } | null) => void): void {
   let d: Buffer;
@@ -54,15 +52,15 @@ export function varmUppAnalysatorn(path: string, micAktiv: () => boolean, done: 
   const n = (d.length - 44) >> 1, HOP = ANALYSER_CFG.hopSize;
   const BUDGET_MS = 4;
   const split = process.env.LOTUS_ANALYSER_SPLIT === 'worker' || process.env.LOTUS_ANALYSER_SPLIT === 'inline';
-  // Ingen worker kopplas till skrapets ringbuffert - fast-rollen skriver bara (blockerar aldrig) och laser ett tomt tillstand.
+  // Ingen worker kopplas till skräpets ringbuffert - fast-rollen skriver bara (blockerar aldrig) och läser ett tomt tillstånd.
   const an = split ? new Analyser(ANALYSER_CFG, { role: 'fast', split: createSplitBuffers() }) : new Analyser(ANALYSER_CFG);
   an.setGainLock(false);
   const buf = new Float32Array(HOP);
   const t0 = performance.now();
   let hops = 0, off = 0;
   const step = (): void => {
-    // ALDRIG SAMTIDIGT MED MUSIK (matt 16:51: deploy-omstart mitt i en lat -> 17 sena tickar 44-430 ms medan uppvarmningen
-    // korde). Uppvarmningen ar till for tomgang (omstarten 05:00); ar micen oppen avbryts den - koden varms da av musiken sjalv.
+    // ALDRIG SAMTIDIGT MED MUSIK (mätt 16:51: omstart mitt i en låt -> 17 sena tickar 44-430 ms medan uppvärmningen
+    // körde). Uppvärmningen är till för tomgång (omstarten 05:00); är micen öppen avbryts den - koden värms då av musiken själv.
     if (micAktiv()) { console.warn(`[warmup] avbruten efter ${hops} hop: micen ar oppen (musik)`); done(null); return; }
     try {
       const tSlice = performance.now();
@@ -73,7 +71,7 @@ export function varmUppAnalysatorn(path: string, micAktiv: () => boolean, done: 
         hops++; off += HOP;
       } while (off + HOP <= n && performance.now() - tSlice < BUDGET_MS);
     } catch (e) {
-      console.warn(`[warmup] avbruten efter ${hops} hop: ${(e as Error)?.message ?? e}`);   // skrapet far aldrig falla motorn
+      console.warn(`[warmup] avbruten efter ${hops} hop: ${(e as Error)?.message ?? e}`);   // skräpet får aldrig fälla motorn
       done(null); return;
     }
     if (off + HOP <= n) setImmediate(step);
@@ -83,29 +81,27 @@ export function varmUppAnalysatorn(path: string, micAktiv: () => boolean, done: 
 }
 
 /**
- * LJUDKLOCKAN AR PA (flaggan LOTUS_AUDIO_CLOCK togs bort 12-14; setAudioClockEnabled stanger av).
+ * LJUDKLOCKAN ÄR PÅ (setAudioClockEnabled stänger av).
  *
- * MATT 2026-09-04, samma lat pa bada sidor, AV/PA vaxlat var 90:e s inuti
- * laten, 17 segment, ~2300 onset-intervall per villkor (tools/kick-ab.py):
- *   ALLA          AV  MAD 5,67 ms  p90 22,7    PA  MAD 4,63 ms  p90 21,1
- *   NEW CLUB MIX  AV  MAD 5,67     p90 21,4    PA  MAD 4,30     p90 20,5
- * Battre pa varje rad, -18 % samlad median-jitter. Effekten ar verklig men
- * liten (~1 ms) — taktslaget ar ~450 ms och BLE-latensen 132.
+ * MÄTT 2026-09-04, samma låt på båda sidor, AV/PÅ växlat var 90:e s inuti
+ * låten, 17 segment, ~2300 onset-intervall per villkor (tools/kick-ab.py):
+ *   ALLA          AV  MAD 5,67 ms  p90 22,7    PÅ  MAD 4,63 ms  p90 21,1
+ *   NEW CLUB MIX  AV  MAD 5,67     p90 21,4    PÅ  MAD 4,30     p90 20,5
+ * Bättre på varje rad, -18 % samlad median-jitter. Effekten är verklig men
+ * liten (~1 ms) - taktslaget är ~450 ms och BLE-latensen 132.
  *
- * Tva tidigare A/B sade "ingen vinst" — de matte beatErr (musikens egen
- * fasspridning) pa OLIKA latar, och en 200 s korning var for kort. Lardomen:
- * matt som isolerar det man andrar, samma lat, nog med data.
+ * Två tidigare A/B sade "ingen vinst" - de mätte beatErr (musikens egen
+ * fasspridning) på OLIKA låtar, och en 200 s körning var för kort. Lärdomen:
+ * mått som isolerar det man ändrar, samma låt, nog med data.
  *
- * Mic-omstartsrisken (ljudklockan star still medan offset-filtret slapar) ar
- * stangd med en diskontinuitetsvakt i Analyser.setAudioClockMs.
+ * Risken vid mic-omstart (ljudklockan står still medan offset-filtret släpar) är
+ * stängd med en diskontinuitetsvakt i Analyser.setAudioClockMs.
  */
 let AUDIO_CLOCK_ON = true;
 /**
- * Runtime-brytare (fran kalibreringen `audioClock`). Kravdes for en arlig A/B:
- * miljovariabeln kraver omstart, och omstarten korsade en latgrans — darav
- * "olika latar" i forsta forsoket. Med den har kan villkoret vaxlas INUTI samma
- * lat utan att rora BLE-lanken. AV nollstaller analysatorns ljudklocka, annars
- * hade wallNow() fortsatt pa en stillastaende audioClockMs.
+ * Brytare i drift (från kalibreringens `audioClock`), så att AV och PÅ kan växlas INUTI samma låt utan omstart
+ * och utan att röra BLE-länken. AV nollställer analysatorns ljudklocka, annars hade wallNow() fortsatt på en
+ * stillastående audioClockMs.
  */
 export function setAudioClockEnabled(on: boolean): void {
   if (on === AUDIO_CLOCK_ON) return;
@@ -128,17 +124,17 @@ export function hintAnalyserTrackChange(windowMs = 5000): void {
 export function setAnalyserBoundSure(on: boolean): void { analyser.boundSure = on; }
 export function getAnalyserBoundSure(): boolean { return analyser.boundSure; }
 
-// ── Analyser cost budget (ms per 128-hop @ 375 Hz) ──────────────────────────
+// ── Analysatorns kostnad (ms per hopp, 375 hopp/s) ──
 // Budget = 1000/375 ≈ 2.67 ms per hop. Överskrids den kappar ALSA bufferten
 // och samples försvinner tyst → "ljuset känns segt" utan hög CPU. Mät ms/hop,
 // INTE CPU-% (referens: DMX Zero 2W 1.03–1.26 ms/hop, spak = BIG_EVERY).
 // EMA + max över senaste ~1s (~375 hops) exponeras via getAnalyserCost().
-const ANALYSER_BUDGET_MS = 1000 / 375; // ≈2.667 per 128-hop
-let analyserMsEMA = 0;                 // α=0.02 → ~50-hop tidskonstant
+const ANALYSER_BUDGET_MS = 1000 / 375; // ≈2,667 ms per hopp
+let analyserMsEMA = 0;                 // α = 0,02 → tidskonstant ~50 hopp
 let analyserMsMax = 0;                 // sedan senaste getAnalyserCost()-läsning
 /** Antal bearbetade hopp sedan motorstart. Nollställs ALDRIG: den är ljudklockans tidsbas (tiden får inte hoppa bakåt). */
 export let analyserHopCount = 0;
-/** Senaste slagens ra kickAtMs — fylls per FRAME, sa inget slag missas. */
+/** Senaste slagens råa kickAtMs - fylls per RAM, så att inget slag missas. */
 const KICK_RING = 64;
 const _kickRing = new Float64Array(KICK_RING);
 let _kickPos = 0, _kickLast = 0;
@@ -148,7 +144,7 @@ export function getRecentKicks(): number[] {
 
 let analyserOverBudgetCount = 0;       // hops > budget sedan senaste läsning
 export function getAnalyserCost(): { msEMA: number; msMax: number; hops: number; overBudget: number; budgetMs: number; split: ReturnType<Analyser['getSplitStats']> } {
-  // split: delad analysator (LOTUS_ANALYSER_SPLIT=worker): workerns lagg/kostnad/tappade records, null = odelad.
+  // split: delad analysator (LOTUS_ANALYSER_SPLIT=worker): workerns eftersläpning, kostnad och tappade poster; null = odelad.
   const out = { msEMA: analyserMsEMA, msMax: analyserMsMax, hops: analyserHopCount, overBudget: analyserOverBudgetCount, budgetMs: ANALYSER_BUDGET_MS, split: analyser.getSplitStats() };
   analyserMsMax = 0;
   analyserOverBudgetCount = 0;
@@ -164,43 +160,38 @@ let bandHopCounter = 0;
  */
 export function analysPeriod(ringBuf: Float32Array, ringPos: number, frameCount: number): void {
   const mask = RING_MASK;
-  // Analysatorns egen 128-hop-tapp (375 Hz).
+  // Dränera alla hela hopp som samlats: 256 ramar per period ger oftast 2 hopp, jitter kan ge 1 eller 3. Läser bakåt från ringPos.
   // Dränera alla kompletta 128-block som ackumulerats. periodSize=256 → oftast
   // 2 hops per callback; jitter kan ge 1 eller 3. Läser bakåt från ringPos.
   analyserSamplesReceived += frameCount;
   while (analyserSamplesReceived >= ANALYSER_HOP) {
     const off = analyserSamplesReceived;
     const start = (ringPos - off) & mask;
-    // Kopiering med indexloop, inte dst.set(ringBuf.subarray(...)): subarray skapade en ny vy per hop (~100 B,
-    // ~36 kB/s skrap). 128 float32 per hop kostar ingenting; samma varden som forut.
+    // Kopiering med indexloop, inte set(ringBuf.subarray(...)): subarray skapade en ny vy per hopp (~100 B,
+    // ~36 kB/s skräp). 128 float32 per hopp kostar ingenting; samma värden.
     for (let i = 0; i < ANALYSER_HOP; i++) analyserScratch[i] = ringBuf[(start + i) & mask];
-    // Ljudklockan VARJE hop, FORE ett ev. process(): slagtiden stamplas da ur
-    // sampelraknaren, inte ur vaggklockan vid leverans. Se Analyser.setAudioClockMs.
-    // setAudioClockEnabled(false) stanger av matningen -> analysatorn faller tillbaka pa
-    // Date.now(), alltsa exakt det gamla beteendet. Finns for A/B av fixen live;
-    // replay-banken kan inte mata den (den kor redan pa sampelklockan).
+    // Ljudklockan VARJE hopp, FÖRE process(): slagtiden stämplas då ur sampelräknaren, inte ur väggklockan vid
+    // leverans (se Analyser.setAudioClockMs). Med setAudioClockEnabled(false) faller analysatorn tillbaka på Date.now().
     if (AUDIO_CLOCK_ON) analyser.setAudioClockMs(analyserHopCount * HOP_MS);
-    // Analysatorns kostnad mats bara med felsokning pa (PUT /api/debug/verbose, 2026-10-04 agaren) - ren diagnostik.
+    // Analysatorns kostnad mäts bara med felsökningen på (PUT /api/debug/verbose) - ren diagnostik.
     const t0 = isDebugEnabled() ? performance.now() : 0;
     latestFrame = analyser.process(analyserScratch);
-    // KICK-RING HAR, inte i motorn: ticken (~53 Hz) ser bara var ~7:e av
-    // analysatorns 375 frames/s, och kickAtMs ar nollskild pa EN hop per slag.
-    // Uppmatt: 2 slag fangade pa 12 s vid 130 BPM (~26 verkliga). Har passerar
-    // alla. (Samma aliasering drabbar PLL:ens "farska kickAtMs" - se piEngine.)
+    // KICKRINGEN FYLLS HÄR, inte i motorn: ticken ser bara var ~7:e av analysatorns 375 ramar/s, och kickAtMs är
+    // nollskild på ETT hopp per slag. Uppmätt: 2 slag fångade på 12 s vid 130 BPM (~26 verkliga). Här passerar alla.
     if (latestFrame && latestFrame.kickAtMs > 0 && latestFrame.kickAtMs !== _kickLast) {
       _kickLast = latestFrame.kickAtMs;
       _kickRing[_kickPos] = _kickLast; _kickPos = (_kickPos + 1) % KICK_RING;
     }
     if (t0 > 0) {
       const dt = performance.now() - t0;
-      // EMA (alfa=0.02, ~50 anrop) + max sedan senaste lasning
+      // EMA (α = 0,02, ~50 hopp) + max sedan senaste läsning
       analyserMsEMA = analyserMsEMA === 0 ? dt : analyserMsEMA + 0.02 * (dt - analyserMsEMA);
       if (dt > analyserMsMax) analyserMsMax = dt;
       if (dt > ANALYSER_BUDGET_MS) analyserOverBudgetCount++;
     }
-    analyserHopCount++;   // = antal process()-anrop (frames), inte 128-hop
+    analyserHopCount++;   // antal process()-anrop
     analyserSamplesReceived -= ANALYSER_HOP;
-    // Band-event mot motorn var BAND_EVERY_HOPS:e analysator-hop (~75 Hz).
+    // Bandram till motorn var BAND_EVERY_HOPS:e hopp.
     if (++bandHopCounter >= BAND_EVERY_HOPS) {
       bandHopCounter = 0;
       if (latestFrame) emitBands(latestFrame);

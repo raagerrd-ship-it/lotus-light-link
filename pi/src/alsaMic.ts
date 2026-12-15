@@ -24,17 +24,15 @@ import type { Recorder } from './recorder/recorder.js';
 import { noteOverrun, noteNativeCall, SLOW_NATIVE_MS } from './runtimeHealth.js';
 
 // ── ALSA-MODULEN ────────────────────────────────────────────────────────────────────────────────────
-// Dynamic import — alsa-capture is vendored as a fork in pi/vendor/alsa-capture/
-// (upstream nan@2.17 is incompatible with Node 24 V8). The fork bumps nan to ^2.26.2.
-// Resolution order: vendored fork → upstream npm pkg. Ingen arecord-reserv (se HARD-FAIL nedan).
+// alsa-capture ligger som en egen gren i pi/vendor/alsa-capture/ (uppströms nan@2.17 går inte ihop med V8 i Node 24;
+// grenen har nan ^2.26.2). Ordning: den vendrade grenen, sedan npm-paketet. Ingen arecord-reserv (se HÅRT KRAV nedan).
 type AlsaKlass = typeof import('alsa-capture').default;   // typerna i types.d.ts; den vendrade bindningen har samma yta
 let AlsaCapture: AlsaKlass | null = null;
 let micBackend: 'alsa-vendored' | 'alsa-npm' | 'none' = 'none';
 let nativeImportError: string | null = null;
 
-// HARD-FAIL POLICY (2026-04-20): användaren har valt lägsta möjliga latens →
-// arecord-fallback är borttagen. Engine vägrar starta mic om native binding
-// saknas, så vi inte tyst hamnar i ett 30-50ms-läge utan att märka det.
+// HÅRT KRAV (2026-04-20): lägsta möjliga latens är vald, så arecord-reserven är borttagen. Motorn vägrar starta micen
+// om bindningen saknas, så att vi inte tyst hamnar i ett läge med 30-50 ms extra.
 try {
   AlsaCapture = (await import('../vendor/alsa-capture/index.js')).default as AlsaKlass;
   micBackend = 'alsa-vendored';
@@ -55,13 +53,10 @@ try {
 
 // ── ENHETEN ─────────────────────────────────────────────────────────────────────────────────────────
 let capture: InstanceType<AlsaKlass> | null = null;
-// LÄGSTA LATENS: hw:0,0 = rå hårdvara, ingen ALSA plugin-konvertering.
-// Kräver att engine matchar exakt format som soundcardet stödjer (INMP441
-// via google-voicehat-soundcard overlay = S32_LE 48kHz stereo — vilket är
-// precis vad vi konfigurerar i startMic). plughw skulle ge ~1-2ms extra.
+// LÄGSTA LATENS: hw:0,0 = rå hårdvara utan ALSA:s omvandlingslager. Kräver exakt det format ljudkortet ger (INMP441
+// via google-voicehat-soundcard = S32_LE 48 kHz stereo, det som startMic ställer in). plughw ger 1-2 ms extra.
 let currentDevice = process.env.ALSA_DEVICE ?? 'hw:0,0';
-// INMP441 (Google voiceHAT-soundcard overlay) levererar bara S32_LE.
-// Default till S32_LE; kan överridas via ALSA_FORMAT env för andra mikar.
+// INMP441 ger bara S32_LE. Miljövariabeln ALSA_FORMAT väljer S16_LE för andra mikar.
 let currentFormat: 'S16_LE' | 'S32_LE' = (process.env.ALSA_FORMAT as 'S16_LE' | 'S32_LE' | undefined) ?? 'S32_LE';
 
 export function getAlsaDevice(): string {
@@ -77,7 +72,7 @@ export function setAlsaDevice(device: string): void {
   }
 }
 
-/** True om ALSA-capture är aktiv just nu. Används av idle-disconnect-pathen. */
+/** Sant om ALSA-infångningen är öppen just nu. */
 export function isMicActive(): boolean {
   return capture !== null;
 }
@@ -95,8 +90,7 @@ let micReadyWaiters: MicReadyWaiter[] = [];
 function clearMicReadyWaiters(): MicReadyWaiter[] {
   const waiters = micReadyWaiters;
   micReadyWaiters = [];
-  // Säkerhetsnät: rensa alla pending timers så timeouten inte triggar mot
-  // en redan ersatt waiter-array vid snabba startMic/stopMic-cykler.
+  // Väntarnas timrar rensas, så att ingen tidsgräns löser ut mot en redan ersatt lista vid snabba start/stopp.
   for (const w of waiters) {
     try { clearTimeout(w.timer); } catch {}
   }
@@ -117,7 +111,7 @@ function rejectMicReadyWaiters(message: string): void {
   }
 }
 
-/** Resolves when the first audio callback arrives, rejects on capture error/timeout. */
+/** Löses när första ljudperioden kommer; avvisas vid fel i infångningen eller när tiden går ut. */
 export function waitForFirstAudio(timeoutMs = 2500): Promise<void> {
   if (_audioCbCount > 0) return Promise.resolve();
   if (micStartError) return Promise.reject(new Error(micStartError));
@@ -136,28 +130,27 @@ export function waitForFirstAudio(timeoutMs = 2500): Promise<void> {
 }
 
 // ── RINGEN OCH LJUDPERIODENS TILLSTÅND ──────────────────────────────────────────────────────────────
-// Ring buffer for incoming PCM samples
+// Ringen: inkommande sampel (vänster kanal efter hi-shelven).
 const ringBuf = new Float32Array(RING_SIZE);
 let ringPos = 0;
 
-// High-shelf filter state. I en Float64Array, INTE en modul-`let` (skrapjakten 2026-09-30): lasen av en
-// modulvariabel ar taggad, sa loopens `hs`-fas i onAudioData boxades - TurboFan allokerade ett HeapNumber per
-// sampel (256 x 16 B per callback = ~750 kB/s skrap, halften av huvudtradens allt). En typad array ger en ren
-// float64 in och ut; vardet ar exakt detsamma.
+// Hi-shelvens tillstånd. I en Float64Array, INTE en modul-`let` (skräpjakten 2026-09-30): läsningen av en
+// modulvariabel är taggad, så loopens `hs` i onAudioData boxades - TurboFan allokerade ett HeapNumber per
+// sampel (256 x 16 B per ljudperiod = ~750 kB/s skräp, hälften av huvudtrådens allt). En typad array ger en ren
+// float64 in och ut; värdet är exakt detsamma.
 const hsState = new Float64Array(1);
 // Hi-shelven räknas inne i sampelloopen (onAudioData), inte i en funktion: ett anrop per sampel är mätbart på Pi Zero 2 W.
-const hsGain = Math.pow(10, 9 / 20);  // +9dB hi-shelf for INMP441 at ~1m distance
+const hsGain = Math.pow(10, 9 / 20);  // +9 dB hi-shelf för INMP441 på ~1 m avstånd
 const HS_ALPHA = 0.15;
 // ring = hs + (rawPre - hs) * hsGain, med hs redan uppdaterad → återanvänd deltat:
 // (rawPre - hs_new) = (1 - HS_ALPHA) * d, alltså ring = hs_new + d * HS_D_COEFF.
 const HS_D_COEFF = (1 - HS_ALPHA) * hsGain;
 
-// TAL SOM SKRIVS PER LJUDPERIOD/HOP (skrapjakten 10-18): en modulvariabel (let) som far ett decimaltal far en ny HeapNumber
-// vid varje skrivning i V8 10 (Node 18 = Pi:ns version); falt i ett objekt skrivs pa plats. Samma varden som forr.
+// TAL SOM SKRIVS PER LJUDPERIOD (skräpjakten 10-18): en modulvariabel (let) som får ett decimaltal får en ny HeapNumber
+// vid varje skrivning i V8; fält i ett objekt skrivs på plats. audioCbBytes passerar dessutom Smi-gränsen 2^31 efter ~1,5 h ljud.
 const _mn = { lastAudioCbAt: 0, audioCbBytes: 0 };
 
 let _audioCbCount = 0;
-// (_audioCbBytes bor i _mn.audioCbBytes: passerar Smi-gransen 2^31 efter ~1,5 h ljud och gav sedan en ny HeapNumber per callback)
 let _audioCbFirstAt = 0;
 export function getAudioCbStats() {
   return { count: _audioCbCount, bytes: _mn.audioCbBytes, firstAt: _audioCbFirstAt };
@@ -168,24 +161,24 @@ let _cbBytes = new Uint8Array(4096), _cbI32 = new Int32Array(_cbBytes.buffer), _
 let _overrunLogAt = 0;
 
 // ── INSPELAREN (recorder/recorder.ts) ───────────────────────────────────────────────────────────────
-// Forbuffert, ra-fangst och fangstlogik bor i en egen modul BREDVID analysatorn (samma fil i pi-dmx).
-// Input-lagret lamnar bara rasamplen (vanster kanal, fore gain/EQ - samma som forr) per callback.
-// Funktionerna nedan finns kvar som tunna delegater sa konfigservern och ovriga anropare ar orda.
+// Förbuffert, råfångst och fångstlogik bor i en egen modul BREDVID analysatorn (samma fil i pi-dmx).
+// Härifrån lämnas bara råsamplen (vänster kanal, före gain och hi-shelv) per ljudperiod.
+// Funktionerna nedan är tunna genomgångar som vägarna i servern anropar.
 let _recorder: Recorder | null = null;
 let _recScratch = new Float32Array(1024);
-/** Koppla inspelaren till input-lagret (null kopplar ur). */
+/** Koppla inspelaren till micen (null kopplar ur). */
 export function attachRecorder(r: Recorder | null): void { _recorder = r; }
 export function enablePreroll(on: boolean): void { _recorder?.enablePreroll(on); }
-/** Starta en ra-fangst (se Recorder.startRaw). Utan inspelare: 0. */
+/** Starta en råfångst (se Recorder.startRaw). Utan inspelare: 0. */
 export function startRawCapture(seconds: number, label?: string, fullRate = false, prerollS = 0): number {
   return _recorder ? _recorder.startRaw(seconds, label, fullRate, prerollS) : 0;
 }
 export function getRawCaptureStatus(): { active: boolean; seconds: number; done: boolean; label: string } {
   return _recorder ? _recorder.rawStatus() : { active: false, seconds: 0, done: false, label: '' };
 }
-/** Filnamnsvanligt latnamn, t.ex. "ricky-rose-utan-dig-90". Tomt om inget angavs. */
+/** Filnamnsvänligt låtnamn, t.ex. "ricky-rose-utan-dig-90". Tomt om inget angavs. */
 export function getRawCaptureLabel(): string { return _recorder ? _recorder.rawLabel() : ''; }
-/** WAV av det som samlats. Frigör bufferten — den behövs inte i drift. */
+/** WAV av det som samlats. Frigör bufferten - den behövs inte i drift. */
 export function getRawCaptureWav(): Buffer | null { return _recorder ? _recorder.takeWav() : null; }
 
 // ── DELARNA ─────────────────────────────────────────────────────────────────────────────────────────
@@ -215,7 +208,7 @@ function startFel(message: string): void {
 export function startMic(): void {
   if (capture) return;
 
-  _captureOpenedAt = performance.now();   // C2: baseline för first-audio-stall
+  _captureOpenedAt = performance.now();   // stallvaktens utgångspunkt tills första ljudet kommit
   micStartError = null;
   _audioCbCount = 0;
   _mn.audioCbBytes = 0;
@@ -230,11 +223,9 @@ export function startMic(): void {
     );
     return;
   }
-  // Native path — direct ALSA snd_pcm_readi(), no subprocess.
-  // periodSize=256 frames (~5.8ms) på Pi Zero 2W. 128 var för aggressivt:
-  // ALSA-tråden väcktes var 2.9:e ms och JS hann inte tömma → buffer overrun
-  // konstant → engine fick inga FFT-frames → 0% output.
-  // Bindningen sätter buffer = period × 8 = ~46ms headroom mot eventloop-jitter.
+  // Direkt snd_pcm_readi, ingen underprocess. Perioden är 256 ramar (~5,3 ms): 128 var för tätt på Pi Zero 2 W -
+  // ALSA-tråden väcktes var 2,7:e ms, JS hann inte tömma och bufferten rann över hela tiden (0 % ut).
+  // Bindningen sätter bufferten till 8 perioder = ~43 ms marginal mot jitter i händelseloopen.
   capture = new AlsaCapture({
     channels: 2,
     rate: SAMPLE_RATE,
@@ -246,7 +237,7 @@ export function startMic(): void {
   capture.on('audio', onAudioData);
   capture.on('overrun', () => {
     noteOverrun();
-    // Loggen är throttlad — räknaren i /api/status.runtime är sanningen.
+    // Loggraden kommer högst var 10:e s - räknaren i /api/status.runtime är sanningen.
     if (_overrunLogAt + 10000 < Date.now()) {
       _overrunLogAt = Date.now();
       console.warn('[ALSA] Buffer overrun detected');
@@ -277,13 +268,10 @@ function onAudioData(buf: Buffer): void {
   if (_audioCbCount === 50 || _audioCbCount === 200 || (isDebugEnabled() && _audioCbCount % 1000 === 0)) {
     dlog(`[ALSA] audio cb count=${_audioCbCount}, totalBytes=${_mn.audioCbBytes}, analyserHops=${analyserHopCount}`);
   }
-  // Stereo interleaved → ta bara vänster kanal.
-  // INMP441 har ett mic-element; R är tyst (exakt 0) — används av skräpkanal-detektorn nedan.
-  // Hi-shelf (single-pole) inlinad i loop:en — sparar en function call per sample.
-  // RINGEN ÄR O-GAINAD (2026-08-24): användarens gain appliceras inte här längre.
-  // Analys-tappen skalas ENBART av analysatorns AGC; ljus-tappen med micGain på
-  // den linjära RMS:en nedan. En delad gain på rå-PCM:en fick analysatorn att
-  // klippa (level pinnad 100 %) och blandade ihop de två vägarna.
+  // Stereo, vartannat sampel: bara vänster kanal används. INMP441 har ett mic-element; höger är tyst (exakt 0)
+  // och läses av skräpkanalvakten. Hi-shelven (en pol) räknas i loopen, utan funktionsanrop per sampel.
+  // RINGEN ÄR UTAN GAIN (2026-08-24): analysatorns väg skalas ENBART av analysatorns AGC, ljusets nivå av micGain
+  // (micBand.ts). En delad gain på råsamplen fick analysatorn att klippa (nivån låst på 100 %).
   
   const hsAlpha = HS_ALPHA;
   let hs = hsState[0];
@@ -291,9 +279,9 @@ function onAudioData(buf: Buffer): void {
   let pos = ringPos;
   const ring = ringBuf;
   const mask = RING_MASK;
-  // Debug-peak (pre-gain) — nivå-hälsan mäts på bandenergin i emitBands().
+  // Periodens topp före gain (felsökningens nivårad).
   let prePeak = 0;
-  // LJUS-TAPP: block-RMS på rå signal (gain appliceras efteråt → linjärt).
+  // Vänsterkanalens kvadratsumma (frysvakten).
   let lightSumLocal = 0;
   // SKRÄPKANALEN (12-13): höger I2S-kanal är oanvänd och exakt 0 när styrenheten är frisk.
   let junkSum = 0;
@@ -336,45 +324,41 @@ function onAudioData(buf: Buffer): void {
 
   analysPeriod(ringBuf, ringPos, frameCount);   // analysatorns hopp och bandramarna (micAnalys.ts)
 
-  // Hela audio-callbacken (downmix + analysator-hops + engine-tick) är det enda
-  // som kör på event-loopen i mic-vägen. Tar den >200ms är det den som fryser
-  // ticken — noteNativeCall loggar med kontext och exponerar maxNativeCallMs.
-  // Kontextstrangen byggs bara nar den loggas (>= SLOW_NATIVE_MS) - forr byggdes den i varje callback (~190/s).
-  // _cbT0 ar funktionell (_lastAudioCbAt, mic-stallvakten); bara matningen av callbackens langd ligger bakom felsokning.
+  // Ljudperioden (sampelloopen, analysatorns hopp och motorns tick) är det enda som kör på händelseloopen i micvägen.
+  // Tar den lång tid är det den som fryser ticken: noteNativeCall loggar den med sammanhang. Mätningen görs bara med
+  // felsökningen på, och strängen byggs bara när den loggas (>= SLOW_NATIVE_MS). _cbT0 behövs alltid (stallvakten).
   if (isDebugEnabled()) { const _cbMs = performance.now() - _cbT0;
   noteNativeCall('alsa-audio-cb', _cbMs, _cbMs >= SLOW_NATIVE_MS ? `bytes=${buf.byteLength} hops=${analyserHopCount}` : undefined); }
 }
 
 // ── VAKTEN ──────────────────────────────────────────────────────────────────────────────────────────
-// ALSA-capturen kan sluta leverera audio-callbacks utan att fyra 'error' eller
-// 'close' (controller/DMA-stall). Då kommer inga FFT-frames → motorns tick
-// fryser → playback-watchdogen hard-restartade hela processen. Nu re-initieras
-// bara capturen. Anropas från 1 Hz-schedulern i index.ts.
+// Infångningen kan sluta leverera ljudperioder utan 'error' eller 'close' (styrkretsen eller DMA hänger sig). Då kommer
+// inga bandramar och motorns tick fryser. Vakten i index.ts (1 Hz) frågar isMicStalled och öppnar då bara om
+// infångningen (restartCapture), inte hela processen.
 const MIC_STALL_MS = 1500;
 
-// C1/C2: reopen skjuts upp så gamla capture-tråden hinner släppa hw:0,0
-// (annars -EBUSY-race), och "startad men aldrig levererat" räknas som stall så
-// watchdogen fortsätter retria en mic som aldrig ger sin första callback.
+// Öppningen skjuts upp 120 ms så att den gamla infångningstråden hinner släppa enheten (annars EBUSY). En infångning
+// som öppnats men aldrig levererat räknas som stannad efter 3 s, så att vakten fortsätter försöka.
 const REOPEN_DELAY_MS = 120;
 const FIRST_AUDIO_GRACE_MS = 3000;
 let _reopenPending = false;
 let _captureOpenedAt = 0;
 
-/** True om capturen är aktiv men inte levererat audio på MIC_STALL_MS. */
+/** Sant om infångningen är öppen men inte har levererat ljud på MIC_STALL_MS. */
 export function isMicStalled(): boolean {
-  if (_reopenPending) return false;            // reopen är på väg — vänta ut den
+  if (_reopenPending) return false;            // en ny öppning är på väg - vänta ut den
   if (!capture) return false;
   if (_mn.lastAudioCbAt === 0) {
-    // C2: aldrig levererat sedan open → stall efter grace-perioden.
+    // Aldrig levererat sedan öppningen: stannad efter FIRST_AUDIO_GRACE_MS.
     return _captureOpenedAt > 0 && performance.now() - _captureOpenedAt >= FIRST_AUDIO_GRACE_MS;
   }
   return performance.now() - _mn.lastAudioCbAt >= MIC_STALL_MS;
 }
 
-/** Stäng och starta om ALSA-capturen utan process-restart. */
+/** Stäng och öppna om infångningen utan att starta om processen. */
 export function restartCapture(reason: string): boolean {
   if (_reopenPending) return true;             // redan på väg
-  if (!capture) return false;                  // C3: icke-omstartbart (ej wedged)
+  if (!capture) return false;                  // inget att öppna om
   const ageMs = _mn.lastAudioCbAt === 0 ? -1 : Math.round(performance.now() - _mn.lastAudioCbAt);
   console.warn(`[ALSA] restartCapture (${reason}): senaste audio-cb ${ageMs}ms sedan — re-initierar capturen`);
   try { stopMic(); } catch (e: any) { console.warn(`[ALSA] stopMic under restart: ${e?.message ?? e}`); }
@@ -388,8 +372,7 @@ export function restartCapture(reason: string): boolean {
       console.error(`[ALSA] startMic under restart misslyckades: ${e?.message ?? e}`);
       return;
     }
-    // Bekräfta att capturen faktiskt levererar — annars markerar isMicStalled()
-    // den som stall igen efter grace-perioden och watchdogen retriar.
+    // Kommer inget ljud markerar isMicStalled den som stannad igen efter 3 s, och vakten försöker på nytt.
     void waitForFirstAudio(FIRST_AUDIO_GRACE_MS).catch(() => {
       console.warn('[ALSA] restartCapture: ingen audio inom grace — watchdogen retriar');
     });
@@ -407,7 +390,6 @@ export function stopMic(): void {
     resolveMicReadyWaiters();
   }
 
-  // Endast native-pathen finns kvar (arecord-fallback borttagen 2026-04-20)
   capture.close();
   capture = null;
   hsState[0] = 0;

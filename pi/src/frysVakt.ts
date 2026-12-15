@@ -7,8 +7,8 @@ import { SAMPLE_RATE } from './micTakt.js';
 
 // MIC-TAPPEN: ~130 ms EMA av RÅ (o-gainad) block-RMS. Sedan 11-29 INTE ljusets nivå (den är analysatorns frame.inputRms, se
 // emitBands i alsaMic.ts) - bara mic-hälsan (frysvakten).
-// TAL SOM SKRIVS PER LJUDPERIOD (skrapjakten 10-18): en modulvariabel (let) som far ett decimaltal far en ny HeapNumber
-// vid varje skrivning i V8 10 (Node 18 = Pi:ns version); falt i ett objekt skrivs pa plats. Samma varden som forr.
+// TAL SOM SKRIVS PER LJUDPERIOD (skräpjakten 10-18): en modulvariabel (let) som får ett decimaltal får en ny HeapNumber
+// vid varje skrivning i V8; fält i ett objekt skrivs på plats.
 const _f = { lightRawRms: 0, lastLightSum: -1, stableRmsSince: 0, stableRmsValue: 0 };
 let _lastFrameCount = -1;
 export let _contentFreezeStreak = 0;
