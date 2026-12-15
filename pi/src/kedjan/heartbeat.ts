@@ -2,17 +2,15 @@
  * HEARTBEAT = ENERGILAGRET (lotus). Ligger EFTER effekten: effekten lämnar sitt fulla ljus (form = 1) och färgen, och här läggs
  * låtens energi på: ljuset = effektens ljus × TAKET × VÅGEN. "Nej"-vägen: pa = 0 släpper effektens ljus orört förbi.
  * Ordningen varje tick:
- *   1. NIVÅN    musik: frame.bassEnergy rakt av (låtens energi ur analysatorn).
- *               TV: eget dB-fönster mot ett auto-ankare på bandens nivå (tvNiva), sedan TV:ns utjämning och attack/släpp (mjuka).
+ *   1. NIVÅN    frame.bassEnergy rakt av (låtens energi ur analysatorn).
  *   2. TYSTNAD  effektens tystnad (ljus.tyst, räknas i kedjan/effekt.ts) -> nivån 0.
  *   3. SLAGTIDERNA (se Slagtider): stigtiden och leaden ur tempot, klockans fas och slagstarterna (status, inspelaren).
  *   4. TAKET    följer nivån i ETT steg (TAKET): upp över uppMs, ner över nerMs.
  *   5. VÅGEN    hjärtslaget (kedjan/hjartslag.ts, kärnan som delas med DMX): slår med basen, klockan tänder i förväg.
- *   6. TV-TONINGEN bara i TV-läget: egen upp/ner-tidskonstant på ljuset ut (cal.tvFadeInMs / tvFadeOutMs).
+ * TV-läget är en egen effekt (kedjan/effektTv.ts) som säger nej till heartbeat: då räknar blocket vidare men släpper ljuset orört.
  */
 import type { HeartbeatBlock } from './motor.js';
 import type { LotusInfo } from './input.js';
-import type { TvCalibration } from '../installningar.js';
 import type { DirigentVal } from './dirigent.js';
 import type { LotusLjus } from './effekt.js';
 import { glid } from './effektram.js';   // glidningen per tick (samma fil som DMX, ritningen steg 14)
@@ -21,7 +19,7 @@ import { Hjartslag } from './hjartslag.js';   // vågen (12-01): slår med basen
 /** TAKET (musik): följer frame.bassEnergy i ETT steg (12-15; förr fyra steg i rad: basens utjämning, formens utjämning,
  *  attack/släpp och takets fall). golv = basenergin där taket är släckt. uppMs = hur fort taket följer uppåt: 400 ms gör att
  *  taket lägger sig på basens medelnivå och inte på varje kicks topp (kortare = ljusare tak, 120 gav +6 procentenheter i bänken).
- *  nerMs = takets fall. TV-läget formar sin nivå själv (tvNiva + mjuka) och går upp direkt, ner över nerMs. */
+ *  nerMs = takets fall. */
 export const TAKET = { golv: 0.45, uppMs: 400, nerMs: 2500 };
 /** KLOCKANS FAS (förr PHASE_BIAS_MS i motorn): konsumentens offset mot analysatorns klocka - klockans fas ligger 20 ms sent mot
  *  Beat This! (bänk, 136 låtar). En offset, ingen kopia av klockan. */
@@ -113,9 +111,6 @@ export const STAMNING = {
  *  heartbeat. Borta: basens partinivå (bassLevel), sektionsdynamiken mot refrängen (sectionLevelVsHighDb), förvarningen före refrängen (expectHighInMs) och sektionstabellen
  *  ur låtminnet (tak och pulsdjup per del). */
 
-/** Diagnostikfälten TV-formen skriver (DiagSnapshot i diagnostik.ts). */
-export interface EffektDiag { wlevel?: number; wdb?: number; wdbSlow?: number; anchorDb?: number }
-
 export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, LotusLjus> {
   /** Nivån ut denna tick (diagnostiken energyForm). */
   form = 0;
@@ -127,18 +122,8 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _taktW = 0;
   get effW(): number { return this._taktW; }
   // ── formen ──
-  private _wlevelSm?: number;   // TV: asymmetrisk EMA av frekvensviktad nivå före dB-mappning
-  private _wdbSlow?: number;    // TV: långsamt dB-ankare; följer uppåt tre gånger långsammare
-  private _lastShape?: number;
-  private _clipRunMs = 0;
-  /** TV: ankaret följer med tau/10 fram till denna tid (play-start/anslutning). */
-  ankareSnabbtTill = 0;
-  /** Utjämnad form (steg 3), läses av pulsens energigrind i piEngine och /api/status. */
-  shapeSm?: number;
-  /** Attack/släpp-formen (steg 4), läses som reserv av pulsens energigrind och /api/status (energySm). */
-  smoothed = 0;
-  /** Steg 4 klampad 0..1 (diagnostiken shape). */
-  shapeUt = 0;
+  /** Nivån in i taket (diagnostiken shapeSm, energySm och shape). */
+  shapeSm = 0; smoothed = 0; shapeUt = 0;
   /** Effektens tystnad denna tick. */
   tyst = false;
   // ── taket och effekterna ──
@@ -150,123 +135,18 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _visT = NaN; private _formUt = -1; private _hDir = 0;   // jämna kurvan (j1): senaste visning, ljuset ut, riktningen
   private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469; private _kVakt = NaN;   // kickarna: dalen sedan förra kicken, dess tid, intervallet, senaste räknade slaget
 
-  /** TV-TONINGENS tillstånd (formen 0..1); -1 = starta på nästa värde. */
-  tvSm = -1;
-  constructor(private readonly periodMs: number, private readonly diag: EffektDiag) {}
-
-  /** Ny session (play/anslutning): formen och pulsen börjar om. TV-ankaret behålls (09-21). */
-  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this.shapeSm = undefined; }
-  /** Ny tickperiod/initiering (initOnsetBuffer). */
-  nollstallForm(): void { this._wlevelSm = undefined; this._wdbSlow = undefined; this.shapeSm = undefined; }
-  sanera(): void {
-    if (!Number.isFinite(this.smoothed)) this.smoothed = 0;
-    if (!Number.isFinite(this._wlevelSm)) this._wlevelSm = undefined;
-  }
-
-  /** TV-LÄGETS NIVÅ (steg 1 i TV-läget): eget dB-fönster mot ett auto-ankare på bandens nivå. Flyttad ordagrant ur steg() 12-15. */
-  private tvNiva(info: LotusInfo): number {
-    const cal = info.cal as TvCalibration, P = this.periodMs;
-    let shape: number;
-    // TV-LÄGET: eget dB-fönster mot ett auto-ankare (TV_CAL_DEFAULTS: offset 12, fönster 10), på bandens nivå (FREKVENSVIKTAD:
-    // bredbandssignalen är i praktiken en basmätare - mid/diskant bär ~3× mer).
-    const bands = info.bands;
-    const wlevelRaw = bands.midHiRms * (cal.lightHiWeight ?? 1.0)
-                    + bands.bassRms  * (cal.lightBassWeight ?? 0.0);
-    // AVBRUSA: kort EMA (~lightSmoothMs) tar bort frame-brus utan att sakta riktiga stegringar märkbart.
-    const downMs = Math.max(1, cal.lightSmoothMs ?? 60);
-    const upMs = cal.lightRiseMs ?? 0;
-    const rising = this._wlevelSm !== undefined && wlevelRaw > this._wlevelSm;
-    const aSm = rising && upMs <= 0 ? 1 : 1 - Math.exp(-P / (rising ? Math.max(1, upMs) : downMs));
-    this._wlevelSm = this._wlevelSm === undefined
-      ? wlevelRaw
-      : this._wlevelSm + (wlevelRaw - this._wlevelSm) * aSm;
-    const wlevel = this._wlevelSm;
-    const wdb = 20 * Math.log10(Math.max(wlevel, 1e-4));
-    let anchorDb = cal.anchorDb ?? -4;
-    if ((cal.autoAnchor ?? 0) > 0) {
-      // ANKARET SÄS BARA UR SIGNAL (2026-09-20): ingen uppdatering under tystnadsgränsen, första sådd = första ram med signal,
-      // och ligger signalen > windowDb över ankaret (helt utanför fönstret) snäpper ankaret med tau/10.
-      const tauMs = Math.max(1000, (cal.autoAnchorSec ?? 60) * 1000);
-      const tickFloorA = cal.tickEnergyFloor ?? 0;
-      const silentA = tickFloorA > 0 && info.level < tickFloorA;
-      if (!silentA) {
-        const anchorUp = this._wdbSlow !== undefined && wdb > this._wdbSlow;
-        const winDb = Math.max(1, cal.windowDb ?? 18);
-        // SNABBT LÄGE (09-21): signalen helt utanför fönstret åt NÅGOT håll, eller första 20 s efter play-start/anslutning.
-        const farAbove = this._wdbSlow !== undefined && wdb - this._wdbSlow > winDb;
-        const farBelow = this._wdbSlow !== undefined && this._wdbSlow - wdb > winDb;
-        // Klippt (>= 98 %) eller släckt (<= 2 %) i > 10 s i sträck = volymen har bytts: följ snabbt tills vi är i fönstret igen.
-        const prevShape = this._lastShape ?? 0.5;
-        if (prevShape >= 0.98 || prevShape <= 0.02) { this._clipRunMs += P; if (this._clipRunMs > 10_000) this.ankareSnabbtTill = Date.now() + 5_000; }
-        else this._clipRunMs = 0;
-        const fast = farAbove || farBelow || Date.now() < this.ankareSnabbtTill;
-        const anchorAlpha = 1 - Math.exp(-P / (fast ? tauMs / 10 : anchorUp ? tauMs * 3 : tauMs));
-        this._wdbSlow = this._wdbSlow === undefined ? wdb : this._wdbSlow + anchorAlpha * (wdb - this._wdbSlow);
-      }
-      anchorDb = (this._wdbSlow ?? wdb) + (cal.anchorOffsetDb ?? 4);
-      this.diag.wdbSlow = this._wdbSlow;
-      this.diag.anchorDb = anchorDb;
-    }
-    // FAST dB-fönster; auto-ankaret följer långsamt så sektionsdynamiken bevaras.
-    const windowDb = Math.max(1, cal.windowDb ?? 18);
-    shape = (wdb - (anchorDb - windowDb)) / windowDb;
-    shape = shape < 0 ? 0 : shape > 1 ? 1 : shape;
-    this._lastShape = shape;
-    this.diag.wlevel = wlevel; this.diag.wdb = wdb;
-    return shape;
-  }
-
-  /** UTJÄMNING (steg 3) OCH ATTACK/SLÄPP (steg 4) på formen. Flyttade ordagrant ur steg() 12-15. Ut: formen 0..1 (även shapeUt). */
-  private mjuka(shape: number, info: LotusInfo): number {
-    const cal = info.cal as TvCalibration, P = this.periodMs;
-    // ── 3. UTJÄMNING (formen uppdateras ~15 Hz medan motorn renderar ~57-75 Hz: stora hopp fördelas över flera ticks) ──
-    const shapeUpMs = cal.shapeSmoothUpMs ?? 300;
-    const shapeDownMs = cal.shapeSmoothDownMs ?? 120;
-    if (shapeUpMs > 0 || shapeDownMs > 0) {
-      if (this.shapeSm === undefined) this.shapeSm = shape;
-      else {
-        const shapeMs = shape > this.shapeSm ? shapeUpMs : shapeDownMs;
-        const shapeAlpha = shapeMs > 0 ? 1 - Math.exp(-P / shapeMs) : 1;
-        this.shapeSm += shapeAlpha * (shape - this.shapeSm);
-      }
-      shape = this.shapeSm;
-    }
-
-    // ── 4. ATTACK/SLÄPP: snabb attack, mjuk logaritmisk release; tidsbaserad alfa (info.dtMs) så fade-takten är densamma när ticks hoppar ──
-    const _eRatio = info.dtMs / 125;
-    if (shape < this.smoothed) {
-      const alpha = 1 - Math.pow(1 - cal.releaseAlpha, _eRatio);
-      const _lo = 1e-4;
-      const _c = this.smoothed < _lo ? _lo : this.smoothed;
-      const _t = shape < _lo ? _lo : shape;
-      this.smoothed = _c * Math.pow(_t / _c, alpha);
-    } else {
-      const alpha = 1 - Math.pow(1 - cal.attackAlpha, _eRatio);
-      // MJUK attack vid låg energi (brus snäpper inte → inget flimmer), full SNAP vid hög energi.
-      const _softFloor = cal.lowSoftFloor;
-      const _softK = _softFloor + (1 - _softFloor) * Math.min(1, shape / 0.5);
-      this.smoothed += alpha * _softK * (shape - this.smoothed);
-    }
-    let shapeSm = this.smoothed;
-    if (shapeSm < 0) shapeSm = 0;
-    if (shapeSm > 1) shapeSm = 1;
-    this.shapeUt = shapeSm;
-    return shapeSm;
-  }
-
+  /** Ny session (play/anslutning): pulsen börjar om. */
+  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; }
   steg(ljus: LotusLjus, pa: number, info: LotusInfo, _val: DirigentVal): LotusLjus {
     const cal = info.cal;
     // ── 1-2. NIVÅN som taket ska följa, och TYSTNADEN (rumsbrus -> nivån 0) ──
     const tyst = ljus.tyst;
     this.tyst = tyst;
     const _f = info.frame;
-    let ceil: number;
-    if (!info.tv) {
-      // MUSIK: låtens energi rakt ur analysatorn (frame.bassEnergy, 0..1 mot frasens tak; 0 i tystnad). All följning gör TAKET.
-      const raw = _f && !tyst ? _f.bassEnergy : 0;
-      ceil = raw < 0 ? 0 : raw > 1 ? 1 : raw;
-      this._lastShape = this.smoothed = this.shapeSm = this.shapeUt = ceil;   // diagnostiken, och TV:ns startläge vid byte
-    } else { const n = this.tvNiva(info); ceil = this.mjuka(tyst ? 0 : n, info); }   // TV: eget dB-fönster, egen utjämning och attack/släpp
+    // Låtens energi rakt ur analysatorn (frame.bassEnergy, 0..1 mot frasens tak; 0 i tystnad). All följning gör TAKET.
+    const raw = _f && !tyst ? _f.bassEnergy : 0;
+    const ceil = raw < 0 ? 0 : raw > 1 ? 1 : raw;
+    this.smoothed = this.shapeSm = this.shapeUt = ceil;   // diagnostiken
 
     // ── SLAGTIDERNA ur analysatorns klocka (börjar om i tystnad) ──
     this.tider.steg(info, tyst);
@@ -286,11 +166,11 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     // VREDET (cal.mjukhet 0..1): upp till 0,5 bryggkväll (fallets form), över 0,5 mot lugn kväll (lugn = 0..1).
     const mj = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5))), mh = Math.min(mj, 0.5), lugn = Math.max(0, 2 * mj - 1);
     // ── 4. TAKET FÖLJER LÅTENS ENERGI (ägaren 11-30: "jag vill ju att taket skall följa låtens energi"; 12-01: taket "sjunker sedan
-    // sakta över flera sekunder. Nästa är hur lampan lyser och formar vågen"). ETT steg (12-15): upp över TAKET.uppMs (TV: direkt),
+    // sakta över flera sekunder. Nästa är hur lampan lyser och formar vågen"). ETT steg (12-15): upp över TAKET.uppMs,
     // ner över TAKET.nerMs, räknat från golvet (TAKET.golv = släckt tak). Ingen sektionsdynamik (11-30), ingen ettans accent och
     // inget lyft av uppbyggnaden (12-15): lotus bryr sig bara om takt och energi.
     { const c = this._ceilMedel;
-      if (c <= 0 || (info.tv && ceil >= c)) this._ceilMedel = ceil;
+      if (c <= 0) this._ceilMedel = ceil;
       else this._ceilMedel = c + (ceil - c) * (ceil >= c ? 1 - Math.exp(-tickMs / TAKET.uppMs) : Math.min(1, tickMs / TAKET.nerMs)); }
     let tak: number;
     { const _g = TAKET.golv, _m = this._ceilMedel > _g ? (this._ceilMedel - _g) / (1 - _g) : 0;
@@ -343,16 +223,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     this._visT = t; this._formUt = form;
 
     // LÄGG PÅ: effektens fulla ljus × (taket × vågen). pa = 1 ger exakt form; pa = 0 släpper effektens ljus orört förbi.
-    let f = ljus.form * (1 - pa + pa * form);
-    // TV-TONINGEN (bara i TV-läget, flyttad ur output 12-15): egen upp/ner-tidskonstant på ljuset ut (cal.tvFadeInMs/OutMs).
-    if (info.tv && ((cal.tvFadeInMs ?? 0) > 0 || (cal.tvFadeOutMs ?? 0) > 0)) {
-      if (this.tvSm < 0) this.tvSm = f;
-      else {
-        const ms = (f > this.tvSm ? cal.tvFadeInMs : cal.tvFadeOutMs) ?? 0;
-        this.tvSm += (ms > 0 ? 1 - Math.exp(-(info.tickMs || 18) / ms) : 1) * (f - this.tvSm);
-      }
-      f = this.tvSm;
-    }
+    const f = ljus.form * (1 - pa + pa * form);
     ljus.form = f; this.form = f;
     return ljus;
   }

@@ -50,9 +50,9 @@ export class PiLightEngine {
   private readonly _diagn = new Diagnostik();
 
   // ── KEDJAN (ritningen 11-29): blocken och motorn som kör dem. Samma info-objekt varje tick (inget skräp per tick). ──
-  private readonly _eff = new LotusEffekt();
+  private readonly _eff = new LotusEffekt(TICK_PERIOD_MS, diag);
   private readonly _dir = new Dirigent<LotusInfo>(LOTUS_EFFEKTER, (i: LotusInfo): number => i.tickStart);
-  private readonly _hb = new LotusHeartbeat(TICK_PERIOD_MS, diag);   // energilagret: taket × vågen (hjärtslag), efter effekten
+  private readonly _hb = new LotusHeartbeat();   // energilagret: taket × vågen (hjärtslag), efter effekten
   private readonly _out = new LotusOutput();
   private readonly _info: LotusInfo = {
     frame: null, bands: null as any, level: 0, dtMs: 0, tickStart: 0, tickMs: 0, cal: null as any, tc: null as any,
@@ -65,13 +65,13 @@ export class PiLightEngine {
     loopStart: (): void => this._synk.startLoop(),
     loopStopp: (): void => this._synk.stopLoop(),
     nollstallKedjan: (): void => { this._eff.nollstallSession(); this._hb.nollstallSession(); this._out.nollstallSession(); this._inp.nollstall(); },
-    vaknar: (): void => { this._hb.ankareSnabbtTill = Date.now() + 20_000; },   // TV-ankaret: volymen kan ha bytts under pausen
+    vaknar: (): void => { this._eff.tv.ankareSnabbtTill = Date.now() + 20_000; },   // TV-ankaret: volymen kan ha bytts under pausen
   });
 
   constructor(tickMs = 25) {
     this._inst = new Installningar(tickMs);
     this._latbyte = new Latbyte(this._inst);
-    this._hb.nollstallForm();
+    this._eff.tv.nollstallForm();
     this._inst.rakna();
     setSlotLeaseMs(Math.round(TICK_PERIOD_MS * 0.6)); // synk: leasen får aldrig blockera nästa rasterfasade write
   }
@@ -80,7 +80,7 @@ export class PiLightEngine {
   getTickMs(): number { return this._inst.tickMs; }
   setTickMs(ms: number) {
     this._inst.tickMs = ms;
-    this._hb.nollstallForm();
+    this._eff.tv.nollstallForm();
     this._inst.rakna();
     setSlotLeaseMs(Math.round(TICK_PERIOD_MS * 0.6));
   }
@@ -91,7 +91,7 @@ export class PiLightEngine {
   /** TV-lage pa/av (Sonos spelar htastream). */
   setTvMode(on: boolean): void {
     if (on === this._inst.tvMode) return;
-    this._hb.tvSm = -1;
+    this._eff.tv.tvSm = on ? this._hb.form : -1;   // TV tar vid där musikens ljus var och tonar ner därifrån (alltid fade ner)
     if (on) this._latbyte.tvBorjar();
     this._inst.setTvMode(on);
   }
@@ -154,7 +154,7 @@ export class PiLightEngine {
 
   // ── Diagnostik ──
   getDiagnostics(): DiagSnapshot { return diag; }
-  getBeatInfo(): BeatInfo { return beatInfo(this._hb, this._dir.val, this._inst.cal, this._latbyte.reacqUntil); }
+  getBeatInfo(): BeatInfo { return beatInfo(this._hb, this._inst.tvMode ? this._eff.tv : this._hb, this._dir.val, this._inst.cal, this._latbyte.reacqUntil); }
   /** Slagstarter (väggtid = slaget − lead) sedan sinceMs, kronologiskt (events.pulses för PC-analysens slagfas). */
   getRecentPulses(sinceMs: number): number[] { return this._hb.tider.pulser(sinceMs); }
   getSyncDiag() { return this._synk.getSyncDiag(); }
@@ -213,7 +213,7 @@ export class PiLightEngine {
 
   /** Guard against NaN/Infinity corrupting smoothing state */
   private sanitizeState(): void {
-    this._hb.sanera();
+    this._eff.tv.sanera();
     this._out.sanera();
   }
 
@@ -245,7 +245,7 @@ export class PiLightEngine {
       // ── MOTORN: INPUT → (analysatorn) → DIRIGENT → EFFEKT → HEARTBEAT → OUTPUT ──
       if (!this._motor.tick()) return;
 
-      this._diagn.efterTick(inf, this._hb, this._out);
+      this._diagn.efterTick(inf, this._hb, inf.tv ? this._eff.tv : this._hb, this._out);
     } catch (e) {
       console.error('[Engine] tick error (recovering):', e);
       this.sanitizeState();

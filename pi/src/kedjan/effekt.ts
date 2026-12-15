@@ -8,6 +8,7 @@
 import type { EffektBlock, EffektUt } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { DirigentVal, EffektVal, Nyckel } from './dirigent.js';
+import { TvEffekt, type EffektDiag } from './effektTv.js';
 
 /** Ljuset genom lotus-kedjan: form = ljuset 0..1 (effektens fulla ljus, som HEARTBEAT lägger låtens energi på), tyst = effektens
  *  tystnad, r/g/b = färgen före lampans kalibrering (0..255, flyttal). */
@@ -33,11 +34,14 @@ function taktNyckel(): Nyckel<LotusInfo> {
 }
 
 /**
- * LOTUS EFFEKTER - listan dirigenten väljer ur. Bara HJARTSLAG (reserven, tom knippa) sedan 12-01. Den klarar själv både takt
- * (klockans slag) och ingen takt (bara ljudet).
+ * LOTUS EFFEKTER - listan dirigenten väljer ur, första knippan som håller vinner:
+ *   TV         när Sonos spelar TV (nyckeln tv = info.tv, ingen hålltid: bytet är direkt). Formar sitt ljus själv (kedjan/effektTv.ts)
+ *              och säger nej till heartbeat.
+ *   HJARTSLAG  musiken (reserven, tom knippa). Klarar själv både takt (klockans slag, nyckeln takt) och ingen takt (bara ljudet).
  */
-export type LotusEffektNamn = 'hjartslag';
+export type LotusEffektNamn = 'tv' | 'hjartslag';
 export const LOTUS_EFFEKTER: ReadonlyArray<EffektVal<LotusInfo> & { namn: LotusEffektNamn }> = [
+  { namn: 'tv', knippa: [{ namn: 'tv', villkor: (info: LotusInfo): boolean => info.tv }] },
   { namn: 'hjartslag', knippa: [taktNyckel()] },   // med klockans slag (nyckeln takt)
   { namn: 'hjartslag', knippa: [] },                // reserven: bara ljudet
 ];
@@ -55,9 +59,12 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   paletteVersion = 0;
   private _lastSeenPaletteVersion = -1;
   private _lastTickAtForFade = 0;
+  /** Effekten TV (eget ljus, nej till heartbeat). */
+  readonly tv: TvEffekt;
+  constructor(periodMs: number, diag: EffektDiag) { this.tv = new TvEffekt(periodMs, diag); }
 
   /** Ny session (play/anslutning). */
-  nollstallSession(): void { this._underSedan = NaN; this._lastTickAtForFade = 0; }
+  nollstallSession(): void { this._underSedan = NaN; this._lastTickAtForFade = 0; this.tv.nollstallSession(); }
 
   /** Effektens tystnad: ingångsnivån under cal.tickEnergyFloor är rumsbrus, inte musik.
    *  Kvar som nivågrind (inte frame.silent): analysatorns tystnad mäts på den AGC-utjämnade nivån mot en annan gräns, så
@@ -73,12 +80,13 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     return info.tickStart - this._underSedan >= TYST_EFTER_MS;
   }
 
-  /** Fullt ljus, heartbeat på, tystnaden och färgen. */
-  steg(info: LotusInfo, _val: DirigentVal): EffektUt<LotusLjus> {
+  /** Tystnaden, ljuset (hjärtslag: fullt ljus och heartbeat på; tv: eget ljus och nej till heartbeat) och färgen. */
+  steg(info: LotusInfo, val: DirigentVal): EffektUt<LotusLjus> {
     const ut = this.ut, ljus = ut.ljus;
-    ljus.form = 1; ut.heartbeat = 1;
     const tyst = this.tystnad(info);
     ljus.tyst = tyst;
+    if (val.effekt === 'tv') { ljus.form = this.tv.steg(info, tyst); ut.heartbeat = 0; }
+    else { ljus.form = 1; ut.heartbeat = 1; }
     // FÄRG-TILT på spektralbalansen (aldrig ljusstyrka): bas-tung mix → varmare, diskant-tung → svalare. Basandelen utjämnad.
     const bs = info.bands.bassShare ?? 0.5;
     this._basSm = this._basSm === this._basSm ? this._basSm + (bs - this._basSm) * Math.min(1, info.tickMs / TILT_MS) : bs;

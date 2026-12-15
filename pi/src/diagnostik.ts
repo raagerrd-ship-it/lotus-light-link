@@ -62,7 +62,8 @@ export class Diagnostik {
   private _recTarget = 0;
   private _recT0 = 0;
 
-  efterTick(inf: LotusInfo, ef: LotusHeartbeat, out: LotusOutput): void {
+  /** niva = det som formar nivån just nu: heartbeat-blocket (musik) eller effekten TV. */
+  efterTick(inf: LotusInfo, ef: LotusHeartbeat, niva: NivaDiag, out: LotusOutput): void {
     const bands = inf.bands, level = inf.level, pct = out.pct, tyst = ef.tyst;
 
     // ── FRAME_RECORDER — sann utsignal, en rad per faktiskt skickad ram (~53 Hz).
@@ -75,7 +76,7 @@ export class Diagnostik {
         if (this._recBuf.length < _rf) {
           const _ph = ef.tider.fas(inf, Date.now());
           this._recBuf.push([Math.round(performance.now() - this._recT0), pct, _ph,
-                             inf.bpm, getLatestFrame()?.beatTrust ?? 0, ef.shapeSm ?? 0].join(','));
+                             inf.bpm, getLatestFrame()?.beatTrust ?? 0, niva.shapeSm ?? 0].join(','));
           if (this._recBuf.length === _rf) {
             const _csv = 'tms,pct,phase,bpm,trust,shape\n' + this._recBuf.join('\n') + '\n';
             writeFile(join(DATA_DIR, 'frames.csv'), _csv, () => {});
@@ -92,7 +93,7 @@ export class Diagnostik {
     diag.bassRms = bands.bassRms;
     diag.midHiRms = bands.midHiRms;
     diag.level = level;
-    diag.shape = ef.shapeUt;
+    diag.shape = niva.shapeUt;
     diag.energyForm = ef.form;
 
     diag.brightnessPct = pct;
@@ -114,7 +115,9 @@ export interface BeatInfo {
 }
 
 /** Taktklockans tillstånd — för /api/status och UI. Takten är analysatorns klocka. */
-export function beatInfo(eff: LotusHeartbeat, dirVal: DirigentVal, cal: LightCalibration, reacqUntil: number): BeatInfo {
+/** Nivåns diagnostik (heartbeat-blocket i musik, effekten TV i TV-läget). */
+export interface NivaDiag { shapeSm?: number; smoothed: number; shapeUt: number }
+export function beatInfo(eff: LotusHeartbeat, niva: NivaDiag, dirVal: DirigentVal, cal: LightCalibration, reacqUntil: number): BeatInfo {
   const now = Date.now();
   const pu = eff.tider, lead = pu.leadMs;
   // Analysatorns klocka (samma läsning som INPUT): låst = tempo > 40, ankare och konfidens >= MIN_BEAT_CONFIDENCE.
@@ -133,8 +136,8 @@ export function beatInfo(eff: LotusHeartbeat, dirVal: DirigentVal, cal: LightCal
     gridPulses: pu.antal,
     trust: getLatestFrame()?.beatTrust ?? 0,   // analysatorns tillit (frame.beatTrust), samma tal som DMX-dirigenten laser
     effekt: dirVal.effekt as LotusEffektNamn, effektW: eff.effW, nycklar: dirVal.nycklar,
-    energySm: eff.smoothed,
-    shapeSm: eff.shapeSm,
+    energySm: niva.smoothed,
+    shapeSm: niva.shapeSm,
     leadMs: lead,
     chainMs: cal.chainLatencyMs ?? 30,
     coasting: false,   // klockan rullar sjalv (analysatorn); motorn har ingen egen utrullning langre
