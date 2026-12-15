@@ -8,7 +8,7 @@ export type LiveData = {
   engine: { running: boolean; tickMs: number | null; hz: number | null; palette: number[][] };
   beat: {
     locked: boolean; bpm: number; confidence: number; nextBeatMs: number;
-    beatErr: number; gridPulses: number; leadMs: number;
+    beatErr: number; slagstarter: number; leadMs: number;
   } | null;
 };
 

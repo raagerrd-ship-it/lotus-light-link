@@ -7,7 +7,7 @@ type BeatInfo = {
   confidence: number;
   nextBeatMs: number;
   beatErr: number;
-  gridPulses: number;
+  slagstarter: number;
   leadMs: number;
 };
 
@@ -129,8 +129,8 @@ export function BeatMonitor({ onTapBpm }: { onTapBpm?: (bpm: number) => void }) 
           <div className="text-[9px] uppercase tracking-wider text-muted-foreground">fasfel ms</div>
         </div>
         <div>
-          <div className="font-mono text-xs font-semibold tabular-nums">{beat?.gridPulses ?? "—"}</div>
-          <div className="text-[9px] uppercase tracking-wider text-muted-foreground">grid-pulser</div>
+          <div className="font-mono text-xs font-semibold tabular-nums">{beat?.slagstarter ?? "—"}</div>
+          <div className="text-[9px] uppercase tracking-wider text-muted-foreground">slagstarter</div>
         </div>
         <div>
           <div className="font-mono text-xs font-semibold tabular-nums">{Math.round(lead)}</div>

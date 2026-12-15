@@ -156,7 +156,7 @@ export class PiLightEngine {
   getDiagnostics(): DiagSnapshot { return diag; }
   getBeatInfo(): BeatInfo { return beatInfo(this._hb, this._inst.tvMode ? this._eff.tv : this._hb, this._dir.val, this._inst.cal, this._latbyte.reacqUntil); }
   /** Slagstarter (väggtid = slaget − lead) sedan sinceMs, kronologiskt (events.pulses för PC-analysens slagfas). */
-  getRecentPulses(sinceMs: number): number[] { return this._hb.tider.pulser(sinceMs); }
+  slagstarterSedan(sinceMs: number): number[] { return this._hb.tider.sedan(sinceMs); }
   getSyncDiag() { return this._synk.getSyncDiag(); }
 
   /** Initialize engine — call once at boot. Loop only starts when setPlaying(true). */

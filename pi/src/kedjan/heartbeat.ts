@@ -30,7 +30,7 @@ export const KLOCKFAS_MS = 20;
  *   LEAD OCH STIGNING  cal.beatLeadMs / onsetRiseMs, med FADE IN UR TEMPOT (onsetRiseK, ägaren 11-12): stigtiden = K × slaget, aldrig
  *                      under onsetRiseMs, i 4 ms-steg; leaden följer med (lead = beatLeadMs + 2 × ökningen, par-regeln lead = 2 × rise).
  *   FAS                fasen i takten med effektens lead (status, frame-inspelningen).
- *   SLAGSTARTERNA      slagets tid − lead vid paketets visningsögonblick (info.visasMs), ett per slag: status gridPulses och
+ *   SLAGSTARTERNA      slagets tid − lead vid paketets visningsögonblick (info.visasMs), ett per slag: status slagstarter och
  *                      inspelarens events.pulses (PC-analysens slagfas). Samma tider som pulsstarterna förr.
  * Takten tappad: inga nya starter. Tystnad: börjar om, och efter tystnaden (eller när takten kommer tillbaka) räknas starterna från
  * slaget som pågår.
@@ -38,7 +38,7 @@ export const KLOCKFAS_MS = 20;
 export class Slagtider {
   /** Effektens stigtid och lead denna tick (ms). */
   riseMs = 0; leadMs = 0;
-  /** Antal slagstarter (status gridPulses). */
+  /** Antal slagstarter (status slagstarter). */
   antal = 0;
   private readonly ring = new Float64Array(256); private ringPos = 0;   // slagstarterna (väggtid) för PC-analysens slagfas
   private golv = -Infinity;   // tidigaste start som räknas (sätts när takten kommer / efter tystnad)
@@ -48,7 +48,7 @@ export class Slagtider {
   /** Tystnad, paus, ny anslutning: börjar om. */
   nollstall(): void { this.golv = -Infinity; this.harTakt = false; this.senT = NaN; }
   /** Slagstarter sedan sinceMs, kronologiskt (index.ts events.pulses). */
-  pulser(sinceMs: number): number[] {
+  sedan(sinceMs: number): number[] {
     const out: number[] = [];
     for (let i = 0; i < 256; i++) { const t = this.ring[i]; if (t >= sinceMs && t > 0) out.push(t); }
     return out.sort((a, b) => a - b);

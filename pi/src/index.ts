@@ -146,7 +146,7 @@ async function startRecorder(): Promise<void> {
     latestFrame: () => mic?.getLatestFrame?.() ?? null,
     recentKicks: () => mic?.getRecentKicks?.() ?? [],
     brightness: () => getLastSent()?.pct,
-    pulses: (since) => engineInstance?.getRecentPulses(since) ?? [],
+    pulses: (since) => engineInstance?.slagstarterSedan(since) ?? [],
     beatInfo: () => engineInstance?.getBeatInfo() ?? null,
     isPlaying: () => !!_lastSonosPlaying,
     ready: () => !!tempoCacheRef && !!engineInstance && !!alsaMic,

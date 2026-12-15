@@ -771,7 +771,7 @@ export function startConfigServer(port = 3050): void {
       // för UI/framtida BPM-pulse, drop-orkestrering, mood-auto-select).
       analyser: analyserFrame,
       section: sectionBlock(),   // sektionsminnet aven har (samma kalla som /api/live)
-      // Taktklockan: locked/bpm/phase/nextBeatMs/beatErr/gridPulses/leadMs
+      // Taktklockan: locked/bpm/phase/nextBeatMs/beatErr/slagstarter/leadMs
       beat: engine?.getBeatInfo?.() ?? null,
       analyserCost, // { msEMA, msMax, hops, overBudget, budgetMs } — larma om msMax>budgetMs
       measuring: (await import('./debugLog.js')).isDebugEnabled(),   // runtime/analyserCost/GC mats bara med felsokning pa (2026-10-04)

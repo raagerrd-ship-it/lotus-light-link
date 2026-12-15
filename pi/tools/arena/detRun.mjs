@@ -1,5 +1,5 @@
 // LOTUS-ARENANS RIGG (kopia av detRun3 11-30). TVINGA=<effekt> tvingar dirigentens val (kroken i bygg.sh).
-// detRun3 = detRun2 + analysatorns rutnat (beatPhaseMs-EPOCH, bpm, conf), gridPulses, subdivLevel/pulserPerSlag, barShift per 20 ms-rad.
+// detRun3 = detRun2 + analysatorns rutnat (beatPhaseMs-EPOCH, bpm, conf), slagstarter, subdivLevel/pulserPerSlag, barShift per 20 ms-rad.
 // DETERMINISTISK RIGG (11-29, ritningen): lotus egen motor (alsaMic + analysatorn inline + piEngine) med FEJKAD KLOCKA.
 // performance.now/Date.now/setTimeout/setInterval/setImmediate ersatts av en virtuell handelsko, sa varje korning av samma
 // wav ger exakt samma tidslinje - gammal och ny motor kan jamforas bit for bit (varje BLE-paket: tid, r, g, b, pct).
@@ -55,7 +55,7 @@ const beat = [], diag = [];
 globalThis.setInterval(() => {
   const d = eng.getDiagnostics?.(); if (d) diag.push([+T.toFixed(1), d.inSilence ? 1 : 0, +d.level.toFixed(5), d.brightnessPct, +(d.energyForm ?? 0).toFixed(5), +(d.onsetBoost ?? 0).toFixed(5)]);
   const b = eng.getBeatInfo?.(); const f = mic.getLatestFrame?.();
-  if (b) beat.push([+T.toFixed(1), b.locked ? 1 : 0, +b.bpm.toFixed(2), +(b.trust ?? 0).toFixed(3), b.effekt, f ? f.section : '', +(b.phase ?? -1).toFixed(4), f ? +(f.bassEnergy ?? 0).toFixed(4) : 0, f ? +(f.bassLevel ?? 0).toFixed(4) : 0, f ? +(f.silent ? 1 : 0) : 1, f ? f.beatPhaseMs - EPOCH : 0, f ? +(f.bpm || 0).toFixed(3) : 0, f ? +(f.bpmConfidence || 0).toFixed(3) : 0, b.gridPulses ?? 0, b.subdivLevel ?? 0, b.pulserPerSlag ?? 0, f ? (f.barShift ?? -1) : -1]);
+  if (b) beat.push([+T.toFixed(1), b.locked ? 1 : 0, +b.bpm.toFixed(2), +(b.trust ?? 0).toFixed(3), b.effekt, f ? f.section : '', +(b.phase ?? -1).toFixed(4), f ? +(f.bassEnergy ?? 0).toFixed(4) : 0, f ? +(f.bassLevel ?? 0).toFixed(4) : 0, f ? +(f.silent ? 1 : 0) : 1, f ? f.beatPhaseMs - EPOCH : 0, f ? +(f.bpm || 0).toFixed(3) : 0, f ? +(f.bpmConfidence || 0).toFixed(3) : 0, b.slagstarter ?? 0, b.subdivLevel ?? 0, b.pulserPerSlag ?? 0, f ? (f.barShift ?? -1) : -1]);
 }, 20);
 
 const END = (SECS + 15) * 1000; let n = 0;

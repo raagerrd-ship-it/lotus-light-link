@@ -109,7 +109,7 @@ export class Diagnostik {
 
 export interface BeatInfo {
   locked: boolean; bpm: number; confidence: number; phase: number;
-  nextBeatMs: number; beatErr: number; gridPulses: number; leadMs: number; chainMs: number;
+  nextBeatMs: number; beatErr: number; slagstarter: number; leadMs: number; chainMs: number;
   energySm: number; trust: number; shapeSm?: number;
   coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; nycklar: Record<string, boolean>;
 }
@@ -133,7 +133,7 @@ export function beatInfo(eff: LotusHeartbeat, niva: NivaDiag, dirVal: DirigentVa
     phase,
     nextBeatMs: locked ? (1 - phase) * per : 0,
     beatErr: getAnalyserBeatErr(),
-    gridPulses: pu.antal,
+    slagstarter: pu.antal,
     trust: getLatestFrame()?.beatTrust ?? 0,   // analysatorns tillit (frame.beatTrust), samma tal som DMX-dirigenten laser
     effekt: dirVal.effekt as LotusEffektNamn, effektW: eff.effW, nycklar: dirVal.nycklar,
     energySm: niva.smoothed,
