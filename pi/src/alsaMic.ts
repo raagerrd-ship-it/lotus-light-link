@@ -14,9 +14,10 @@
  */
 
 import { dlog, isDebugEnabled } from "./debugLog.js";
-import { micGainAuto, autoGainFrame, seedAnalyserGain, kopplaAutogain } from './autogain.js';
-import { _junkSince, i2sVaktPeriod, i2sVaktNollstall } from './i2sVakt.js';
-import { _contentFreezeStreak, frysPeriod, frysNivaNollstall, frysNollstall } from './frysVakt.js';
+import { seedAnalyserGain, kopplaAutogain } from './autogain.js';
+import { i2sVaktPeriod, i2sVaktNollstall } from './i2sVakt.js';
+import { frysPeriod, frysNivaNollstall, frysNollstall } from './frysVakt.js';
+import { emitBands, bandTopp, bandNollstall, bandRaknareNollstall } from './micBand.js';
 import { SAMPLE_RATE } from './micTakt.js';
 import { readFileSync } from 'node:fs';
 import { createAnalyser, type Frame, type Analyser } from './audio-analyser/index.js';
@@ -120,14 +121,6 @@ export function waitForFirstAudio(timeoutMs = 2500): Promise<void> {
   });
 }
 
-export interface BandResult {
-  bassRms: number;
-  midHiRms: number;
-  totalRms: number;
-  flux: number;
-  /** Spektral andel bas (0..1) — bara för färg-tilt, aldrig brightness. */
-  bassShare: number;
-}
 
 
 // Ringbuffert-storlek. Behöver bara rymma några analysator-hops (jitter kan ge
@@ -163,7 +156,7 @@ const hsState = new Float64Array(1);
 
 // TAL SOM SKRIVS PER LJUDPERIOD/HOP (skrapjakten 10-18): en modulvariabel (let) som far ett decimaltal far en ny HeapNumber
 // vid varje skrivning i V8 10 (Node 18 = Pi:ns version); falt i ett objekt skrivs pa plats. Samma varden som forr.
-const _mn = { lastFFTTimestamp: 0, lastAudioCbAt: 0, audioCbBytes: 0 };
+const _mn = { lastAudioCbAt: 0, audioCbBytes: 0 };
 
 // FRYSVAKTEN (12-15) ligger i frysVakt.ts; sampelloopens summa lämnas dit per ljudperiod (frysPeriod).
 export { setMicPlaybackGate, getMicStableContentFrozenMs, getMicContentFrozenMs } from './frysVakt.js';
@@ -173,16 +166,8 @@ export { getMicJunkChannelMs } from './i2sVakt.js';
 
 
 
-// Latest computed bands (static object — mutated in place)
-let latestBands: BandResult = { bassRms: 0, midHiRms: 0, totalRms: 0, flux: 0, bassShare: 0.5 };
-
-
-// Timestamp of last FFT completion (performance.now())
-
-// Nivåraden var 690:e bandram, bara med felsökningen på (isDebugEnabled; flaggan DEBUG är borta 12-15)
-const DEBUG_INTERVAL = 690; // ~2 seconds at 44100/128 ≈ 345 frames/sec
-let debugTickCount = 0;
-let debugPeakRaw = 0;
+// BANDEN OCH NIVÅHÄLSAN (12-15) ligger i micBand.ts; emitBands anropas därifrån var BAND_EVERY_HOPS:e hopp.
+export { onFluxReady, getLatestBands, getLastFFTTimestamp, getFFTFrameCount, getMicHealth, type BandResult, type MicHealth } from './micBand.js';
 
 const hsGain = Math.pow(10, 9 / 20);  // +9dB hi-shelf for INMP441 at ~1m distance
 const HS_ALPHA = 0.15;
@@ -191,12 +176,6 @@ const HS_ALPHA = 0.15;
 const HS_D_COEFF = (1 - HS_ALPHA) * hsGain;
 
 
-// ── Event-driven band-callback ──
-let _onFluxReady: (() => void) | null = null;   // flux lases ur getLatestBands().flux (skrapjakten 10-18: forr ett boxat argument per band-event)
-
-export function onFluxReady(cb: (() => void) | null): void {
-  _onFluxReady = cb;
-}
 
 // ── Portable analyser (dubbel-FFT: BPM, drop, per-band spec/onset, profile) ──
 // Körs parallellt med den befintliga 1024-FFT-pipen och matas på SIN EGEN
@@ -375,9 +354,6 @@ export function getAnalyserCost(): { msEMA: number; msMax: number; hops: number;
   return out;
 }
 
-// ── FFT frame counter (for diagnostics: faktisk frames/s från ALSA → FFT) ──
-let _fftFrameCount = 0;
-export function getFFTFrameCount(): number { return _fftFrameCount; }
 
 // ── INSPELAREN (flyttad 2026-09-24 till recorder/recorder.ts) ─────────
 // Forbuffert, ra-fangst och fangstlogik bor i en egen modul BREDVID analysatorn (samma fil i pi-dmx).
@@ -408,69 +384,10 @@ export function getRawCaptureWav(): Buffer | null { return _recorder ? _recorder
 // NOTE: applyHighShelfSample inlined directly into onAudioData hot loop
 // (function call overhead per sample × 1920/cb = measurable on Pi Zero 2W).
 
-/**
- * Härled motorns BandResult ur analysatorns senaste frame. INGEN egen FFT —
- * spektrumet är redan beräknat en gång i audio-analyser.
- *   bassRms/midHiRms : spektral ANDEL (frame.subShare/midHiShare) × ljus-amplituden
- *   totalRms         : ljus-amplituden = frame.inputRms × micGain (ingen AGC)
- *   flux             : analysatorns bredbands-flux (skarp, för onset)
- */
-function emitBands(frame: Frame): void {
-  // NIVÅN UR ANALYSATORN (11-29, ägaren: "in i analysator skall rå ljuddata gå. Ut skall vi få full information om ljudet"):
-  // amplituden = frame.inputRms (ingångens nivå utan AGC, rå per hopp sedan 11-29, analysatorns snabba väg) × micGain (tvåpunkts Sonos-kurva).
-  // Förr räknades den här ur mikrofonens råa block-RMS (lightRawRms, som nu bara mäter mic-hälsan och den lärda gainen).
-  autoGainFrame(frame.inputRms, _junkSince > 0 || _contentFreezeStreak > 0);
-  let amp = frame.inputRms * micGainAuto;
-  if (amp > 1) amp = 1;
-
-  // SPEKTRUMETS ANDELAR UR ANALYSATORN (frame.subShare = sub 20-60 Hz, frame.midHiShare = 250 Hz-16 kHz, av alla åtta band) - förr
-  // räknades här ur frame.specAbs. share/0.5 → en jämnt fördelad mix ger 1.0 i båda tapparna (inget tapp vid w=0.5).
-  const lowFrac = frame.subShare;
-  const hiFrac = frame.midHiShare;
-  const lowShare = Math.min(1, lowFrac / 0.5);
-  const hiShare = Math.min(1, hiFrac / 0.5);
-
-
-  latestBands.bassRms = amp * lowShare;
-  latestBands.midHiRms = amp * hiShare;
-  latestBands.totalRms = amp;
-  latestBands.flux = frame.flux;
-
-  latestBands.bassShare = lowFrac;
-
-  // Nivå-hälsa på den LINJÄRA totalnivån (samma tal som input-baren visar).
-  // Inte max(bass, midHi) — de är andelar mot 0.5 och pinnas nära 1.0.
-  const be = latestBands.totalRms;
-  if (be > healthBandPeakWin) healthBandPeakWin = be;
-  if (be >= 1) healthClipFrames++;
-  healthFrames++;
-
-
-  if (isDebugEnabled()) {
-    debugTickCount++;
-    if (debugTickCount >= DEBUG_INTERVAL) {
-      dlog(`[ALSA-DBG] peak=${debugPeakRaw.toFixed(5)} bass=${latestBands.bassRms.toFixed(6)} midHi=${latestBands.midHiRms.toFixed(6)} total=${latestBands.totalRms.toFixed(6)} flux=${latestBands.flux.toFixed(6)}`);
-      debugTickCount = 0;
-      debugPeakRaw = 0;
-    }
-  }
-
-  _mn.lastFFTTimestamp = performance.now();
-  _fftFrameCount++;
-
-  if (_onFluxReady) _onFluxReady();
-}
-
-export function getLatestBands(): BandResult {
-  return latestBands;
-}
 
 export function resetFluxState(): void {
-  latestBands.bassRms = 0;
-  latestBands.midHiRms = 0;
-  latestBands.totalRms = 0;
+  bandNollstall();
   frysNivaNollstall();
-  latestBands.flux = 0;
   bandHopCounter = 0;
   // Analysatorns AGC startas om — men SEEDAD från kalibreringen (se
   // seedAnalyserGain) istället för 1×, så den är i rätt storleksordning direkt.
@@ -482,10 +399,6 @@ export function resetFluxState(): void {
 }
 
 
-/** Return timestamp (performance.now) of last FFT completion */
-export function getLastFFTTimestamp(): number {
-  return _mn.lastFFTTimestamp;
-}
 
 let capture: any = null;
 // LÄGSTA LATENS: hw:0,0 = rå hårdvara, ingen ALSA plugin-konvertering.
@@ -527,8 +440,7 @@ export function startMic(): void {
   _audioCbCount = 0;
   _mn.audioCbBytes = 0;
   _audioCbFirstAt = 0;
-  _mn.lastFFTTimestamp = 0;
-  _fftFrameCount = 0;
+  bandRaknareNollstall();
 
   const handleStartFailure = (message: string) => {
     console.error(message);
@@ -589,38 +501,6 @@ export function getAudioCbStats() {
 /** True om ALSA-capture är aktiv just nu. Används av idle-disconnect-pathen. */
 export function isMicActive(): boolean {
   return capture !== null;
-}
-// ── Nivå-hälsa (gain mot Sonos) ──
-// Mäter den LJUS-DRIVANDE signalen: bandenergin som motorn normaliserar (max av
-// bass/midHi), inte hela ljudet. Då gäller modellen "max använd input → gain →
-// 100 %" exakt, och baren visar när topparna slår i taket.
-let healthBandPeakWin = 0;
-let healthClipFrames = 0;
-let healthFrames = 0;
-let healthWinAt = 0;
-let healthBandPeak = 0;
-let healthClipPct = 0;
-
-export interface MicHealth {
-  /** Peak bandenergi 0..1+ i senaste fönstret (1.0 = 100 % ljus). */
-  peak: number;
-  /** Andel band-frames (0..1) som slog i 100 %-taket. */
-  clipPct: number;
-  /** 'low' = för lite gain (peak < 0.15), 'hot' = i taket, annars 'ok'. */
-  status: 'low' | 'ok' | 'hot';
-}
-
-export function getMicHealth(): MicHealth {
-  const now = performance.now();
-  if (now - healthWinAt >= 1000 && healthFrames > 0) {
-    healthBandPeak = healthBandPeakWin;
-    healthClipPct = healthClipFrames / healthFrames;
-    healthBandPeakWin = 0; healthClipFrames = 0; healthFrames = 0;
-    healthWinAt = now;
-  }
-  const status: MicHealth['status'] =
-    healthClipPct > 0.01 || healthBandPeak >= 1 ? 'hot' : healthBandPeak < 0.15 ? 'low' : 'ok';
-  return { peak: healthBandPeak, clipPct: healthClipPct, status };
 }
 
 
@@ -711,8 +591,7 @@ function onAudioData(buf: Buffer): void {
   hsState[0] = hs;
   if (rec && frameCount > 0) rec.push(recBuf, frameCount);
   ringPos = pos;
-  const peak = prePeak * micGainAuto;
-  if (peak > debugPeakRaw) debugPeakRaw = peak;
+  bandTopp(prePeak);   // nivåradens peak (micBand.ts)
 
   frysPeriod(lightSumLocal, frameCount);   // frysdetektorerna (frysVakt.ts)
 
@@ -854,18 +733,13 @@ export function stopMic(): void {
   ringPos = 0;
   ringBuf.fill(0);
   // (smoothing-state finns inte längre i alsaMic — körs i engine.tickInner)
-  latestBands.bassRms = 0;
-  latestBands.midHiRms = 0;
-  latestBands.totalRms = 0;
+  bandNollstall();
   frysNollstall();
   i2sVaktNollstall();
-  latestBands.flux = 0;
   _audioCbCount = 0;
   _mn.audioCbBytes = 0;
   _audioCbFirstAt = 0;
-  
-  _mn.lastFFTTimestamp = 0;
-  _fftFrameCount = 0;
+  bandRaknareNollstall();
   micStartError = null;
   _captureOpenedAt = 0;
   dlog('[ALSA] Microphone stopped');
