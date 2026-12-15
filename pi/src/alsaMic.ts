@@ -206,8 +206,7 @@ let latestBands: BandResult = { bassRms: 0, midHiRms: 0, totalRms: 0, flux: 0, b
 
 // Timestamp of last FFT completion (performance.now())
 
-// Debug — only active when DEBUG=true env var is set
-const DEBUG_ENABLED = process.env.DEBUG === 'true';
+// Nivåraden var 690:e bandram, bara med felsökningen på (isDebugEnabled; flaggan DEBUG är borta 12-15)
 const DEBUG_INTERVAL = 690; // ~2 seconds at 44100/128 ≈ 345 frames/sec
 let debugTickCount = 0;
 let debugPeakRaw = 0;
@@ -504,7 +503,7 @@ function emitBands(frame: Frame): void {
   healthFrames++;
 
 
-  if (DEBUG_ENABLED) {
+  if (isDebugEnabled()) {
     debugTickCount++;
     if (debugTickCount >= DEBUG_INTERVAL) {
       dlog(`[ALSA-DBG] peak=${debugPeakRaw.toFixed(5)} bass=${latestBands.bassRms.toFixed(6)} midHi=${latestBands.midHiRms.toFixed(6)} total=${latestBands.totalRms.toFixed(6)} flux=${latestBands.flux.toFixed(6)}`);
@@ -697,7 +696,7 @@ function onAudioData(buf: Buffer): void {
     dlog(`[ALSA] FIRST audio callback fired at t=${_audioCbFirstAt.toFixed(1)}ms, ${buf.byteLength} bytes`);
     resolveMicReadyWaiters();
   }
-  if (_audioCbCount === 50 || _audioCbCount === 200 || (DEBUG_ENABLED && _audioCbCount % 1000 === 0)) {
+  if (_audioCbCount === 50 || _audioCbCount === 200 || (isDebugEnabled() && _audioCbCount % 1000 === 0)) {
     dlog(`[ALSA] audio cb count=${_audioCbCount}, totalBytes=${_mn.audioCbBytes}, analyserHops=${analyserHopCount}`);
   }
   // Stereo interleaved → ta bara vänster kanal.

@@ -7,7 +7,7 @@
  *     show.ts           låtbytet, låtklockan, tempofacit/inlärningen
  *     tickSynk.ts       ticken i fas med radions anslutningshändelser, guard-svepet, rastermätaren
  *     lampa.ts          BLE-ägarskapet, play/paus, viloläget och frånkopplingen, ägarvakten, mic-safe-mode
- *     drift.ts          minnet och GC (tystnads- och låtbytesstädningen, GC-mätaren)
+ *     drift.ts          minnet och GC (låtbytesstädningen, GC-mätaren)
  *     diagnostik.ts     diagnostikbilden, taktinfon, ram-inspelaren, klapp-läget
  *
  * Pipeline: Mic PCM → analysatorn (alsaMic, band-ramen) ... tick i fas med radion → kedjan → BLE write.
@@ -156,9 +156,6 @@ export class PiLightEngine {
 
   // ── Drift (GC) ──
   gcIfNearLimit(why: string): void { this._drift.gcIfNearLimit(why); }
-  gcNow(why: string): void { this._drift.gcNow(why); }
-  get onQuietGc(): (() => void) | null { return this._drift.onQuietGc; }
-  set onQuietGc(fn: (() => void) | null) { this._drift.onQuietGc = fn; }
 
   // ── Diagnostik ──
   getDiagnostics(): DiagSnapshot { return diag; }
@@ -261,7 +258,6 @@ export class PiLightEngine {
       // ── MOTORN: INPUT → (analysatorn) → DIRIGENT → EFFEKT → HEARTBEAT → OUTPUT ──
       if (!this._motor.tick()) return;
 
-      this._drift.efterTick(this._hb.tyst);
       this._diagn.efterTick(inf, this._hb, this._out);
     } catch (e) {
       console.error('[Engine] tick error (recovering):', e);

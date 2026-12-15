@@ -1,13 +1,10 @@
 /**
- * DRIFT (lotus): minnet och GC - städning i tystnad (LOTUS_GC_QUIET_MS), städning vid låtbyte när gamla minnet är nära gränsen
- * (LOTUS_GC_TRACK) och GC-mätaren (bara med felsökning). Styr inget ljus. Utbrutet ur piEngine.ts 2026-11-30 utan att ändra något.
+ * DRIFT (lotus): minnet och GC - städning vid låtbyte när gamla minnet är nära gränsen (GC_TRACK_FRAC) och GC-mätaren (bara med felsökning). Styr inget ljus. Utbrutet ur piEngine.ts 2026-11-30 utan att ändra något.
  */
 import { getHeapStatistics, getHeapSpaceStatistics } from 'v8';
 import { constants as perfConstants, PerformanceObserver } from 'node:perf_hooks';
 import { dlog, isDebugEnabled } from './debugLog.js';
 
-/** STADA I TYSTNADEN (se efterTick): ms tystnad innan full GC; 0 = av. Kraver node --expose-gc (annars ingen effekt). */
-const GC_QUIET_MS = Number(process.env.LOTUS_GC_QUIET_MS ?? 0);
 const GC_FN: (() => void) | null = typeof (globalThis as any).gc === 'function' ? (globalThis as any).gc : null;
 /** STÄDA VID LÅTBYTE NÄR GAMLA MINNET ÄR NÄRA GRÄNSEN (opt-in LOTUS_GC_TRACK=<andel 0..1>, 2026-10-18, ägaren: 'smart städning vid
  *  låtbyten ... fylla mer innan det rensas'). Med --heap-growing-percent=200 får gamla minnet växa till ~3x det levande innan V8 städar
@@ -24,10 +21,7 @@ function oldUsedBytes(): number {   // allt utom unga generationen (det är den 
 }
 
 export class Drift {
-  private _quietSince = 0; private _musicSinceGc = false; private _lastQuietGc = -1e9;   // LOTUS_GC_QUIET_MS
   private _oldLive = 0; private _lastTrackGc = -1e9; private _gcObs: PerformanceObserver | null = null;   // LOTUS_GC_TRACK
-  /** Anropas direkt efter tystnads-GC:n (index.ts: tempocachen sparas i samma paus). */
-  onQuietGc: (() => void) | null = null;
 
   /** Låtbytesstädningen (se GC_TRACK_FRAC): anropas av index.ts vid varje nytt låtnamn. */
   gcIfNearLimit(why: string): void {
@@ -52,30 +46,6 @@ export class Drift {
       const after = oldUsedBytes(); this._oldLive = after;
       console.log(`[gc] ${why}: full GC ${dt.toFixed(1)} ms (gamla minnet ${mb(used)} MB = ${(100 * used / limit).toFixed(0)} % av ~${mb(limit)} MB, efter ${mb(after)} MB)`);
     });
-  }
-
-  /** Full GC nu (tystnad eller latbyte, se LOTUS_GC_QUIET_MS): hogst en per 60 s och bara om musik spelats sedan forra. */
-  gcNow(why: string): void {
-    if (!(GC_QUIET_MS > 0 && GC_FN)) return;
-    const n = performance.now();
-    if (!this._musicSinceGc || n - this._lastQuietGc < 60000) return;
-    this._lastQuietGc = n; this._musicSinceGc = false;
-    setImmediate(() => {
-      const t0 = performance.now(); GC_FN!();
-      console.log(`[gc] ${why}: full GC ${(performance.now() - t0).toFixed(1)} ms`);
-      try { this.onQuietGc?.(); } catch { /* sparningen far aldrig falla motorn */ }
-    });
-  }
-
-  /** STÄDA I TYSTNADEN (ägaren 2026-09-30), efter varje tick: med LOTUS_GC_QUIET_MS > 0 och node --expose-gc görs en full GC när det
-   *  varit tyst (effektens tystnad) så länge - mellan låtar eller i ett tyst break, där lampan ändå står vid golvet. Högst en per 60 s. */
-  efterTick(tyst: boolean): void {
-    if (GC_QUIET_MS > 0 && GC_FN) {
-      const _qn = performance.now();
-      if (!tyst) { this._quietSince = 0; this._musicSinceGc = true; }
-      else if (this._quietSince === 0) this._quietSince = _qn;
-      else if (_qn - this._quietSince >= GC_QUIET_MS) this.gcNow('tyst ogonblick');
-    }
   }
 
   /** GC-mätare (09-21, stall-jakten): V8:s GC-pauser via perf_hooks — --trace-gc gar inte via NODE_OPTIONS.

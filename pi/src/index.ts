@@ -94,10 +94,6 @@ const CONFIG_PORT = Number(
   (process.env.UI_PORT ? Number(process.env.UI_PORT) + 50 : null) ??
   3050
 );
-const SSE_PATH = process.env.SSE_PATH ?? '/events';
-const STATUS_PATH = process.env.STATUS_PATH ?? '/status';
-const POLL_INTERVAL = Number(process.env.POLL_INTERVAL_MS ?? 2000);
-const DISABLE_SSE = process.env.DISABLE_SSE === 'true';
 const TICK_MS = 18;   // BLE-slot-lease strax UNDER ramtiden (18.67 ms) — varje ram levereras
                       // FFT:n). tickInner körs på varje FFT-frame; BLE-leveransen
                       // är frikopplad via 1-plats-slot (senaste vinner).
@@ -297,7 +293,7 @@ async function ensureEngineInstance(): Promise<void> {
   // LÅTMINNETS LISTA (songs.json, skrivs av refinern): bara för appens lista och "glöm" (/api/songs). Motorn läser den inte.
   try {
     const { SongStore } = await import('./songStore.js');
-    const store = new SongStore(process.env.SONG_STORE || ((await import('./storage.js')).DATA_DIR + '/songs.json'));
+    const store = new SongStore((await import('./storage.js')).DATA_DIR + '/songs.json');
     await store.load();
     songStoreRef = store;
     console.log(`[songStore] ${store.size} kända låtar`);
@@ -427,7 +423,7 @@ async function startSonosSubsystem(): Promise<void> {
       }
       sonos.setSonosGatewayError(null);
 
-      const cfg = { baseUrl, ssePath: SSE_PATH, statusPath: STATUS_PATH, pollIntervalMs: POLL_INTERVAL, disableSSE: DISABLE_SSE };
+      const cfg = { baseUrl };   // vägar, pollintervall och SSE: sonosPollerns standard (/events, /status, 2000 ms, SSE på)
       await sonos.startSonosPoller(cfg);
 
       const lastArtUrl = { current: null as string | null };
@@ -450,7 +446,6 @@ async function startSonosSubsystem(): Promise<void> {
         recorder?.noteTrack(name, artist);
         if (!name || name === lastTrackName) return;
         lastTrackName = name;
-        engineInstance?.gcNow('latbyte');   // LOTUS_GC_QUIET_MS (av): latgransen ar det basta ogonblicket nar spellistan saknar paus
         engineInstance?.gcIfNearLimit('låtbyte');   // LOTUS_GC_TRACK (opt-in): full GC bara när gamla minnet är nära gränsen
         engineInstance?.notifyTrackChange(lastArtist, name);
         if (isDebugEnabled()) void resolveMetaTempo(lastArtist, name);
@@ -889,9 +884,9 @@ async function main() {
     await startRecorder();
     console.log(`[Boot] ✓ mic-modul + inspelare forladdade (${(performance.now() - tPre).toFixed(0)} ms)`);
     // UPPVARMNING (2026-10-04, portad fran pi-dmx): analysatorns kod varms pa en skrapinstans i bakgrunden direkt efter boot
-    // (05:00), sa forsta sessionen inte far JIT-stallarna (0,3-0,85 s). Se alsaMic.warmUpAnalyserInBackground. LOTUS_WARMUP=0 = av.
-    const wp = process.env.LOTUS_WARMUP ?? '/opt/lotus-light/warmup/warmup.wav';
-    if (wp !== '0') alsaMic.warmUpAnalyserInBackground(wp, (r: { hops: number; ms: number; secs: number } | null) => {
+    // (05:00), sa forsta sessionen inte far JIT-stallarna (0,3-0,85 s). Se alsaMic.warmUpAnalyserInBackground.
+    const wp = '/opt/lotus-light/warmup/warmup.wav';
+    alsaMic.warmUpAnalyserInBackground(wp, (r: { hops: number; ms: number; secs: number } | null) => {
       if (r) console.warn(`[warmup] klar: ${r.secs.toFixed(0)} s ljud, ${r.hops} hop pa ${(r.ms / 1000).toFixed(1)} s (i bakgrunden)`);
       else console.warn(`[warmup] inte klar: avbruten (se raden ovan) eller ${wp} saknas/fel format (mono 16-bit 48 kHz)`);
     });

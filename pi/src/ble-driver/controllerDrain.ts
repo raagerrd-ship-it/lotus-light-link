@@ -23,8 +23,6 @@
 import { getNoble } from './noble-singleton.js';
 import { dlog } from "./log.js";
 
-const DRAIN_DIAG = process.env.DRAIN_DIAG === 'true';
-
 let _attachedHandle: number | null = null;
 let _attachedPeripheralUuid: string | null = null;
 let _hci: any = null;
@@ -82,9 +80,6 @@ export function detachControllerDrain(): void {
  * Returnerar 0 om vi inte kan introspekta noble (degraderar till lease-only,
  * vilket är säkrare än att aldrig släppa fram en write).
  */
-let _lastDiagLog = 0;
-let _maxPendingSeen = 0;
-let _maxQueuedSeen = 0;
 
 export function getOutstandingPackets(): number {
   if (_attachedHandle == null || !_hci) return 0;
@@ -95,22 +90,6 @@ export function getOutstandingPackets(): number {
     if (_aclQueue) {
       for (let i = 0; i < _aclQueue.length; i++) {
         if (_aclQueue[i]?.handle === _attachedHandle) queued++;
-      }
-    }
-
-    if (DRAIN_DIAG) {
-      // Diagnostik: logga max-värden 1 ggr/s så vi ser om pending fastnar.
-      if (pending > _maxPendingSeen) _maxPendingSeen = pending;
-      if (queued > _maxQueuedSeen) _maxQueuedSeen = queued;
-      const now = Date.now();
-      if (now - _lastDiagLog > 1000) {
-        _lastDiagLog = now;
-        const hasConn = !!conn;
-        const hasAclQueue = !!_aclQueue;
-        const connKeys = conn ? Object.keys(conn).join(',') : '(no-conn)';
-        dlog(`[controllerDrain:diag] pending=${pending} queued=${queued} maxPending=${_maxPendingSeen} maxQueued=${_maxQueuedSeen} hasConn=${hasConn} hasAclQueue=${hasAclQueue} connKeys=${connKeys}`);
-        _maxPendingSeen = 0;
-        _maxQueuedSeen = 0;
       }
     }
 
