@@ -207,6 +207,11 @@ export function warmUpAnalyserInBackground(path: string, done: (r: { hops: numbe
 }
 
 // ── START ───────────────────────────────────────────────────────────────────────────────────────────
+function startFel(message: string): void {
+  console.error(message);
+  rejectMicReadyWaiters(message);
+}
+
 export function startMic(): void {
   if (capture) return;
 
@@ -217,52 +222,45 @@ export function startMic(): void {
   _audioCbFirstAt = 0;
   bandRaknareNollstall();
 
-  const handleStartFailure = (message: string) => {
-    console.error(message);
-    rejectMicReadyWaiters(message);
-  };
-
-  if (AlsaCapture) {
-    // Native path — direct ALSA snd_pcm_readi(), no subprocess.
-    // periodSize=256 frames (~5.8ms) på Pi Zero 2W. 128 var för aggressivt:
-    // ALSA-tråden väcktes var 2.9:e ms och JS hann inte tömma → buffer overrun
-    // konstant → engine fick inga FFT-frames → 0% output.
-    // Bindningen sätter buffer = period × 8 = ~46ms headroom mot eventloop-jitter.
-    capture = new AlsaCapture({
-      channels: 2,
-      rate: SAMPLE_RATE,
-      format: currentFormat,
-      device: currentDevice,
-      periodSize: 256,
-    });
-
-    capture.on('audio', onAudioData);
-    capture.on('overrun', () => {
-      noteOverrun();
-      // Loggen är throttlad — räknaren i /api/status.runtime är sanningen.
-      if (_overrunLogAt + 10000 < Date.now()) {
-        _overrunLogAt = Date.now();
-        console.warn('[ALSA] Buffer overrun detected');
-      }
-    });
-    capture.on('readError', (message: string) => handleStartFailure(`[ALSA] readError: ${message}`));
-    capture.on('error', (err: Error | string) => {
-      const msg = typeof err === 'string' ? err : err?.message ?? String(err);
-      handleStartFailure(`[ALSA] capture error: ${msg}`);
-    });
-    capture.on('close', () => {
-      if (_audioCbCount === 0) handleStartFailure('[ALSA] capture closed before first audio callback');
-    });
-    dlog(`[ALSA] Mic started via native ALSA (${SAMPLE_RATE}Hz, ${currentFormat}, left-channel select, period=256, band-hop=${BAND_EVERY_HOPS}×${ANALYSER_HOP}, device: ${currentDevice})`);
-    
-
-  } else {
-    handleStartFailure(
+  if (!AlsaCapture) {
+    startFel(
       `[ALSA] Native alsa-capture binding inte laddad — mic disabled. ` +
       `Importfel: ${nativeImportError ?? 'okänt'}. ` +
       `Kör: cd /opt/lotus-light/pi/vendor/alsa-capture && sudo npm rebuild`
     );
+    return;
   }
+  // Native path — direct ALSA snd_pcm_readi(), no subprocess.
+  // periodSize=256 frames (~5.8ms) på Pi Zero 2W. 128 var för aggressivt:
+  // ALSA-tråden väcktes var 2.9:e ms och JS hann inte tömma → buffer overrun
+  // konstant → engine fick inga FFT-frames → 0% output.
+  // Bindningen sätter buffer = period × 8 = ~46ms headroom mot eventloop-jitter.
+  capture = new AlsaCapture({
+    channels: 2,
+    rate: SAMPLE_RATE,
+    format: currentFormat,
+    device: currentDevice,
+    periodSize: 256,
+  });
+
+  capture.on('audio', onAudioData);
+  capture.on('overrun', () => {
+    noteOverrun();
+    // Loggen är throttlad — räknaren i /api/status.runtime är sanningen.
+    if (_overrunLogAt + 10000 < Date.now()) {
+      _overrunLogAt = Date.now();
+      console.warn('[ALSA] Buffer overrun detected');
+    }
+  });
+  capture.on('readError', (message: string) => startFel(`[ALSA] readError: ${message}`));
+  capture.on('error', (err: Error | string) => {
+    const msg = typeof err === 'string' ? err : err?.message ?? String(err);
+    startFel(`[ALSA] capture error: ${msg}`);
+  });
+  capture.on('close', () => {
+    if (_audioCbCount === 0) startFel('[ALSA] capture closed before first audio callback');
+  });
+  dlog(`[ALSA] Mic started via native ALSA (${SAMPLE_RATE}Hz, ${currentFormat}, left-channel select, period=256, band-hop=${BAND_EVERY_HOPS}×${ANALYSER_HOP}, device: ${currentDevice})`);
 }
 
 // ── LJUDPERIODEN ────────────────────────────────────────────────────────────────────────────────────
