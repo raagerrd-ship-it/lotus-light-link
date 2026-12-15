@@ -265,7 +265,7 @@ function onAudioData(buf: Buffer): void {
     dlog(`[ALSA] FIRST audio callback fired at t=${_audioCbFirstAt.toFixed(1)}ms, ${buf.byteLength} bytes`);
     resolveMicReadyWaiters();
   }
-  if (_audioCbCount === 50 || _audioCbCount === 200 || (isDebugEnabled() && _audioCbCount % 1000 === 0)) {
+  if (isDebugEnabled() && _audioCbCount % 1000 === 0) {
     dlog(`[ALSA] audio cb count=${_audioCbCount}, totalBytes=${_mn.audioCbBytes}, analyserHops=${analyserHopCount}`);
   }
   // Stereo, vartannat sampel: bara vänster kanal används. INMP441 har ett mic-element; höger är tyst (exakt 0)
