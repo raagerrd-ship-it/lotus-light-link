@@ -163,76 +163,62 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     if (!Number.isFinite(this._bassSm)) this._bassSm = undefined;
   }
 
-  steg(ljus: LotusLjus, pa: number, info: LotusInfo, _val: DirigentVal): LotusLjus {
+  /** TV-LÄGETS NIVÅ (steg 1 i TV-läget): eget dB-fönster mot ett auto-ankare på bandens nivå. Flyttad ordagrant ur steg() 12-15. */
+  private tvNiva(info: LotusInfo): number {
     const cal = info.cal, P = this.periodMs;
-    // ── 1. FORMEN ──
     let shape: number;
-    if (!info.tv) {
-      // BASEN UR ANALYSATORN: energin = frame.bassEnergy (basens tryck 0..1 mot frasens tak), utan partinivån sedan 11-30.
-      // Uppgången (lightRiseMs) och utjämningen nedåt (lightSmoothMs) är effektens.
-      const _fb = info.frame;
-      const raw = _fb ? _fb.bassEnergy : 0;   // analysatorn ger 0 i tystnad; låtens energi, som heartbeat lägger på (11-30, ingen bassLevel)
-      const downMs = Math.max(1, cal.lightSmoothMs ?? 60);
-      const upMs = cal.lightRiseMs ?? 0;
-      const rising = this._bassSm !== undefined && raw > this._bassSm;
-      const aSm = rising && upMs <= 0 ? 1 : 1 - Math.exp(-P / (rising ? Math.max(1, upMs) : downMs));
-      this._bassSm = this._bassSm === undefined ? raw : this._bassSm + (raw - this._bassSm) * aSm;
-      shape = this._bassSm < 0 ? 0 : this._bassSm > 1 ? 1 : this._bassSm;
-      this._lastShape = shape;
-    } else {
-      // TV-LÄGET: eget dB-fönster mot ett auto-ankare (TV_CAL_DEFAULTS: offset 12, fönster 10), på bandens nivå (FREKVENSVIKTAD:
-      // bredbandssignalen är i praktiken en basmätare - mid/diskant bär ~3× mer).
-      const bands = info.bands;
-      const wlevelRaw = bands.midHiRms * (cal.lightHiWeight ?? 1.0)
-                      + bands.bassRms  * (cal.lightBassWeight ?? 0.0);
-      // AVBRUSA: kort EMA (~lightSmoothMs) tar bort frame-brus utan att sakta riktiga stegringar märkbart.
-      const downMs = Math.max(1, cal.lightSmoothMs ?? 60);
-      const upMs = cal.lightRiseMs ?? 0;
-      const rising = this._wlevelSm !== undefined && wlevelRaw > this._wlevelSm;
-      const aSm = rising && upMs <= 0 ? 1 : 1 - Math.exp(-P / (rising ? Math.max(1, upMs) : downMs));
-      this._wlevelSm = this._wlevelSm === undefined
-        ? wlevelRaw
-        : this._wlevelSm + (wlevelRaw - this._wlevelSm) * aSm;
-      const wlevel = this._wlevelSm;
-      const wdb = 20 * Math.log10(Math.max(wlevel, 1e-4));
-      let anchorDb = cal.anchorDb ?? -4;
-      if ((cal.autoAnchor ?? 0) > 0) {
-        // ANKARET SÄS BARA UR SIGNAL (2026-09-20): ingen uppdatering under tystnadsgränsen, första sådd = första ram med signal,
-        // och ligger signalen > windowDb över ankaret (helt utanför fönstret) snäpper ankaret med tau/10.
-        const tauMs = Math.max(1000, (cal.autoAnchorSec ?? 60) * 1000);
-        const tickFloorA = cal.tickEnergyFloor ?? 0;
-        const silentA = tickFloorA > 0 && info.level < tickFloorA;
-        if (!silentA) {
-          const anchorUp = this._wdbSlow !== undefined && wdb > this._wdbSlow;
-          const winDb = Math.max(1, cal.windowDb ?? 18);
-          // SNABBT LÄGE (09-21): signalen helt utanför fönstret åt NÅGOT håll, eller första 20 s efter play-start/anslutning.
-          const farAbove = this._wdbSlow !== undefined && wdb - this._wdbSlow > winDb;
-          const farBelow = this._wdbSlow !== undefined && this._wdbSlow - wdb > winDb;
-          // Klippt (>= 98 %) eller släckt (<= 2 %) i > 10 s i sträck = volymen har bytts: följ snabbt tills vi är i fönstret igen.
-          const prevShape = this._lastShape ?? 0.5;
-          if (prevShape >= 0.98 || prevShape <= 0.02) { this._clipRunMs += P; if (this._clipRunMs > 10_000) this.ankareSnabbtTill = Date.now() + 5_000; }
-          else this._clipRunMs = 0;
-          const fast = farAbove || farBelow || Date.now() < this.ankareSnabbtTill;
-          const anchorAlpha = 1 - Math.exp(-P / (fast ? tauMs / 10 : anchorUp ? tauMs * 3 : tauMs));
-          this._wdbSlow = this._wdbSlow === undefined ? wdb : this._wdbSlow + anchorAlpha * (wdb - this._wdbSlow);
-        }
-        anchorDb = (this._wdbSlow ?? wdb) + (cal.anchorOffsetDb ?? 4);
-        this.diag.wdbSlow = this._wdbSlow;
-        this.diag.anchorDb = anchorDb;
+    // TV-LÄGET: eget dB-fönster mot ett auto-ankare (TV_CAL_DEFAULTS: offset 12, fönster 10), på bandens nivå (FREKVENSVIKTAD:
+    // bredbandssignalen är i praktiken en basmätare - mid/diskant bär ~3× mer).
+    const bands = info.bands;
+    const wlevelRaw = bands.midHiRms * (cal.lightHiWeight ?? 1.0)
+                    + bands.bassRms  * (cal.lightBassWeight ?? 0.0);
+    // AVBRUSA: kort EMA (~lightSmoothMs) tar bort frame-brus utan att sakta riktiga stegringar märkbart.
+    const downMs = Math.max(1, cal.lightSmoothMs ?? 60);
+    const upMs = cal.lightRiseMs ?? 0;
+    const rising = this._wlevelSm !== undefined && wlevelRaw > this._wlevelSm;
+    const aSm = rising && upMs <= 0 ? 1 : 1 - Math.exp(-P / (rising ? Math.max(1, upMs) : downMs));
+    this._wlevelSm = this._wlevelSm === undefined
+      ? wlevelRaw
+      : this._wlevelSm + (wlevelRaw - this._wlevelSm) * aSm;
+    const wlevel = this._wlevelSm;
+    const wdb = 20 * Math.log10(Math.max(wlevel, 1e-4));
+    let anchorDb = cal.anchorDb ?? -4;
+    if ((cal.autoAnchor ?? 0) > 0) {
+      // ANKARET SÄS BARA UR SIGNAL (2026-09-20): ingen uppdatering under tystnadsgränsen, första sådd = första ram med signal,
+      // och ligger signalen > windowDb över ankaret (helt utanför fönstret) snäpper ankaret med tau/10.
+      const tauMs = Math.max(1000, (cal.autoAnchorSec ?? 60) * 1000);
+      const tickFloorA = cal.tickEnergyFloor ?? 0;
+      const silentA = tickFloorA > 0 && info.level < tickFloorA;
+      if (!silentA) {
+        const anchorUp = this._wdbSlow !== undefined && wdb > this._wdbSlow;
+        const winDb = Math.max(1, cal.windowDb ?? 18);
+        // SNABBT LÄGE (09-21): signalen helt utanför fönstret åt NÅGOT håll, eller första 20 s efter play-start/anslutning.
+        const farAbove = this._wdbSlow !== undefined && wdb - this._wdbSlow > winDb;
+        const farBelow = this._wdbSlow !== undefined && this._wdbSlow - wdb > winDb;
+        // Klippt (>= 98 %) eller släckt (<= 2 %) i > 10 s i sträck = volymen har bytts: följ snabbt tills vi är i fönstret igen.
+        const prevShape = this._lastShape ?? 0.5;
+        if (prevShape >= 0.98 || prevShape <= 0.02) { this._clipRunMs += P; if (this._clipRunMs > 10_000) this.ankareSnabbtTill = Date.now() + 5_000; }
+        else this._clipRunMs = 0;
+        const fast = farAbove || farBelow || Date.now() < this.ankareSnabbtTill;
+        const anchorAlpha = 1 - Math.exp(-P / (fast ? tauMs / 10 : anchorUp ? tauMs * 3 : tauMs));
+        this._wdbSlow = this._wdbSlow === undefined ? wdb : this._wdbSlow + anchorAlpha * (wdb - this._wdbSlow);
       }
-      // FAST dB-fönster; auto-ankaret följer långsamt så sektionsdynamiken bevaras.
-      const windowDb = Math.max(1, cal.windowDb ?? 18);
-      shape = (wdb - (anchorDb - windowDb)) / windowDb;
-      shape = shape < 0 ? 0 : shape > 1 ? 1 : shape;
-      this._lastShape = shape;
-      this.diag.wlevel = wlevel; this.diag.wdb = wdb;
+      anchorDb = (this._wdbSlow ?? wdb) + (cal.anchorOffsetDb ?? 4);
+      this.diag.wdbSlow = this._wdbSlow;
+      this.diag.anchorDb = anchorDb;
     }
+    // FAST dB-fönster; auto-ankaret följer långsamt så sektionsdynamiken bevaras.
+    const windowDb = Math.max(1, cal.windowDb ?? 18);
+    shape = (wdb - (anchorDb - windowDb)) / windowDb;
+    shape = shape < 0 ? 0 : shape > 1 ? 1 : shape;
+    this._lastShape = shape;
+    this.diag.wlevel = wlevel; this.diag.wdb = wdb;
+    return shape;
+  }
 
-    // ── 2. TYSTNAD: rumsbrus -> formen 0 ──
-    const tyst = ljus.tyst;
-    this.tyst = tyst;
-    if (tyst) shape = 0;
-
+  /** UTJÄMNING (steg 3) OCH ATTACK/SLÄPP (steg 4) på formen. Flyttade ordagrant ur steg() 12-15. Ut: formen 0..1 (även shapeUt). */
+  private mjuka(shape: number, info: LotusInfo): number {
+    const cal = info.cal, P = this.periodMs;
     // ── 3. UTJÄMNING (formen uppdateras ~15 Hz medan motorn renderar ~57-75 Hz: stora hopp fördelas över flera ticks) ──
     const shapeUpMs = cal.shapeSmoothUpMs ?? 300;
     const shapeDownMs = cal.shapeSmoothDownMs ?? 120;
@@ -265,6 +251,34 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     if (shapeSm < 0) shapeSm = 0;
     if (shapeSm > 1) shapeSm = 1;
     this.shapeUt = shapeSm;
+    return shapeSm;
+  }
+
+  steg(ljus: LotusLjus, pa: number, info: LotusInfo, _val: DirigentVal): LotusLjus {
+    const cal = info.cal, P = this.periodMs;
+    // ── 1. FORMEN ──
+    let shape: number;
+    if (!info.tv) {
+      // BASEN UR ANALYSATORN: energin = frame.bassEnergy (basens tryck 0..1 mot frasens tak), utan partinivån sedan 11-30.
+      // Uppgången (lightRiseMs) och utjämningen nedåt (lightSmoothMs) är effektens.
+      const _fb = info.frame;
+      const raw = _fb ? _fb.bassEnergy : 0;   // analysatorn ger 0 i tystnad; låtens energi, som heartbeat lägger på (11-30, ingen bassLevel)
+      const downMs = Math.max(1, cal.lightSmoothMs ?? 60);
+      const upMs = cal.lightRiseMs ?? 0;
+      const rising = this._bassSm !== undefined && raw > this._bassSm;
+      const aSm = rising && upMs <= 0 ? 1 : 1 - Math.exp(-P / (rising ? Math.max(1, upMs) : downMs));
+      this._bassSm = this._bassSm === undefined ? raw : this._bassSm + (raw - this._bassSm) * aSm;
+      shape = this._bassSm < 0 ? 0 : this._bassSm > 1 ? 1 : this._bassSm;
+      this._lastShape = shape;
+    } else shape = this.tvNiva(info);
+
+    // ── 2. TYSTNAD: rumsbrus -> formen 0 ──
+    const tyst = ljus.tyst;
+    this.tyst = tyst;
+    if (tyst) shape = 0;
+
+    // ── 3-4. UTJÄMNING OCH ATTACK/SLÄPP (mjuka) ──
+    const shapeSm = this.mjuka(shape, info);
 
     // ── SLAGTIDERNA ur analysatorns klocka (börjar om i tystnad) ──
     this.tider.steg(info, tyst);
