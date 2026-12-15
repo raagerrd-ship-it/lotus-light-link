@@ -15,17 +15,10 @@ import { useLiveFeed } from "@/lib/liveFeed";
 // EN global inställnings-uppsättning — profiler/presets borttagna 2026-08-25.
 type Cal = {
   utGolv: number; utTak: number;
-  colorSpectralTilt: number;
-  tickEnergyFloor: number; flickerDeadband: number;
-  beatLeadMs: number;
 };
 
 const DEFAULT_CAL: Cal = {
   utGolv: 30, utTak: 100,
-  colorSpectralTilt: 0.25,
-
-  tickEnergyFloor: 0.025, flickerDeadband: 0,
-  beatLeadMs: 96,
 };
 
 /* ── Settings View ── */
@@ -430,10 +423,6 @@ export default function PiMobile() {
       const calPayload = {
         utGolv: cal.utGolv,
         utTak: cal.utTak,
-        colorSpectralTilt: cal.colorSpectralTilt,
-        tickEnergyFloor: cal.tickEnergyFloor,
-        flickerDeadband: cal.flickerDeadband,
-        beatLeadMs: cal.beatLeadMs,
       };
       const results = await Promise.allSettled([
         putJson('/api/calibration', calPayload),
@@ -488,10 +477,6 @@ export default function PiMobile() {
       const mapStoredToCal = (c: any): Cal => ({
         utGolv: c?.utGolv ?? DEFAULT_CAL.utGolv,
         utTak: c?.utTak ?? DEFAULT_CAL.utTak,
-        colorSpectralTilt: c?.colorSpectralTilt ?? DEFAULT_CAL.colorSpectralTilt,
-        tickEnergyFloor: c?.tickEnergyFloor ?? DEFAULT_CAL.tickEnergyFloor,
-        flickerDeadband: c?.flickerDeadband ?? DEFAULT_CAL.flickerDeadband,
-        beatLeadMs: c?.beatLeadMs ?? DEFAULT_CAL.beatLeadMs,
       });
 
       if (calRes && typeof calRes === 'object') setCal(mapStoredToCal(calRes));
