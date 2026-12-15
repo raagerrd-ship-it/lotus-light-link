@@ -32,8 +32,6 @@ export interface LotusInfo {
   bpm: number;
   /** Väggtid (Date.now-ms) då paketet som räknas nu visas: radions nästa händelse (tick-synken). Pulsen räknas för den. */
   visasMs: number;
-  /** Sonos-volymen (0 = okänd). */
-  sonosVol: number;
 }
 
 export class LotusInput implements InputBlock<LotusInfo> {

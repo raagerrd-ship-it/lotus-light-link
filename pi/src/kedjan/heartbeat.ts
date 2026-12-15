@@ -97,13 +97,6 @@ export class Slagtider {
  *                uteblir kicken räknas tiden vidare efter kickVakt × slaget.
  *   JÄMN KURVA   ljus = takets skala; hystPct = minsta vändning uppåt i lampans procent (2,5 %, syns aldrig som trappsteg).
  */
-/** TRÖGT VID LÅG VOLYM (12-14, ägaren: "är det lågt så är det ju bara bakgrundsmusik. Ökar jag volymen så är det för att lyssna";
- *  "trögt kan vara ökande när den går under 15"). trog = 0 från volym 15 och uppåt (som förut), stiger linjärt till 1 vid volym 5 och
- *  under. Vid trog 1 är hörbarheten × (1 − pulsMinus): klockans slag och ljudets lyft blir hälften så höga, ljuset ligger lugnare
- *  kring vilan. Fallet rörs inte (kärnans minFall 1,4 är redan golvet i lugn kväll), stigningen och leaden inte heller: toppen landar
- *  där den alltid gjort. TV-läget rörs inte. */
-export const TROG_VOLYM = { fran: 15, full: 5, pulsMinus: 0.5 };
-
 
 export const STAMNING = {
   toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
@@ -306,9 +299,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     if (tak > 1) tak = 1; else if (tak < 0) tak = 0;
     // HÖRS PULSEN (ägaren: "hörs ingen puls vill jag inte se en puls men den skall ju fortfarande 'räkna' i bakgrunden"): basenergins
     // sväng (topp - dal), räknad i kärnan (hjartslag.ts horbarhet).
-    const v = info.sonosVol, T = TROG_VOLYM;
-    const trog = info.tv || !(v > 0) ? 0 : Math.max(0, Math.min(1, (T.fran - v) / (T.fran - T.full)));
-    const hor0 = this.hjartslag.horbarhet(info.visasMs, _f ? _f.bassEnergy : 0), hor = tyst ? 0 : hor0 * (1 - T.pulsMinus * trog);
+    const hor0 = this.hjartslag.horbarhet(info.visasMs, _f ? _f.bassEnergy : 0), hor = tyst ? 0 : hor0;
     // VREDET: fallets form (lugn = 0 ger exakt bryggkvällens värden).
     let kk = STAMNING.fallHard + (STAMNING.fallMjuk - STAMNING.fallHard) * mh;
     if (lugn > 0) kk += (STAMNING.fallLugn - kk) * lugn;

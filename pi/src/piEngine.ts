@@ -57,7 +57,6 @@ export class PiLightEngine {
   private readonly _info: LotusInfo = {
     frame: null, bands: null as any, level: 0, dtMs: 0, tickStart: 0, tickMs: 0, cal: null as any, tc: null as any,
     tv: false, takt: false, bpm: 0, visasMs: 0,
-    sonosVol: 0,
   };
   private readonly _inp = new LotusInput(this._info);
   private readonly _motor = new Motor<LotusInfo, DirigentVal, LotusLjus>(this._inp, this._dir, this._eff, this._hb, this._out);
@@ -239,7 +238,7 @@ export class PiLightEngine {
       // ── Lotus-ramens del av informationen ──
       const inf = this._info, inst = this._inst;
       inf.tickStart = _tickStart; inf.tickMs = inst.tickMs; inf.cal = inst.cal; inf.tc = inst.tc;
-      inf.tv = inst.tvMode; inf.sonosVol = this.volume ?? 0;
+      inf.tv = inst.tvMode;
       // När paketet visas: radions nästa händelse (tick-synken). Effekten räknar pulsen för det ögonblicket.
       inf.visasMs = this._synk.visasMs();
 
