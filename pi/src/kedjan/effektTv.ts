@@ -20,12 +20,10 @@ export class TvEffekt {
   private _clipRunMs = 0;
   /** Ankaret följer med tau/10 fram till denna tid (play-start/anslutning). */
   ankareSnabbtTill = 0;
-  /** Utjämnad nivå (diagnostiken shapeSm). */
+  /** Utjämnad nivå (ram-inspelarens kolumn shape). */
   shapeSm?: number;
-  /** Attack/släpp-nivån (diagnostiken energySm). */
+  /** Attack/släpp-nivån. */
   smoothed = 0;
-  /** Formen klampad 0..1 (diagnostiken shape). */
-  shapeUt = 0;
   /** TONINGENS tillstånd (formen 0..1); -1 = starta på nästa värde. */
   tvSm = -1;
   constructor(private readonly periodMs: number, private readonly diag: EffektDiag) {}
@@ -92,7 +90,7 @@ export class TvEffekt {
     return shape;
   }
 
-  /** UTJÄMNING OCH ATTACK/SLÄPP på nivån. Ut: formen 0..1 (även shapeUt). */
+  /** UTJÄMNING OCH ATTACK/SLÄPP på nivån. Ut: formen 0..1. */
   private mjuka(shape: number, info: LotusInfo): number {
     const cal = info.cal as TvCalibration, P = this.periodMs;
     // ── 3. UTJÄMNING (formen uppdateras ~15 Hz medan motorn renderar ~57-75 Hz: stora hopp fördelas över flera ticks) ──
@@ -126,7 +124,6 @@ export class TvEffekt {
     let shapeSm = this.smoothed;
     if (shapeSm < 0) shapeSm = 0;
     if (shapeSm > 1) shapeSm = 1;
-    this.shapeUt = shapeSm;
     return shapeSm;
   }
 

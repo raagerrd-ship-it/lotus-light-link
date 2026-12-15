@@ -206,7 +206,6 @@ function applySonosStateToEngine(state: {
   alsaMic?.setMicPlaybackGate?.(isPlaying);
 
   if (state.volume != null) {
-    engineInstance.setVolume(state.volume);
     // Autogain per Sonos-volym (12-13).
     alsaMic?.setAutoGainFromVolume(state.volume);
   }

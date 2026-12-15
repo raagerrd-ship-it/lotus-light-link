@@ -21,11 +21,8 @@ export interface DiagSnapshot {
   midHiRms: number;
   /** ABSOLUT amplitud från INPUT (rå RMS × tvåpunktsGain) */
   level: number;
-  /** SEKTIONSENERGI från analysatorn, efter heartbeat-smoothing (0..1) */
-  shape: number;
   /** Slutlig form från intensity + onset-punch (0..1) */
   energyForm: number;
-  energyNorm: number;
   brightnessPct: number;
   finalR: number; finalG: number; finalB: number;
   tickCount: number;
@@ -47,8 +44,7 @@ export interface DiagSnapshot {
 /** Diagnostikbilden (en för hela processen). Effekten skriver dB-fälten (wlevel, wdb, wdbSlow, anchorDb) direkt. */
 export const diag: DiagSnapshot = {
   rawRms: 0, bassRms: 0, midHiRms: 0,
-  level: 0, shape: 0, energyForm: 0,
-  energyNorm: 0,
+  level: 0, energyForm: 0,
   brightnessPct: 0,
   finalR: 0, finalG: 0, finalB: 0,
   tickCount: 0, lastTickUs: 0,
@@ -88,12 +84,10 @@ export class Diagnostik {
     // ── Diagnostics ──
     const fc = out.finalColor;
     { const _fb = inf.frame as any; diag.anBass = _fb?.bassEnergy ?? 0; diag.anBassShort = _fb?.bassEnergyShort ?? 0; diag.anBassPart = _fb?.bassLevel ?? 0; }
-    diag.energyNorm = out.outN;
     diag.rawRms = bands.totalRms;
     diag.bassRms = bands.bassRms;
     diag.midHiRms = bands.midHiRms;
     diag.level = level;
-    diag.shape = niva.shapeUt;
     diag.energyForm = ef.form;
 
     diag.brightnessPct = pct;
@@ -110,14 +104,14 @@ export class Diagnostik {
 export interface BeatInfo {
   locked: boolean; bpm: number; confidence: number; phase: number;
   nextBeatMs: number; beatErr: number; slagstarter: number; leadMs: number; chainMs: number;
-  energySm: number; trust: number; shapeSm?: number;
+  trust: number;
   coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; nycklar: Record<string, boolean>;
 }
 
 /** Taktklockans tillstånd — för /api/status och UI. Takten är analysatorns klocka. */
-/** Nivåns diagnostik (heartbeat-blocket i musik, effekten TV i TV-läget). */
-export interface NivaDiag { shapeSm?: number; smoothed: number; shapeUt: number }
-export function beatInfo(eff: LotusHeartbeat, niva: NivaDiag, dirVal: DirigentVal, cal: LightCalibration, reacqUntil: number): BeatInfo {
+/** Nivån till ram-inspelarens kolumn shape (heartbeat-blocket i musik, effekten TV i TV-läget). */
+export interface NivaDiag { shapeSm?: number }
+export function beatInfo(eff: LotusHeartbeat, dirVal: DirigentVal, cal: LightCalibration, reacqUntil: number): BeatInfo {
   const now = Date.now();
   const pu = eff.tider, lead = pu.leadMs;
   // Analysatorns klocka (samma läsning som INPUT): låst = tempo > 40, ankare och konfidens >= MIN_BEAT_CONFIDENCE.
@@ -136,8 +130,6 @@ export function beatInfo(eff: LotusHeartbeat, niva: NivaDiag, dirVal: DirigentVa
     slagstarter: pu.antal,
     trust: getLatestFrame()?.beatTrust ?? 0,   // analysatorns tillit (frame.beatTrust), samma tal som DMX-dirigenten laser
     effekt: dirVal.effekt as LotusEffektNamn, effektW: eff.effW, nycklar: dirVal.nycklar,
-    energySm: niva.smoothed,
-    shapeSm: niva.shapeSm,
     leadMs: lead,
     chainMs: cal.chainLatencyMs ?? 30,
     coasting: false,   // klockan rullar sjalv (analysatorn); motorn har ingen egen utrullning langre

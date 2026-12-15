@@ -122,8 +122,8 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _taktW = 0;
   get effW(): number { return this._taktW; }
   // ── formen ──
-  /** Nivån in i taket (diagnostiken shapeSm, energySm och shape). */
-  shapeSm = 0; smoothed = 0; shapeUt = 0;
+  /** Nivån in i taket (ram-inspelarens kolumn shape). */
+  shapeSm = 0;
   /** Effektens tystnad denna tick. */
   tyst = false;
   // ── taket och effekterna ──
@@ -146,7 +146,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     // Låtens energi rakt ur analysatorn (frame.bassEnergy, 0..1 mot frasens tak; 0 i tystnad). All följning gör TAKET.
     const raw = _f && !tyst ? _f.bassEnergy : 0;
     const ceil = raw < 0 ? 0 : raw > 1 ? 1 : raw;
-    this.smoothed = this.shapeSm = this.shapeUt = ceil;   // diagnostiken
+    this.shapeSm = ceil;
 
     // ── SLAGTIDERNA ur analysatorns klocka (börjar om i tystnad) ──
     this.tider.steg(info, tyst);

@@ -36,7 +36,6 @@ export { type DiagSnapshot, type BeatInfo } from './diagnostik.js';
 export { TICK_PERIOD_MS } from './tickSynk.js';
 
 export class PiLightEngine {
-  private volume: number | undefined;
   private _running = false;
   private saveTimer: NodeJS.Timeout | null = null;
   /** Analys-tap: anropas per band-ram (~75Hz) med RÅ band/flux FÖRE ljus-estetik. (Frame-tapen ligger i OUTPUT.) */
@@ -98,7 +97,6 @@ export class PiLightEngine {
   isTvMode(): boolean { return this._inst.tvMode; }
   /** PUT /api/tv-calibration: aterapplicera om TV-laget ar aktivt. */
   reloadTvCalibration(): void { this._inst.reloadTv(); }
-  setVolume(vol: number | undefined) { this.volume = vol; }
 
   // ── Färgen (EFFEKTEN) ──
   getPalette(): [number, number, number][] { return this._eff.palette; }
@@ -154,7 +152,7 @@ export class PiLightEngine {
 
   // ── Diagnostik ──
   getDiagnostics(): DiagSnapshot { return diag; }
-  getBeatInfo(): BeatInfo { return beatInfo(this._hb, this._inst.tvMode ? this._eff.tv : this._hb, this._dir.val, this._inst.cal, this._latbyte.reacqUntil); }
+  getBeatInfo(): BeatInfo { return beatInfo(this._hb, this._dir.val, this._inst.cal, this._latbyte.reacqUntil); }
   /** Slagstarter (väggtid = slaget − lead) sedan sinceMs, kronologiskt (events.pulses för PC-analysens slagfas). */
   slagstarterSedan(sinceMs: number): number[] { return this._hb.tider.sedan(sinceMs); }
   getSyncDiag() { return this._synk.getSyncDiag(); }

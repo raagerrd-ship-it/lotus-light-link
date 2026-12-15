@@ -37,9 +37,6 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
   /** Senast skickad pct (dödbandets referens); -1 = inget. */
   lastSentPct = -1;
   // ── ut denna tick (för diagnostik, inspelning och emit i lotus-ramen) ──
-  outN = 0;
-  /** Golvet denna tick (pct): släckgränsen + ägarens golv. */
-  golvPct = 0;
   pct = 0;
   skickat: WriteResult | null = null;
   frameTap: ((pct: number, r: number, g: number, b: number) => void) | null = null;
@@ -71,9 +68,7 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
     let g = +cal.utGolv / 100, tk = +cal.utTak / 100;
     if (!(g > 0)) g = 0; else if (g > 1) g = 1;
     if (!(tk < 1)) tk = 1; else if (tk < g) tk = g;
-    this.golvPct = floor + (100 - floor) * g;
     const outN = toNormalized(g + (tk - g) * ljus.form, floor / 100);
-    this.outN = outN;
     let pct = outN * 100;
     // ── STROBESKYDD (ägaren 11-12: 'output golvet är ju bara så det inte blir strobe om effekten inte kör mjukt'): rena gränser,
     // inga filter - en effekt som rör sig långsammare går igenom orörd. ──

@@ -47,7 +47,7 @@ const imp = (f) => import(pathToFileURL(resolve(engDir, 'dist', f)).href);
 const mic = await imp('alsaMic.js'); const em = await imp('piEngine.js');
 const eng = new em.PiLightEngine(18);
 if (process.env.TV === '1') eng.setTvMode?.(true);
-eng.setVolume?.(Number(process.env.VOL || 11)); mic.setAutoGainFromVolume?.(Number(process.env.VOL || 11)); eng.setColor?.([255, 140, 60]); eng.setPlaying?.(true);
+mic.setAutoGainFromVolume?.(Number(process.env.VOL || 11)); eng.setColor?.([255, 140, 60]); eng.setPlaying?.(true);
 mic.startMic(); eng.start();
 
 // Sampla motorns tillstand var 20:e virtuella ms (samma som realtidsriggen) - for pulsmattet.
