@@ -1,5 +1,5 @@
 """Referensfacit ur all-in-one-modellen (sakemin/all-in-one-music-structure-analyzer, ISMIR 2023) via Replicate — samma modell
-som showanalysen (pi/tools/analyseSongs.mjs) anvande. Ger slag, nedslag, tempo och sektioner ur ljudet med ML-tracker; battre an
+som showanalysen (pi/tools/analyseSongs.mjs, borttagen 12-15) anvande. Ger slag, nedslag, tempo och sektioner ur ljudet med ML-tracker; battre an
 librosa (PC-facit) och oberoende av bade analysatorn och katalogen. Resultatet sparas i corpus/<id>.json under 'allin1'
 ({bpm, bpmScalar, beatsS, downbeatsS, segments, predictTimeS, at}). Kostar pengar per korning (GPU-sekunder) — kors for hand,
 aldrig automatiskt: EN gang per korpuslat.
@@ -9,7 +9,7 @@ eller REPLICATE_TOKEN. Den skrivs ALDRIG ut och ligger aldrig i repot."""
 import glob, json, os, sys, time, urllib.request, uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 API = 'https://api.replicate.com/v1'
-VERSION = '001b4137be6ac67bdc28cb5cffacf128b874f530258d033de23121e785cb7290'   # samma version som analyseSongs.mjs
+VERSION = '001b4137be6ac67bdc28cb5cffacf128b874f530258d033de23121e785cb7290'   # samma version som showanalysen hade
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 LIMIT = int(arg('--limit', 5)); DRY = '--dry' in sys.argv; ONLY = (arg('--only') or '').lower()
 TOKEN = os.environ.get('REPLICATE_TOKEN') or (open(os.path.expanduser('~/.lotus-secrets/replicate.token')).read().strip() if os.path.exists(os.path.expanduser('~/.lotus-secrets/replicate.token')) else '')

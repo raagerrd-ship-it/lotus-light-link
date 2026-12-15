@@ -1,26 +1,16 @@
 /**
- * HEARTBEAT = ENERGILAGRET (lotus, 2026-12-01; ägaren: "skulle vi ju egentligen aktivera den i lotus och effekten mest bara sätta
- * färg?" - "Kör"). Ligger EFTER effekten: effekten lämnar sitt fulla ljus (form = 1), och här läggs låtens energi på: TAKET × VÅGEN.
- * Vågen är hjärtslag (kedjan/hjartslag.ts, kärnan som ska delas med DMX). Allt nedan är flyttat ORDAGRANT ur effekt.ts (df4ed2dd)
- * och bevisat byte-lika. "Nej"-vägen: pa = 0 släpper effektens ljus orört förbi. I den äldre texten nedan betyder "effekten" det
- * här blocket.
- *
- * (förr) EFFEKT (lotus, ritningen 2026-11-29): ALLT som formar ljuset ur analysatorns information ligger här - ägaren: "Information om
- * låten. Sen kan vi ju lägga på vad vi vill i effekten för att göra det mjukare". Motorn (motor.ts) skickar analysatorns
- * information rakt hit; före effekten finns ingen utjämning, inget fönster och ingen tystnadsgrind.
- *
- * Flyttat ORDAGRANT ur piEngine (tickInner steg 1-5 och energyStep, HEAD 61925843) - bit-identiskt ljus, se det deterministiska
- * beviset i LAGET.md 11-29. Ordningen inne i effekten:
+ * HEARTBEAT = ENERGILAGRET (lotus). Ligger EFTER effekten: effekten lämnar sitt fulla ljus (form = 1) och färgen, och här läggs
+ * låtens energi på: ljuset = effektens ljus × TAKET × VÅGEN. "Nej"-vägen: pa = 0 släpper effektens ljus orört förbi.
+ * Ordningen varje tick:
  *   1. FORMEN   musik: frame.bassEnergy × frame.bassLevel, uppgång cal.lightRiseMs / nedgång cal.lightSmoothMs.
- *               TV: eget dB-fönster mot ett auto-ankare på bandens nivå (TV-läget, oförändrat).
+ *               TV: eget dB-fönster mot ett auto-ankare på bandens nivå.
  *   2. TYSTNAD  effektens tystnad (ljus.tyst, räknas i kedjan/effekt.ts) -> formen 0.
  *   3. UTJÄMNING cal.shapeSmoothUpMs / shapeSmoothDownMs.
- *   4. ATTACK/SLÄPP cal.attackAlpha / releaseAlpha / lowSoftFloor (förr kallat "HEARTBEAT" steg 4 - det är effektens mjukhet, inte
- *               ritningens heartbeat som ligger efter effekten i heartbeat.ts).
- *   5. TAKET    nivåformen × uppbyggnad.
- *   6. EFFEKTEN HJÄRTSLAG (kedjan/hjartslag.ts), den enda sedan 12-01. Ut: ljuset (0..1) och heartbeat (andel på).
- * SLAGTIDERNA (se Slagtider): stigtiden och leaden ur tempot till hjärtslagets klockslag, klockans fas och slagstarterna (status,
- * inspelaren).
+ *   4. ATTACK/SLÄPP cal.attackAlpha / releaseAlpha / lowSoftFloor (mjukheten i nivån).
+ *   5. SLAGTIDERNA (se Slagtider): stigtiden och leaden ur tempot, klockans fas och slagstarterna (status, inspelaren).
+ *   6. TAKET    nivåformen × uppbyggnad, med långsamt fall (TAKET).
+ *   7. VÅGEN    hjärtslaget (kedjan/hjartslag.ts, kärnan som delas med DMX): slår med basen, klockan tänder i förväg.
+ *   8. TV-TONINGEN bara i TV-läget: egen upp/ner-tidskonstant på ljuset ut (cal.tvFadeInMs / tvFadeOutMs).
  */
 import type { HeartbeatBlock } from './motor.js';
 import type { LotusInfo } from './input.js';
@@ -98,7 +88,7 @@ export class Slagtider {
 }
 
 /**
- * STÄMNINGENS TAL (arenan stämning1, ägaren 11-30; slagens envelope för andning och nivå borttagen 12-01, hjärtslag formar ljuset):
+ * STÄMNINGENS TAL (arenan stämning1, ägaren 11-30):
  *   HÖRS PULSEN  basenergins sväng över horMs: under horLo syns ingen puls, över horHi full puls.
  *   VREDET       cal.mjukhet (0..1): fallets form glider fallHard..fallMjuk upp till 0,5 = BRYGGKVÄLL, och över 0,5 mot LUGN KVÄLL
  *                vid 1 (fallLugn; ljuset × (1 − ljusLugn) så att det inte blir ljusare av att falla mindre).

@@ -7,10 +7,10 @@
  * Se mem://pi/ble/never-force-mutate-noble-state.
  */
 
-import { noble, getNoble } from './noble-singleton.js';
+import { getNoble } from './noble-singleton.js';
 import { HARDCODED_DEVICE, matchesHardcoded } from './device-config.js';
 import { SERVICE_UUID, CHAR_UUID, setDevice, bleStats } from './state.js';
-import { brightMaxBuf, stopKeepAlive, resetLastSent } from './protocol.js';
+import { brightMaxBuf, resetLastSent } from './protocol.js';
 import { attachControllerDrain, detachControllerDrain, getAttachedHandle } from './controllerDrain.js';
 import { attachRaster, detachRaster } from './raster.js';
 import { applyConnInterval, stopConnIntervalReassert } from './forceConnInterval.js';

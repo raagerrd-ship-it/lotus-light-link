@@ -14,34 +14,19 @@ import type { LotusInfo } from './kedjan/input.js';
 import type { DirigentVal } from './kedjan/dirigent.js';
 import type { LightCalibration } from './installningar.js';
 
-// EN ÄRLIG GAIN (2026-08-23): ljusstyrka är en LINJÄR funktion av den gain:ade rå-inputen; enda känslighets-kontrollen är
-// tvåpunkts-gain-kurvan mot Sonos-volym. OBS: tickEnergyFloor jämförs mot RÅ bands-RMS.
-export function normalizeFixed(value: number): number {
-  return value < 0 ? 0 : value > 1 ? 1 : value;
-}
-
 // ── Diagnostics snapshot — mutated in-place every tick, zero-alloc ──
 export interface DiagSnapshot {
   rawRms: number;
   bassRms: number;
   midHiRms: number;
-  bassNorm: number;
-  midHiNorm: number;
   /** ABSOLUT amplitud från INPUT (rå RMS × tvåpunktsGain) */
   level: number;
-  /** Långsam envelope av level — rå loudness-källa */
-  ampEnv: number;
   /** SEKTIONSENERGI från analysatorn, efter heartbeat-smoothing (0..1) */
   shape: number;
-  /** Loudness-viktat max för energyForm (floorN..1) */
-  ceiling: number;
-  /** Loudness-skala från rå amplitud-envelope (0..1) */
-  loudness: number;
   /** Slutlig form från intensity + onset-punch (0..1) */
   energyForm: number;
   energyNorm: number;
   brightnessPct: number;
-  bleScaleRaw: number;
   finalR: number; finalG: number; finalB: number;
   tickCount: number;
   lastTickUs: number;
@@ -62,19 +47,16 @@ export interface DiagSnapshot {
 /** Diagnostikbilden (en för hela processen). Effekten skriver dB-fälten (wlevel, wdb, wdbSlow, anchorDb) direkt. */
 export const diag: DiagSnapshot = {
   rawRms: 0, bassRms: 0, midHiRms: 0,
-  bassNorm: 0, midHiNorm: 0,
-  level: 0, ampEnv: 0, shape: 0, ceiling: 0, loudness: 0, energyForm: 0,
+  level: 0, shape: 0, energyForm: 0,
   energyNorm: 0,
-  brightnessPct: 0, bleScaleRaw: 0,
+  brightnessPct: 0,
   finalR: 0, finalG: 0, finalB: 0,
   tickCount: 0, lastTickUs: 0,
   inSilence: false, tickSilenceCount: 0,
 };
 
-/** Efter varje tick: loudness-envelopen (bara diagnostik), ram-inspelaren och diagnostikbilden. */
+/** Efter varje tick: ram-inspelaren och diagnostikbilden. */
 export class Diagnostik {
-  // LOUDNESS (bara diagnostik: diag.loudness/ceiling/ampEnv, ingen ljusväg): långsam envelope av ingångsnivån, attack ~300 ms, release ~2,5 s.
-  private ampEnv = 0;
   // FRAME_RECORDER — mätverktyget: en rad per faktiskt skickad BLE-ram.
   private _recBuf: string[] = [];
   private _recTarget = 0;
@@ -82,16 +64,6 @@ export class Diagnostik {
 
   efterTick(inf: LotusInfo, ef: LotusHeartbeat, out: LotusOutput): void {
     const bands = inf.bands, level = inf.level, pct = out.pct, tyst = ef.tyst;
-
-    // LOUDNESS (diagnostik): långsam envelope av ingångsnivån, upp ~300 ms, ner ~2,5 s.
-    const envUp = 1 - Math.exp(-inf.dtMs / 300);
-    const envDown = 1 - Math.exp(-inf.dtMs / 2500);
-    const envA = level > this.ampEnv ? envUp : envDown;
-    this.ampEnv += envA * (level - this.ampEnv);
-    const ampEnv = this.ampEnv;
-    const floorN = out.golvPct / 100;
-    diag.loudness = ampEnv;
-    diag.ceiling = floorN + (1 - floorN) * ampEnv;
 
     // ── FRAME_RECORDER — sann utsignal, en rad per faktiskt skickad ram (~53 Hz).
     // HTTP-pollning duger inte: för glest samplat för pulsformen, OCH 33 Hz-polling
@@ -114,20 +86,16 @@ export class Diagnostik {
 
     // ── Diagnostics ──
     const fc = out.finalColor;
-    diag.bassNorm = normalizeFixed(bands.bassRms);
     { const _fb = inf.frame as any; diag.anBass = _fb?.bassEnergy ?? 0; diag.anBassShort = _fb?.bassEnergyShort ?? 0; diag.anBassPart = _fb?.bassLevel ?? 0; }
-    diag.midHiNorm = normalizeFixed(bands.midHiRms);
     diag.energyNorm = out.outN;
     diag.rawRms = bands.totalRms;
     diag.bassRms = bands.bassRms;
     diag.midHiRms = bands.midHiRms;
     diag.level = level;
-    diag.ampEnv = ampEnv;
     diag.shape = ef.shapeUt;
     diag.energyForm = ef.form;
 
     diag.brightnessPct = pct;
-    diag.bleScaleRaw = pct / 100;
     diag.finalR = fc[0];
     diag.finalG = fc[1];
     diag.finalB = fc[2];
@@ -135,11 +103,6 @@ export class Diagnostik {
     diag.lastTickUs = ((performance.now() - inf.tickStart) * 1000 + 0.5) | 0;
     diag.inSilence = tyst;
     if (tyst) diag.tickSilenceCount++;
-  }
-
-  /** Guard against NaN/Infinity corrupting smoothing state */
-  sanera(): void {
-    if (!Number.isFinite(this.ampEnv)) this.ampEnv = 0;
   }
 }
 

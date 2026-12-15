@@ -6,13 +6,13 @@ import { constants as perfConstants, PerformanceObserver } from 'node:perf_hooks
 import { dlog, isDebugEnabled } from './debugLog.js';
 
 const GC_FN: (() => void) | null = typeof (globalThis as any).gc === 'function' ? (globalThis as any).gc : null;
-/** STÄDA VID LÅTBYTE NÄR GAMLA MINNET ÄR NÄRA GRÄNSEN (opt-in LOTUS_GC_TRACK=<andel 0..1>, 2026-10-18, ägaren: 'smart städning vid
+/** STÄDA VID LÅTBYTE NÄR GAMLA MINNET ÄR NÄRA GRÄNSEN (2026-10-18, ägaren: 'smart städning vid
  *  låtbyten ... fylla mer innan det rensas'). Med --heap-growing-percent=200 får gamla minnet växa till ~3x det levande innan V8 städar
  *  stort själv (~var 60:e min, mitt i en låt). Vid ett Sonos-låtbyte görs i stället en full GC (global.gc, kräver --expose-gc) - men BARA
- *  om gamla minnet nått <andel> av gränsen (levande efter senaste storstädning x tillväxtfaktorn ur nodens egna flaggor), högst en per
+ *  om gamla minnet nått GC_TRACK_FRAC av gränsen (levande efter senaste storstädning x tillväxtfaktorn ur nodens egna flaggor), högst en per
  *  60 s. En tvingad GC är en stopp-städning utan inkrementell märkning (~100 ms på Zero 2 W, 09-30) - därför bara när den annars snart
- *  hade kommit mitt i musiken. 0 = av. Loggas '[gc] låtbyte: ...'. */
-const GC_TRACK_FRAC = 0.6;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan LOTUS_GC_TRACK ar borta). 0,35 var matlaget 10-18.
+ *  hade kommit mitt i musiken. Loggas '[gc] låtbyte: ...'. */
+const GC_TRACK_FRAC = 0.6;   // andel av gränsen; 0,35 var mätläget 10-18
 const HEAP_GROW = (() => { const a = process.execArgv.find((x) => x.startsWith('--heap-growing-percent=')); return a ? 1 + Number(a.split('=')[1]) / 100 : 1.4; })();
 function oldUsedBytes(): number {   // allt utom unga generationen (det är den som fylls mot gränsen)
   let n = getHeapStatistics().used_heap_size;
@@ -21,7 +21,7 @@ function oldUsedBytes(): number {   // allt utom unga generationen (det är den 
 }
 
 export class Drift {
-  private _oldLive = 0; private _lastTrackGc = -1e9; private _gcObs: PerformanceObserver | null = null;   // LOTUS_GC_TRACK
+  private _oldLive = 0; private _lastTrackGc = -1e9; private _gcObs: PerformanceObserver | null = null;   // städningen vid låtbyte
 
   /** Låtbytesstädningen (se GC_TRACK_FRAC): anropas av index.ts vid varje nytt låtnamn. */
   gcIfNearLimit(why: string): void {

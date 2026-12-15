@@ -33,9 +33,8 @@ function taktNyckel(): Nyckel<LotusInfo> {
 }
 
 /**
- * LOTUS EFFEKTER - listan dirigenten väljer ur. Bara HJARTSLAG (reserven, tom knippa) sedan 12-01 (ägaren: "denna lyser ju snyggare
- * än de andra två", "gör hjärtslag till vanliga och ta bort glöd", och sedan ja till att andning och nivå också tas bort). Den klarar
- * själv både takt (klockans slag) och ingen takt (bara ljudet). Borta: REFRANG (11-29), GLÖD, ANDNING och NIVA (12-01).
+ * LOTUS EFFEKTER - listan dirigenten väljer ur. Bara HJARTSLAG (reserven, tom knippa) sedan 12-01. Den klarar själv både takt
+ * (klockans slag) och ingen takt (bara ljudet).
  */
 export type LotusEffektNamn = 'hjartslag';
 export const LOTUS_EFFEKTER: ReadonlyArray<EffektVal<LotusInfo> & { namn: LotusEffektNamn }> = [

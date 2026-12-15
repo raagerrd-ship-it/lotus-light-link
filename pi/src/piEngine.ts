@@ -32,7 +32,7 @@ import { noteTick } from './runtimeHealth.js';
 
 // Det som andra filer (index.ts, configServer.ts) hämtade ur piEngine före uppdelningen.
 export { computeTickConstants, TV_CAL_DEFAULTS, loadTvCalibration, invalidateIdleColorCache, type LightCalibration, type TickConstants } from './installningar.js';
-export { normalizeFixed, type DiagSnapshot, type BeatInfo } from './diagnostik.js';
+export { type DiagSnapshot, type BeatInfo } from './diagnostik.js';
 export { TICK_PERIOD_MS } from './tickSynk.js';
 
 export class PiLightEngine {
@@ -214,7 +214,6 @@ export class PiLightEngine {
 
   /** Guard against NaN/Infinity corrupting smoothing state */
   private sanitizeState(): void {
-    this._diagn.sanera();
     this._hb.sanera();
     this._out.sanera();
   }

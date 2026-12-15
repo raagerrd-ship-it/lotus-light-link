@@ -165,7 +165,7 @@ const hsState = new Float64Array(1);
 // emitBands) - bara mic-hälsan (frysvakten), den lärda gainen och kalibreringen.
 // TAL SOM SKRIVS PER LJUDPERIOD/HOP (skrapjakten 10-18): en modulvariabel (let) som far ett decimaltal far en ny HeapNumber
 // vid varje skrivning i V8 10 (Node 18 = Pi:ns version); falt i ett objekt skrivs pa plats. Samma varden som forr.
-const _mn = { lightRawRms: 0, lastLightSum: -1, lastFFTTimestamp: 0, latestFrameAt: 0, lastAudioCbAt: 0, stableRmsSince: 0, stableRmsValue: 0, blockRms: 0, blockSec: 0, audioCbBytes: 0 };
+const _mn = { lightRawRms: 0, lastLightSum: -1, lastFFTTimestamp: 0, lastAudioCbAt: 0, stableRmsSince: 0, stableRmsValue: 0, blockRms: 0, blockSec: 0, audioCbBytes: 0 };
 let _lastFrameCount = -1;
 let _contentFreezeStreak = 0;
 let _contentFreezeAt = 0;
@@ -235,28 +235,6 @@ export function onFluxReady(cb: (() => void) | null): void {
 const ANALYSER_HOP = 128;
 
 /**
- * FFT_EVERY (konstant 1 sedan 2026-12-14; forr provratten LOTUS_FFT_EVERY 1-4, provet med 2 blev aldrig matt): kor analysatorn (512-FFT, var 3:e
- * anrop 2048-FFT, onset/kick/tempo) bara var N:e 128-hop. A/B 2026-09-18 av
- * fragan "racker 5,33 ms stampelupplosning nar ljuspaketet ar 18,67 ms?".
- *
- * VAR GATEN SITTER OCH VARFOR: analysatorns glidande FFT-fonster (512) och
- * 2048-bufferten matas INUTI Analyser.process() (copyWithin + set + lopande
- * kvadratsumma). Att hoppa over process() varannan hop skulle darfor tappa
- * varannat 128-block ur fonstret = diskontinuerlig signal, inte glesare FFT.
- * I stallet far analysatorn hopSize = 128*N och process() anropas var N:e hop
- * med N*128 KONTIGUERLIGA sampel: fonstret matas obrutet av process() sjalv,
- * och alla dtHop-harledda tidskonstanter (EMA-alfor, kick-decay, activeMs ...)
- * skalar automatiskt eftersom Analyser raknar dtHop = hop/rate. Kraver ingen
- * andring i audio-analyser (Pi:ns analyser.js ar root-agd och deployas inte
- * fil-for-fil). Hop-RAKNADE konstanter i analysatorn (kickSeed<400 = warmup,
- * onset-median-fonster) blir N ggr langre i tid - samma pris som "hop 256 pa
- * riktigt" skulle ha. Paketperioden (ANALYSER_HOP * BAND_EVERY_HOPS), ljud-
- * klockan (satts VARJE 128-hop), landmarkenas tidsbas och band-cadencen rors
- * inte. Tak 4 = fftSize/128: fonstret far inte glida langre an sig sjalvt.
- */
-const FFT_EVERY = 1;
-
-/**
  * Sann dirigent-takt: emitBands fyras var BAND_EVERY_HOPS:te analysator-hop.
  * 128 × 5 / 48000 = 13.333… ms → 75 Hz (INTE 100 Hz som gamla kommentarer påstod).
  */
@@ -274,7 +252,7 @@ export const FRAME_MS = (ANALYSER_HOP * BAND_EVERY_HOPS / SAMPLE_RATE) * 1000;
 //    Ingen AGC, ingen normalisering → gainen är effektiv hela vägen till lampan.
 const ANALYSER_CFG = {
   sampleRate: SAMPLE_RATE,
-  hopSize: ANALYSER_HOP * FFT_EVERY,   // se FFT_EVERY: analysatorn far sanningen om sin hop
+  hopSize: ANALYSER_HOP,
   // Percentil-AGC: 0.75 är ett TAK för topparna (95:e percentilen), inte ett medel.
   autoGainTarget: 0.75,
   maxGain: 200,
@@ -341,9 +319,7 @@ export function warmUpAnalyserInBackground(path: string, done: (r: { hops: numbe
  *
  * FALLGROP: `analyserSamplesReceived` ser ut som en samplingsraknare men ar en
  * BUFFERTNIVA — den rakas upp och dras sedan ner for varje uttagen hop, sa den
- * pendlar mellan 0 och 127. Anvands den som klocka star tiden still: uppmatt gav
- * det 7390 spektrumrutor och NOLL landmarken, eftersom fingerprint-rutan aldrig
- * blev fardig.
+ * pendlar mellan 0 och 127. Anvands den som klocka star tiden still.
  */
 const HOP_MS = (ANALYSER_HOP / SAMPLE_RATE) * 1000;
 /**
@@ -376,16 +352,11 @@ export function setAudioClockEnabled(on: boolean): void {
   AUDIO_CLOCK_ON = on;
   if (!on) analyser.clearAudioClock();
 }
-const analyserScratch = new Float32Array(ANALYSER_HOP * FFT_EVERY);   // N kontiguerliga 128-block, se FFT_EVERY
-// Forberedda vyer per block (ingen subarray-allokering 375 ggr/s i hop-loopen).
-const analyserSlots: Float32Array[] = Array.from({ length: FFT_EVERY }, (_, j) => analyserScratch.subarray(j * ANALYSER_HOP, (j + 1) * ANALYSER_HOP));
-let fftSlot = 0;   // vilket block nasta hop fyller; process() nar alla N ar fyllda
+const analyserScratch = new Float32Array(ANALYSER_HOP);   // hoppet analysatorn får
 
 let analyserSamplesReceived = 0;
 let latestFrame: Frame | null = null;
 export function getLatestFrame(): Frame | null { return latestFrame; }
-/** Väggklocka (ms) då senaste framen producerades — färskhetsguard hos motorn. */
-export function getLatestFrameAt(): number { return _mn.latestFrameAt; }
 /** Klockans ihållande fasfel (andel av ett slag) - telemetri till UI:t. */
 export function getAnalyserBeatErr(): number { return analyser.clockOut.beatErr ?? 0; }
 /** Mjuk låtbytes-hint till tempo-sökningen (Sonos trackName ändrades). */
@@ -403,16 +374,15 @@ export function getAnalyserBoundSure(): boolean { return analyser.boundSure; }
 // och samples försvinner tyst → "ljuset känns segt" utan hög CPU. Mät ms/hop,
 // INTE CPU-% (referens: DMX Zero 2W 1.03–1.26 ms/hop, spak = BIG_EVERY).
 // EMA + max över senaste ~1s (~375 hops) exponeras via getAnalyserCost().
-const ANALYSER_BUDGET_MS = (1000 / 375) * FFT_EVERY; // ≈2.667 per 128-hop; ett process()-anrop tacker FFT_EVERY hop
+const ANALYSER_BUDGET_MS = 1000 / 375; // ≈2.667 per 128-hop
 let analyserMsEMA = 0;                 // α=0.02 → ~50-hop tidskonstant
 let analyserMsMax = 0;                 // sedan senaste getAnalyserCost()-läsning
 let analyserHopCount = 0;
 /**
- * EGEN, ALDRIG NOLLSTALLD hop-raknare — landmarkenas tidsbas.
+ * EGEN, ALDRIG NOLLSTALLD hop-raknare — ljudklockans tidsbas.
  *
  * `analyserHopCount` duger inte: `resetFluxState()` nollstaller den, och den
- * anropas bland annat vid latbyte. Tiden skulle da hoppa bakat mitt i en
- * matchning och lasningen falla isar.
+ * anropas bland annat vid latbyte. Tiden skulle da hoppa bakat.
  */
 let fpHopCount = 0;
 /** Senaste slagens ra kickAtMs — fylls per FRAME, sa inget slag missas. */
@@ -534,9 +504,7 @@ export function resetFluxState(): void {
   seedAnalyserGain('reset');
 
   latestFrame = null;
-  _mn.latestFrameAt = 0;
   analyserSamplesReceived = 0;
-  fftSlot = 0;
   analyserMsEMA = 0; analyserMsMax = 0; analyserHopCount = 0; analyserOverBudgetCount = 0;
 }
 
@@ -625,7 +593,7 @@ export function startMic(): void {
     capture.on('close', () => {
       if (_audioCbCount === 0) handleStartFailure('[ALSA] capture closed before first audio callback');
     });
-    dlog(`[ALSA] Mic started via native ALSA (${SAMPLE_RATE}Hz, ${currentFormat}, left-channel select, period=256, band-hop=${BAND_EVERY_HOPS}×${ANALYSER_HOP}, fft-every=${FFT_EVERY}, device: ${currentDevice})`);
+    dlog(`[ALSA] Mic started via native ALSA (${SAMPLE_RATE}Hz, ${currentFormat}, left-channel select, period=256, band-hop=${BAND_EVERY_HOPS}×${ANALYSER_HOP}, device: ${currentDevice})`);
     
 
   } else {
@@ -826,42 +794,33 @@ function onAudioData(buf: Buffer): void {
     const start = (ringPos - off) & mask;
     // Kopiering med indexloop, inte dst.set(ringBuf.subarray(...)): subarray skapade en ny vy per hop (~100 B,
     // ~36 kB/s skrap). 128 float32 per hop kostar ingenting; samma varden som forut.
-    const dst = analyserSlots[fftSlot];
+    const dst = analyserScratch;
     for (let i = 0; i < ANALYSER_HOP; i++) dst[i] = ringBuf[(start + i) & mask];
     // Ljudklockan VARJE hop, FORE ett ev. process(): slagtiden stamplas da ur
     // sampelraknaren, inte ur vaggklockan vid leverans. Se Analyser.setAudioClockMs.
     // setAudioClockEnabled(false) stanger av matningen -> analysatorn faller tillbaka pa
     // Date.now(), alltsa exakt det gamla beteendet. Finns for A/B av fixen live;
     // replay-banken kan inte mata den (den kor redan pa sampelklockan).
-    // (Med FFT_EVERY>1 matas den ocksa pa hop utan process(): offset-EMA:ns
-    // tidskonstant, ~5 s vid 375 anrop/s, forblir densamma.)
     if (AUDIO_CLOCK_ON) analyser.setAudioClockMs(fpHopCount * HOP_MS);
-    // FFT_EVERY-GATEN: process() forst nar alla N block i analyserScratch ar
-    // fyllda. latestFrame behalls oforandrad daremellan (kick-ringen dedupar pa
-    // kickAtMs, emitBands laser senaste ram). Se kommentaren vid FFT_EVERY.
-    if (++fftSlot >= FFT_EVERY) {
-      fftSlot = 0;
-      // Analysatorns kostnad mats bara med felsokning pa (PUT /api/debug/verbose, 2026-10-04 agaren) - ren diagnostik.
-      const t0 = isDebugEnabled() ? performance.now() : 0;
-      latestFrame = analyser.process(analyserScratch);
-      // KICK-RING HAR, inte i motorn: ticken (~53 Hz) ser bara var ~7:e av
-      // analysatorns 375 frames/s, och kickAtMs ar nollskild pa EN hop per slag.
-      // Uppmatt: 2 slag fangade pa 12 s vid 130 BPM (~26 verkliga). Har passerar
-      // alla. (Samma aliasering drabbar PLL:ens "farska kickAtMs" - se piEngine.)
-      if (latestFrame && latestFrame.kickAtMs > 0 && latestFrame.kickAtMs !== _kickLast) {
-        _kickLast = latestFrame.kickAtMs;
-        _kickRing[_kickPos] = _kickLast; _kickPos = (_kickPos + 1) % KICK_RING;
-      }
-      _mn.latestFrameAt = Date.now();
-      if (t0 > 0) {
-        const dt = performance.now() - t0;
-        // EMA (alfa=0.02, ~50 anrop) + max sedan senaste lasning; budget = FFT_EVERY hop
-        analyserMsEMA = analyserMsEMA === 0 ? dt : analyserMsEMA + 0.02 * (dt - analyserMsEMA);
-        if (dt > analyserMsMax) analyserMsMax = dt;
-        if (dt > ANALYSER_BUDGET_MS) analyserOverBudgetCount++;
-      }
-      analyserHopCount++;   // = antal process()-anrop (frames), inte 128-hop
+    // Analysatorns kostnad mats bara med felsokning pa (PUT /api/debug/verbose, 2026-10-04 agaren) - ren diagnostik.
+    const t0 = isDebugEnabled() ? performance.now() : 0;
+    latestFrame = analyser.process(analyserScratch);
+    // KICK-RING HAR, inte i motorn: ticken (~53 Hz) ser bara var ~7:e av
+    // analysatorns 375 frames/s, och kickAtMs ar nollskild pa EN hop per slag.
+    // Uppmatt: 2 slag fangade pa 12 s vid 130 BPM (~26 verkliga). Har passerar
+    // alla. (Samma aliasering drabbar PLL:ens "farska kickAtMs" - se piEngine.)
+    if (latestFrame && latestFrame.kickAtMs > 0 && latestFrame.kickAtMs !== _kickLast) {
+      _kickLast = latestFrame.kickAtMs;
+      _kickRing[_kickPos] = _kickLast; _kickPos = (_kickPos + 1) % KICK_RING;
     }
+    if (t0 > 0) {
+      const dt = performance.now() - t0;
+      // EMA (alfa=0.02, ~50 anrop) + max sedan senaste lasning
+      analyserMsEMA = analyserMsEMA === 0 ? dt : analyserMsEMA + 0.02 * (dt - analyserMsEMA);
+      if (dt > analyserMsMax) analyserMsMax = dt;
+      if (dt > ANALYSER_BUDGET_MS) analyserOverBudgetCount++;
+    }
+    analyserHopCount++;   // = antal process()-anrop (frames), inte 128-hop
     fpHopCount++;
     analyserSamplesReceived -= ANALYSER_HOP;
     // Band-event mot motorn var BAND_EVERY_HOPS:e analysator-hop (~75 Hz).

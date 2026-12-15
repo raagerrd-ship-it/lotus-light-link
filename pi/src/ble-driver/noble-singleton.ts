@@ -12,7 +12,6 @@
  */
 
 let _nobleInstance: any = null;
-let _loadedAt: number | null = null;
 
 export function hasNobleLoaded(): boolean { return _nobleInstance != null; }
 
@@ -32,7 +31,6 @@ export function getNoble(): any {
 export async function getNobleAsync(): Promise<any> {
   if (_nobleInstance) return _nobleInstance;
   _nobleInstance = (await import('@stoprocent/noble' as any)).default;
-  _loadedAt = Date.now();
   return _nobleInstance;
 }
 

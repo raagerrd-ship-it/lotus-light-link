@@ -432,7 +432,7 @@ async function startSonosSubsystem(): Promise<void> {
         recorder?.noteTrack(name, artist);
         if (!name || name === lastTrackName) return;
         lastTrackName = name;
-        engineInstance?.gcIfNearLimit('låtbyte');   // LOTUS_GC_TRACK (opt-in): full GC bara när gamla minnet är nära gränsen
+        engineInstance?.gcIfNearLimit('låtbyte');   // full GC bara när gamla minnet är nära gränsen (drift.ts)
         engineInstance?.notifyTrackChange(lastArtist, name);
         if (isDebugEnabled()) void resolveMetaTempo(lastArtist, name);
         recorder?.trackChanged(lastArtist, name);

@@ -94,7 +94,7 @@ export interface LightCalibration {
   windowDb: number;
   /** PRE-DROP: hur mycket analysatorns buildUp-tension lyfter ljuset in i droppen. */
   buildUpGain: number;
-  /** TAKTENS VIKT i ms (förr dirigentens övergångar andning/nivå, fade-planen 11-12): in över dirigentInMs när takten låser, ut över dirigentUtMs när den tappas. Live via PUT /api/calibration. */
+  /** TAKTENS VIKT i ms (fade-planen 11-12): in över dirigentInMs när takten låser, ut över dirigentUtMs när den tappas. Live via PUT /api/calibration. */
   dirigentInMs: number; dirigentUtMs: number;
   /** OUTPUTS SKYDD MOT STROBE: fallMinMs / riseMinMs = snabbaste tillatna fall / stigning pa slutnivan (ms, konstanter, 0 = av). */
   fallMinMs: number; riseMinMs: number;
@@ -130,7 +130,7 @@ const DEFAULT_CAL: LightCalibration = {
   tickEnergyFloor: 0.01,
   beatLeadMs: 72,            // = FADE-IN (2 x onsetRiseMs), inget annat (2026-09-21). Kedjans latens kompenseras INTE: nivakanalen ar
                              // reaktiv och landar beat + chainLatencyMs, pulsens topp ska landa pa samma stalle sa de staplar.
-  chainLatencyMs: 30,        // MATT 2026-09-21 (klapp-lage + 240 fps-video): ljud i mic -> ljus = 29-33 ms, LED < 4 ms. Dokumenterad
+  chainLatencyMs: 30,        // MATT 2026-09-21 (klapp + 240 fps-video; klappläget borttaget 12-15, ny mätning kräver nytt verktyg): ljud i mic -> ljus = 29-33 ms, LED < 4 ms. Dokumenterad
                              // konstant, andras bara efter ny matning. Hela ljuset ligger alltsa ~30 ms efter musiken - kant och accepterat.
   onsetRiseK: 0,             // fade in som andel av slaget (0,10 = 48 ms vid 125 BPM = det godkanda laget 11-05); 0 = av
   onsetRiseMs: 40,           // 0 gav uppsteg median 26 enheter = strobe; 40 → median 2
