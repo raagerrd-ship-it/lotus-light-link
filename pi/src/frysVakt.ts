@@ -41,22 +41,21 @@ export function getMicContentFrozenMs(): number {
 
 /** En ljudperiod: vänsterkanalens kvadratsumma och antalet ramar. */
 export function frysPeriod(lightSumLocal: number, frameCount: number): void {
+  if (frameCount <= 0) return;
   // NIVÅN: ~130 ms EMA av block-RMS (samma tidskonstant som analysatorns levelVU hade) — helt utan AGC.
-  if (frameCount > 0) {
-    const blockRms = Math.sqrt(lightSumLocal / frameCount);
-    const dt = frameCount / SAMPLE_RATE;
-    const a = 1 - Math.exp(-dt / 0.13);
-    _f.lightRawRms = _f.lightRawRms === 0 ? blockRms : _f.lightRawRms + (blockRms - _f.lightRawRms) * a;
-    if (_micPlaybackGate && _f.lightRawRms >= STABLE_RMS_MIN) {
-      const tol = Math.max(STABLE_RMS_DELTA, _f.lightRawRms * STABLE_RMS_REL);
-      if (_f.stableRmsSince === 0 || Math.abs(_f.lightRawRms - _f.stableRmsValue) > tol) {
-        _f.stableRmsSince = performance.now();
-        _f.stableRmsValue = _f.lightRawRms;
-      }
-    } else {
-      _f.stableRmsSince = 0;
+  const blockRms = Math.sqrt(lightSumLocal / frameCount);
+  const dt = frameCount / SAMPLE_RATE;
+  const a = 1 - Math.exp(-dt / 0.13);
+  _f.lightRawRms = _f.lightRawRms === 0 ? blockRms : _f.lightRawRms + (blockRms - _f.lightRawRms) * a;
+  if (_micPlaybackGate && _f.lightRawRms >= STABLE_RMS_MIN) {
+    const tol = Math.max(STABLE_RMS_DELTA, _f.lightRawRms * STABLE_RMS_REL);
+    if (_f.stableRmsSince === 0 || Math.abs(_f.lightRawRms - _f.stableRmsValue) > tol) {
+      _f.stableRmsSince = performance.now();
       _f.stableRmsValue = _f.lightRawRms;
     }
+  } else {
+    _f.stableRmsSince = 0;
+    _f.stableRmsValue = _f.lightRawRms;
   }
 
   // Innehålls-frys-detektor: en wedged I2S-DMA matar IDENTISKA bytes varje callback.
@@ -64,15 +63,13 @@ export function frysPeriod(lightSumLocal: number, frameCount: number): void {
   // bit-identisk summa. Äkta tystnad har alltid LSB-brus → summan skiljer varje
   // gång. K identiska summor i rad ⟹ enheten matar frusen buffert. frameCount
   // matchas också, så jitter (1–3 hops/callback) aldrig triggar falskt.
-  if (frameCount > 0) {
-    if (lightSumLocal === _f.lastLightSum && frameCount === _lastFrameCount) {
-      if (_contentFreezeStreak === 0) _contentFreezeAt = performance.now();
-      _contentFreezeStreak++;
-    } else {
-      _contentFreezeStreak = 0;
-      _f.lastLightSum = lightSumLocal;
-      _lastFrameCount = frameCount;
-    }
+  if (lightSumLocal === _f.lastLightSum && frameCount === _lastFrameCount) {
+    if (_contentFreezeStreak === 0) _contentFreezeAt = performance.now();
+    _contentFreezeStreak++;
+  } else {
+    _contentFreezeStreak = 0;
+    _f.lastLightSum = lightSumLocal;
+    _lastFrameCount = frameCount;
   }
 }
 

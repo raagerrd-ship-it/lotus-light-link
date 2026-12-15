@@ -18,7 +18,7 @@ export interface BandResult {
 }
 
 // Latest computed bands (static object — mutated in place)
-let latestBands: BandResult = { bassRms: 0, midHiRms: 0, totalRms: 0, flux: 0, bassShare: 0.5 };
+const latestBands: BandResult = { bassRms: 0, midHiRms: 0, totalRms: 0, flux: 0, bassShare: 0.5 };
 
 // TAL SOM SKRIVS PER BANDRAM (skrapjakten 10-18): falt i ett objekt skrivs pa plats, en modulvariabel (let) med decimaltal far en
 // ny HeapNumber vid varje skrivning.
@@ -108,9 +108,8 @@ export function emitBands(frame: Frame): void {
 
   // Nivå-hälsa på den LINJÄRA totalnivån (samma tal som input-baren visar).
   // Inte max(bass, midHi) — de är andelar mot 0.5 och pinnas nära 1.0.
-  const be = latestBands.totalRms;
-  if (be > healthBandPeakWin) healthBandPeakWin = be;
-  if (be >= 1) healthClipFrames++;
+  if (amp > healthBandPeakWin) healthBandPeakWin = amp;
+  if (amp >= 1) healthClipFrames++;
   healthFrames++;
 
   if (isDebugEnabled()) {

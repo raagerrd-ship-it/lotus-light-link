@@ -6,8 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { isDebugEnabled } from './debugLog.js';
 import { kopplaAutogain } from './autogain.js';
-import { createAnalyser, type Frame, type Analyser } from './audio-analyser/index.js';
-import { Analyser as AnalyserClass } from './audio-analyser/index.js';   // uppvarmningens skrapinstans
+import { createAnalyser, Analyser, type Frame } from './audio-analyser/index.js';   // klassen Analyser: uppvärmningens skräpinstans
 import { createSplitBuffers } from './audio-analyser/split.js';
 import { emitBands } from './micBand.js';
 import { SAMPLE_RATE, RING_MASK, ANALYSER_HOP, BAND_EVERY_HOPS, HOP_MS } from './micTakt.js';
@@ -53,10 +52,10 @@ export function varmUppAnalysatorn(path: string, micAktiv: () => boolean, done: 
   try { d = readFileSync(path); } catch { done(null); return; }
   if (d.length < 48 || d.toString('ascii', 0, 4) !== 'RIFF' || d.readUInt16LE(22) !== 1 || d.readUInt32LE(24) !== SAMPLE_RATE || d.readUInt16LE(34) !== 16) { done(null); return; }
   const n = (d.length - 44) >> 1, HOP = ANALYSER_CFG.hopSize;
-  const BUDGET_MS = Math.max(1, Math.min(50, 4));
+  const BUDGET_MS = 4;
   const split = process.env.LOTUS_ANALYSER_SPLIT === 'worker' || process.env.LOTUS_ANALYSER_SPLIT === 'inline';
   // Ingen worker kopplas till skrapets ringbuffert - fast-rollen skriver bara (blockerar aldrig) och laser ett tomt tillstand.
-  const an = split ? new AnalyserClass(ANALYSER_CFG, { role: 'fast', split: createSplitBuffers() }) : new AnalyserClass(ANALYSER_CFG);
+  const an = split ? new Analyser(ANALYSER_CFG, { role: 'fast', split: createSplitBuffers() }) : new Analyser(ANALYSER_CFG);
   an.setGainLock(false);
   const buf = new Float32Array(HOP);
   const t0 = performance.now();
@@ -137,14 +136,8 @@ export function getAnalyserBoundSure(): boolean { return analyser.boundSure; }
 const ANALYSER_BUDGET_MS = 1000 / 375; // ≈2.667 per 128-hop
 let analyserMsEMA = 0;                 // α=0.02 → ~50-hop tidskonstant
 let analyserMsMax = 0;                 // sedan senaste getAnalyserCost()-läsning
+/** Antal bearbetade hopp sedan motorstart. Nollställs ALDRIG: den är ljudklockans tidsbas (tiden får inte hoppa bakåt). */
 export let analyserHopCount = 0;
-/**
- * EGEN, ALDRIG NOLLSTALLD hop-raknare — ljudklockans tidsbas.
- *
- * `analyserHopCount` duger inte: `resetFluxState()` nollstaller den, och den
- * anropas bland annat vid latbyte. Tiden skulle da hoppa bakat.
- */
-let fpHopCount = 0;
 /** Senaste slagens ra kickAtMs — fylls per FRAME, sa inget slag missas. */
 const KICK_RING = 64;
 const _kickRing = new Float64Array(KICK_RING);
@@ -180,14 +173,13 @@ export function analysPeriod(ringBuf: Float32Array, ringPos: number, frameCount:
     const start = (ringPos - off) & mask;
     // Kopiering med indexloop, inte dst.set(ringBuf.subarray(...)): subarray skapade en ny vy per hop (~100 B,
     // ~36 kB/s skrap). 128 float32 per hop kostar ingenting; samma varden som forut.
-    const dst = analyserScratch;
-    for (let i = 0; i < ANALYSER_HOP; i++) dst[i] = ringBuf[(start + i) & mask];
+    for (let i = 0; i < ANALYSER_HOP; i++) analyserScratch[i] = ringBuf[(start + i) & mask];
     // Ljudklockan VARJE hop, FORE ett ev. process(): slagtiden stamplas da ur
     // sampelraknaren, inte ur vaggklockan vid leverans. Se Analyser.setAudioClockMs.
     // setAudioClockEnabled(false) stanger av matningen -> analysatorn faller tillbaka pa
     // Date.now(), alltsa exakt det gamla beteendet. Finns for A/B av fixen live;
     // replay-banken kan inte mata den (den kor redan pa sampelklockan).
-    if (AUDIO_CLOCK_ON) analyser.setAudioClockMs(fpHopCount * HOP_MS);
+    if (AUDIO_CLOCK_ON) analyser.setAudioClockMs(analyserHopCount * HOP_MS);
     // Analysatorns kostnad mats bara med felsokning pa (PUT /api/debug/verbose, 2026-10-04 agaren) - ren diagnostik.
     const t0 = isDebugEnabled() ? performance.now() : 0;
     latestFrame = analyser.process(analyserScratch);
@@ -207,7 +199,6 @@ export function analysPeriod(ringBuf: Float32Array, ringPos: number, frameCount:
       if (dt > ANALYSER_BUDGET_MS) analyserOverBudgetCount++;
     }
     analyserHopCount++;   // = antal process()-anrop (frames), inte 128-hop
-    fpHopCount++;
     analyserSamplesReceived -= ANALYSER_HOP;
     // Band-event mot motorn var BAND_EVERY_HOPS:e analysator-hop (~75 Hz).
     if (++bandHopCounter >= BAND_EVERY_HOPS) {
