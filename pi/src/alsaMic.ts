@@ -297,51 +297,32 @@ function onAudioData(buf: Buffer): void {
   let lightSumLocal = 0;
   // SKRÄPKANALEN (12-13): höger I2S-kanal är oanvänd och exakt 0 när styrenheten är frisk.
   let junkSum = 0;
-  let frameCount = 0;
-  // INSPELAREN (egen modul): rasamplen samlas i ett block och lamnas efter loopen - ingen kostnad utan inspelare.
+  // FORMATET: S32_LE är det micen (INMP441) ger; S16_LE finns för andra mikar (ALSA_FORMAT). Samma loop, olika vy och skala.
+  const s32 = currentFormat === 'S32_LE';
+  const frameCount = buf.byteLength >> (s32 ? 3 : 2);   // stereo: två sampel per ram
+  // INSPELAREN (egen modul): råsamplen samlas i ett block och lämnas efter loopen - ingen kostnad utan inspelare.
   const rec = _recorder;
-  const needRec = buf.byteLength >> (currentFormat === 'S32_LE' ? 3 : 2);
-  if (rec && _recScratch.length < needRec) _recScratch = new Float32Array(needRec);
+  if (rec && _recScratch.length < frameCount) _recScratch = new Float32Array(frameCount);
   const recBuf = _recScratch;
 
   // SKRÄPJAKTEN 2026-10-17: en ny Int32Array/Int16Array-vy per ljudperiod (~190/s) var micvägens skräp (39 kB/s). Bytena kopieras i
   // stället till en återanvänd buffert med fasta vyer (2 kB memcpy per period); samma tal läses.
   if (_cbBytes.length < buf.byteLength) { _cbBytes = new Uint8Array(buf.byteLength); _cbI32 = new Int32Array(_cbBytes.buffer); _cbI16 = new Int16Array(_cbBytes.buffer); }
   _cbBytes.set(buf);
-  if (currentFormat === 'S32_LE') {
-    const samples = _cbI32;
-    frameCount = (buf.byteLength >> 2) >> 1;
-    const INV_S32 = 1 / 2147483648;
-    for (let i = 0; i < frameCount; i++) {
-      const rawPre = samples[i << 1] * INV_S32;
-      const rj = samples[(i << 1) + 1] * INV_S32; junkSum += rj * rj;
-      lightSumLocal += rawPre * rawPre;
-      if (rec) recBuf[i] = rawPre;
+  const samples = s32 ? _cbI32 : _cbI16;
+  const inv = s32 ? 1 / 2147483648 : 1 / 32768;
+  for (let i = 0; i < frameCount; i++) {
+    const rawPre = samples[i << 1] * inv;
+    const rj = samples[(i << 1) + 1] * inv; junkSum += rj * rj;
+    lightSumLocal += rawPre * rawPre;
+    if (rec) recBuf[i] = rawPre;
 
-      const absPre = rawPre < 0 ? -rawPre : rawPre;
-      if (absPre > prePeak) prePeak = absPre;
-      const d = rawPre - hs;
-      hs += hsAlpha * d;
-      ring[pos] = hs + d * HS_D_COEFF;
-      pos = (pos + 1) & mask;
-    }
-  } else {
-    const samples = _cbI16;
-    frameCount = (buf.byteLength >> 1) >> 1;
-    const INV_S16 = 1 / 32768;
-    for (let i = 0; i < frameCount; i++) {
-      const rawPre = samples[i << 1] * INV_S16;
-      const rj = samples[(i << 1) + 1] * INV_S16; junkSum += rj * rj;
-      lightSumLocal += rawPre * rawPre;
-      if (rec) recBuf[i] = rawPre;
-
-      const absPre = rawPre < 0 ? -rawPre : rawPre;
-      if (absPre > prePeak) prePeak = absPre;
-      const d = rawPre - hs;
-      hs += hsAlpha * d;
-      ring[pos] = hs + d * HS_D_COEFF;
-      pos = (pos + 1) & mask;
-    }
+    const absPre = rawPre < 0 ? -rawPre : rawPre;
+    if (absPre > prePeak) prePeak = absPre;
+    const d = rawPre - hs;
+    hs += hsAlpha * d;
+    ring[pos] = hs + d * HS_D_COEFF;
+    pos = (pos + 1) & mask;
   }
 
   hsState[0] = hs;
