@@ -18,6 +18,7 @@ export class TvEffekt {
   private _wdbSlow?: number;    // långsamt dB-ankare; följer uppåt tre gånger långsammare
   private _lastShape?: number;
   private _clipRunMs = 0;
+  private _ankareMs = 0;        // tid med signal sedan ankaret såddes
   /** Ankaret följer med tau/10 fram till denna tid (play-start/anslutning). */
   ankareSnabbtTill = 0;
   /** Utjämnad nivå (ram-inspelarens kolumn shape). */
@@ -74,7 +75,11 @@ export class TvEffekt {
         if (prevShape >= 0.98 || prevShape <= 0.02) { this._clipRunMs += P; if (this._clipRunMs > 10_000) this.ankareSnabbtTill = Date.now() + 5_000; }
         else this._clipRunMs = 0;
         const fast = farAbove || farBelow || Date.now() < this.ankareSnabbtTill;
-        const anchorAlpha = 1 - Math.exp(-P / (fast ? tauMs / 10 : anchorUp ? tauMs * 3 : tauMs));
+        // NYSÅTT ANKARE (12-15): första ramen är en enda mätpunkt, ofta en topp, och ljuset stod då på golvet i 10-20 s efter bytet
+        // till TV. Under den första snabba tiden (tau/10) med signal är ankaret medlet av allt det hört sedan sådden; sedan som förr.
+        if (this._wdbSlow === undefined) this._ankareMs = 0; else this._ankareMs += P;
+        const nysatt = this._ankareMs < tauMs / 10;
+        const anchorAlpha = 1 - Math.exp(-P / (nysatt ? Math.max(P, this._ankareMs) : fast ? tauMs / 10 : anchorUp ? tauMs * 3 : tauMs));
         this._wdbSlow = this._wdbSlow === undefined ? wdb : this._wdbSlow + anchorAlpha * (wdb - this._wdbSlow);
       }
       anchorDb = (this._wdbSlow ?? wdb) + (cal.anchorOffsetDb ?? 4);
