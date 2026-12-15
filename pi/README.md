@@ -253,7 +253,7 @@ systemctl status lotus-light-engine
 | `src/nobleBle.ts` | noble BLE driver for BLEDOM protocol |
 | `src/sonosPoller.ts` | Configurable SSE + poll for Sonos state |
 | `src/piEngine.ts` | Headless LightEngine (AGC, smoothing, brightness) |
-| `src/configServer.ts` | Express :3050 — REST API for config |
+| `src/configServer.ts` | Express :3050 — REST API for config (startar servern; vägarna ligger efter ansvar i `src/vagar*.ts`, tillståndet i `src/serverTillstand.ts`) |
 | `src/storage.ts` | File-based localStorage (`/opt/lotus-light/pi/data/`) |
 | `setup-lotus.sh` | Full install script (deps, I²S, systemd) |
 | `update-services.sh` | Auto-update script (GitHub → build → restart) |
