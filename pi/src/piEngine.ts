@@ -158,8 +158,8 @@ export class PiLightEngine {
   // ── Diagnostik ──
   getDiagnostics(): DiagSnapshot { return diag; }
   getBeatInfo(): BeatInfo { return beatInfo(this._hb, this._dir.val, this._inst.cal, this._showen.reacqUntil); }
-  /** Pulsstarter (väggtid = slaget − lead) sedan sinceMs, kronologiskt - räknade i effekten andning (events.pulses för PC-analysens slagfas). */
-  getRecentPulses(sinceMs: number): number[] { return this._hb.puls.pulser(sinceMs); }
+  /** Slagstarter (väggtid = slaget − lead) sedan sinceMs, kronologiskt (events.pulses för PC-analysens slagfas). */
+  getRecentPulses(sinceMs: number): number[] { return this._hb.tider.pulser(sinceMs); }
   getSyncDiag() { return this._synk.getSyncDiag(); }
 
   /** Initialize engine — call once at boot. Loop only starts when setPlaying(true). */

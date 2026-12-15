@@ -8,7 +8,7 @@ import { getLatestFrame, getAnalyserBeatErr } from './alsaMic.js';
 import { MIN_BEAT_CONFIDENCE } from './audio-analyser/beatClock.js';
 import { DATA_DIR } from './storage.js';
 import type { LotusEffektNamn } from './kedjan/effekt.js';
-import { ANDNING, type LotusHeartbeat } from './kedjan/heartbeat.js';
+import { KLOCKFAS_MS, type LotusHeartbeat } from './kedjan/heartbeat.js';
 import type { LotusOutput } from './kedjan/output.js';
 import type { LotusInfo } from './kedjan/input.js';
 import type { DirigentVal } from './kedjan/dirigent.js';
@@ -40,7 +40,6 @@ export interface DiagSnapshot {
   /** Slutlig form från intensity + onset-punch (0..1) */
   energyForm: number;
   energyNorm: number;
-  onsetBoost: number;
   brightnessPct: number;
   bleScaleRaw: number;
   finalR: number; finalG: number; finalB: number;
@@ -65,7 +64,7 @@ export const diag: DiagSnapshot = {
   rawRms: 0, bassRms: 0, midHiRms: 0,
   bassNorm: 0, midHiNorm: 0,
   level: 0, ampEnv: 0, shape: 0, ceiling: 0, loudness: 0, energyForm: 0,
-  energyNorm: 0, onsetBoost: 0,
+  energyNorm: 0,
   brightnessPct: 0, bleScaleRaw: 0,
   finalR: 0, finalG: 0, finalB: 0,
   tickCount: 0, lastTickUs: 0,
@@ -102,12 +101,11 @@ export class Diagnostik {
       if (_rf > 0) {
         if (this._recTarget !== _rf) { this._recTarget = _rf; this._recBuf = []; this._recT0 = performance.now(); }
         if (this._recBuf.length < _rf) {
-          const _ph = ef.puls.fas(inf, Date.now());
+          const _ph = ef.tider.fas(inf, Date.now());
           this._recBuf.push([Math.round(performance.now() - this._recT0), pct, _ph,
-                             inf.bpm, getLatestFrame()?.beatTrust ?? 0, ef.shapeSm ?? 0,
-                             ef.puls.varde].join(','));
+                             inf.bpm, getLatestFrame()?.beatTrust ?? 0, ef.shapeSm ?? 0].join(','));
           if (this._recBuf.length === _rf) {
-            const _csv = 'tms,pct,phase,bpm,trust,shape,boost\n' + this._recBuf.join('\n') + '\n';
+            const _csv = 'tms,pct,phase,bpm,trust,shape\n' + this._recBuf.join('\n') + '\n';
             writeFile(join(DATA_DIR, 'frames.csv'), _csv, () => {});
           }
         }
@@ -128,7 +126,6 @@ export class Diagnostik {
     diag.shape = ef.shapeUt;
     diag.energyForm = ef.form;
 
-    diag.onsetBoost = ef.puls.varde;
     diag.brightnessPct = pct;
     diag.bleScaleRaw = pct / 100;
     diag.finalR = fc[0];
@@ -149,19 +146,19 @@ export class Diagnostik {
 export interface BeatInfo {
   locked: boolean; bpm: number; confidence: number; phase: number;
   nextBeatMs: number; beatErr: number; gridPulses: number; leadMs: number; chainMs: number;
-  subdivLevel: number; energySm: number; trust: number; shapeSm?: number;
+  energySm: number; trust: number; shapeSm?: number;
   coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; nycklar: Record<string, boolean>;
 }
 
-/** Taktklockans tillstånd — för /api/status och UI. Takten är analysatorns klocka; pulsen räknas i effekten andning. */
+/** Taktklockans tillstånd — för /api/status och UI. Takten är analysatorns klocka. */
 export function beatInfo(eff: LotusHeartbeat, dirVal: DirigentVal, cal: LightCalibration, reacqUntil: number): BeatInfo {
   const now = Date.now();
-  const pu = eff.puls, lead = pu.leadMs;
+  const pu = eff.tider, lead = pu.leadMs;
   // Analysatorns klocka (samma läsning som INPUT): låst = tempo > 40, ankare och konfidens >= MIN_BEAT_CONFIDENCE.
   const f = getLatestFrame(), bpm = f && f.bpm > 40 ? f.bpm : 0;
   const locked = bpm > 0 && f!.beatPhaseMs > 0 && f!.bpmConfidence >= MIN_BEAT_CONFIDENCE;
   const per = bpm > 0 ? 60000 / bpm : 500;
-  const since = locked ? now - (f!.beatPhaseMs - ANDNING.fasMs) + lead : 0;
+  const since = locked ? now - (f!.beatPhaseMs - KLOCKFAS_MS) + lead : 0;
   const phase = locked ? (((since % per) + per) % per) / per : 0;
   return {
     locked,
@@ -171,7 +168,6 @@ export function beatInfo(eff: LotusHeartbeat, dirVal: DirigentVal, cal: LightCal
     nextBeatMs: locked ? (1 - phase) * per : 0,
     beatErr: getAnalyserBeatErr(),
     gridPulses: pu.antal,
-    subdivLevel: pu.perSlag - 1,
     trust: getLatestFrame()?.beatTrust ?? 0,   // analysatorns tillit (frame.beatTrust), samma tal som DMX-dirigenten laser
     effekt: dirVal.effekt as LotusEffektNamn, effektW: eff.effW, nycklar: dirVal.nycklar,
     energySm: eff.smoothed,

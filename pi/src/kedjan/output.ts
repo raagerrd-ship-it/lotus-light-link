@@ -16,11 +16,18 @@
 import { sendToBLE, type WriteResult } from '../ble-driver/protocol.js';
 import { bleStats } from '../ble-driver/state.js';
 import { getDimmingGamma } from '../ble-driver/protocol.js';
-import { toNormalized } from './puls.js';
 import type { TickConstants } from '../installningar.js';
 import type { OutputBlock } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { LotusLjus } from './effekt.js';
+
+/** Släckgränsen..1-mappning: ljuset 0..1 läggs ovanpå lampans släckgräns. */
+function toNormalized(form: number, floorN: number): number {
+  let outN = floorN + form * (1 - floorN);
+  if (outN < floorN) outN = floorN;
+  if (outN > 1) outN = 1;
+  return outN;
+}
 
 export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
   /** Färgen efter kalibreringen (samma array varje tick). */

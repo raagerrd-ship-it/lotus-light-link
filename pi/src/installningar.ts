@@ -67,8 +67,6 @@ export interface LightCalibration {
   beatLeadMs: number;
   /** Mätt kedjelatens ljud→ljus (ms), bara dokumentation/rapport — kompenseras inte. */
   chainLatencyMs?: number;
-  /** Extra pulsstyrka på ettan när taktfasen (barShift) är känd. 1.0 = av. */
-  barAccent: number;
   /** Onset-envelopens stigtid i ms. 0 = instant attack, >0 = EMA (default 40). */
   onsetRiseMs: number;
   /** FADE IN UR TEMPOT (agaren 11-12): effektens stigtid = onsetRiseK x slagintervallet, aldrig under onsetRiseMs, i 4 ms-steg;
@@ -101,19 +99,6 @@ export interface LightCalibration {
   windowDb: number;
   /** PRE-DROP: hur mycket analysatorns buildUp-tension lyfter ljuset in i droppen. */
   buildUpGain: number;
-  /** DIRIGENT: 0..1, hur mycket ettan höjer TAKET. Default 0.30.
-   *  Inert tills analysatorns barShift faktiskt beräknas. */
-  barAccentLift: number;
-  /** AUTO-DUBBEL: pulsa i halvslag när låtens takt är under detta (BPM).
-   *  0 = av. Default 105 — en lampa som pulsar <105/min känns trög. */
-  beatDoubleBelowBpm: number;
-  /** Manuell puls-multiplikator (1 = låtens takt, 2 = halvslag). Default 1. */
-  beatMultiplier: number;
-  /** Mode B: release-tau skalas med effektivt grid-intervall. */
-  fadeMode: number;
-  fadeIntervalK: number;
-  fadeTauMin: number;
-  fadeTauMax: number;
   /** TAKTENS VIKT i ms (förr dirigentens övergångar andning/nivå, fade-planen 11-12): in över dirigentInMs när takten låser, ut över dirigentUtMs när den tappas. Live via PUT /api/calibration. */
   dirigentInMs: number; dirigentUtMs: number;
   /** OUTPUTS SKYDD MOT STROBE: fallMinMs / riseMinMs = snabbaste tillatna fall / stigning pa slutnivan (ms, konstanter, 0 = av). */
@@ -153,7 +138,6 @@ const DEFAULT_CAL: LightCalibration = {
                              // reaktiv och landar beat + chainLatencyMs, pulsens topp ska landa pa samma stalle sa de staplar.
   chainLatencyMs: 30,        // MATT 2026-09-21 (klapp-lage + 240 fps-video): ljud i mic -> ljus = 29-33 ms, LED < 4 ms. Dokumenterad
                              // konstant, andras bara efter ny matning. Hela ljuset ligger alltsa ~30 ms efter musiken - kant och accepterat.
-  barAccent: 1,              // ettans accent AV (agaren 11-11 "kanns mycket battre"): andningen klipper pulsen vid full hojd, sa 1,6 gjorde ettan bredare (slag 1+2 smalte ihop), inte hogre. Forr 1,6.
   onsetRiseK: 0,             // fade in som andel av slaget (0,10 = 48 ms vid 125 BPM = det godkanda laget 11-05); 0 = av
   onsetRiseMs: 40,           // 0 gav uppsteg median 26 enheter = strobe; 40 → median 2
   onsetRiseHoldK: 2.0,       // håll målet stilla medan boosten klättrar (bunden hålltid)
@@ -168,17 +152,6 @@ const DEFAULT_CAL: LightCalibration = {
   lightSmoothMs: 55,         // 2026-09-23 350 -> 55 (agaren i kallaren: energin kom "pa nasta takt", niva lag 300-400 ms; 55 = samma som DMX LIGHT_SMOOTH_MS, "kanns inte mer orolig"). Forr: release pa nivavagen ~ett slag (2026-09-20, anvandaren: "attack 0, slapp nastan hela slaget") - 55 ms lat ljuset rita av sangens stavelser; attacken (lightRiseMs 0) ar orord sa slagen landar direkt
 
   buildUpGain: 0.25,
-  barAccentLift: 0.30,
-  beatDoubleBelowBpm: 0,     // AV: dubblade i lugna partier kring 105-tröskeln
-  beatMultiplier: 1,
-  // AV som default (2026-08-31). En hard BPM-grans ger ett KLIPP: 144 BPM pulsade
-  // pa 144, 146 pa 73 -- samma latmaterial, halva takten, for en skillnad pa 2 BPM.
-  // Anvandaren: "varfor halveras alla med bpm over en viss grans?" Reglaget finns
-  // kvar for den som vill ha lugnare puls i snabb musik, men ska inte vara pafors.
-  fadeMode: 2,
-  fadeIntervalK: 0.35,
-  fadeTauMin: 0.12,
-  fadeTauMax: 1.2,
   dirigentInMs: 300, dirigentUtMs: 1500,   // dirigentens overgangar (forr konstanten DIRIGENT)
   fallMinMs: 0, riseMinMs: 0,   // outputs skydd mot strobe (konstanter); av
   autoAnchor: 1,
@@ -220,6 +193,8 @@ const DROPPED_CAL_KEYS = [
   'beatBpmGain', 'beatBpmKeep', 'beatSyncStrength', 'beatTempoSmoothS',
   'beatTrustLoConf', 'beatTrustHiConf', 'beatTrustSmoothMs', 'beatTrustFloor', 'beatTrustDownMs', 'beatSyncErrFrac',
   'effektFallMs', 'fallTopBpm', 'beatDepth',
+  // KLOCKANS PULS borttagen 12-15 (envelopen formade inte ljuset sedan 12-01; ettans accent var av = 1): pulsens form och effektval.
+  'barAccent', 'barAccentLift', 'beatMultiplier', 'beatDoubleBelowBpm', 'fadeMode', 'fadeIntervalK', 'fadeTauMin', 'fadeTauMax',
   'punchWhiteThreshold',   // vit-punchen i output borttagen 12-15 (100 = av överallt, inget reglage)
 ];
 

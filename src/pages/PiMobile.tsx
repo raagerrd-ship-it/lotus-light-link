@@ -21,7 +21,7 @@ type Cal = {
   tickEnergyFloor: number; flickerDeadband: number;
   beatLeadMs: number;
   windowDb: number; lightBassWeight: number;
-  anchorOffsetDb: number; fadeIntervalK: number;
+  anchorOffsetDb: number;
 };
 
 const DEFAULT_CAL: Cal = {
@@ -33,7 +33,7 @@ const DEFAULT_CAL: Cal = {
   beatLeadMs: 132,
   // windowDb är LÅST på 10 — inget reglage (ett svep hade förstört tuningen).
   windowDb: 10, lightBassWeight: 0.25,
-  anchorOffsetDb: 4.5, fadeIntervalK: 0.35,
+  anchorOffsetDb: 4.5,
 };
 
 
@@ -473,7 +473,6 @@ export default function PiMobile() {
         windowDb: cal.windowDb,
         lightBassWeight: cal.lightBassWeight,
         anchorOffsetDb: cal.anchorOffsetDb,
-        fadeIntervalK: cal.fadeIntervalK,
       };
       const results = await Promise.allSettled([
         putJson('/api/calibration', calPayload),
@@ -537,7 +536,6 @@ export default function PiMobile() {
         windowDb: c?.windowDb ?? DEFAULT_CAL.windowDb,
         lightBassWeight: c?.lightBassWeight ?? DEFAULT_CAL.lightBassWeight,
         anchorOffsetDb: c?.anchorOffsetDb ?? DEFAULT_CAL.anchorOffsetDb,
-        fadeIntervalK: c?.fadeIntervalK ?? DEFAULT_CAL.fadeIntervalK,
       });
 
       if (calRes && typeof calRes === 'object') setCal(mapStoredToCal(calRes));
@@ -691,14 +689,6 @@ export default function PiMobile() {
                   min={0} max={10} step={0.5}
                   onChange={(v) => setCal({ ...cal, anchorOffsetDb: Math.round((12 - v) * 10) / 10 })}
                   hint="Flyttar dB-ankaret: högre värde = ljusare överallt."
-                />
-                <Slider
-                  label="Efterklang"
-                  value={cal.fadeIntervalK}
-                  display={cal.fadeIntervalK.toFixed(2)}
-                  min={0.15} max={0.9} step={0.05}
-                  onChange={(v) => setCal({ ...cal, fadeIntervalK: Math.round(v * 100) / 100 })}
-                  hint="Fade-ut-tiden som andel av takt-intervallet. Lågt = kortare slag."
                 />
                 <Slider
                   label="Golv (lägsta ljus)"
