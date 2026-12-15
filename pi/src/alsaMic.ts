@@ -56,8 +56,8 @@ let capture: InstanceType<AlsaKlass> | null = null;
 // LÄGSTA LATENS: hw:0,0 = rå hårdvara utan ALSA:s omvandlingslager. Kräver exakt det format ljudkortet ger (INMP441
 // via google-voicehat-soundcard = S32_LE 48 kHz stereo, det som startMic ställer in). plughw ger 1-2 ms extra.
 let currentDevice = process.env.ALSA_DEVICE ?? 'hw:0,0';
-// INMP441 ger bara S32_LE. Miljövariabeln ALSA_FORMAT väljer S16_LE för andra mikar.
-let currentFormat: 'S16_LE' | 'S32_LE' = (process.env.ALSA_FORMAT as 'S16_LE' | 'S32_LE' | undefined) ?? 'S32_LE';
+// INMP441 ger bara S32_LE (S16-grenen och valet ALSA_FORMAT togs bort 2026-12-15: Pi:n körde aldrig något annat).
+const FORMAT = 'S32_LE';
 
 export function getAlsaDevice(): string {
   return currentDevice;
@@ -122,7 +122,7 @@ export function waitForFirstAudio(timeoutMs = 2500): Promise<void> {
       reject,
       timer: setTimeout(() => {
         micReadyWaiters = micReadyWaiters.filter((entry) => entry !== waiter);
-        reject(new Error(`[ALSA] No audio callback within ${timeoutMs}ms (backend=${micBackend}, device=${currentDevice}, format=${currentFormat})`));
+        reject(new Error(`[ALSA] No audio callback within ${timeoutMs}ms (backend=${micBackend}, device=${currentDevice}, format=${FORMAT})`));
       }, timeoutMs),
     };
     micReadyWaiters.push(waiter);
@@ -157,7 +157,7 @@ export function getAudioCbStats() {
 }
 
 /** onAudioData:s återanvända periodbuffert (se SKRÄPJAKTEN i funktionen). */
-let _cbBytes = new Uint8Array(4096), _cbI32 = new Int32Array(_cbBytes.buffer), _cbI16 = new Int16Array(_cbBytes.buffer);
+let _cbBytes = new Uint8Array(4096), _cbI32 = new Int32Array(_cbBytes.buffer);
 let _overrunLogAt = 0;
 
 // ── INSPELAREN (recorder/recorder.ts) ───────────────────────────────────────────────────────────────
@@ -229,7 +229,7 @@ export function startMic(): void {
   capture = new AlsaCapture({
     channels: 2,
     rate: SAMPLE_RATE,
-    format: currentFormat,
+    format: FORMAT,
     device: currentDevice,
     periodSize: 256,
   });
@@ -251,7 +251,7 @@ export function startMic(): void {
   capture.on('close', () => {
     if (_audioCbCount === 0) startFel('[ALSA] capture closed before first audio callback');
   });
-  dlog(`[ALSA] Mic started via native ALSA (${SAMPLE_RATE}Hz, ${currentFormat}, left-channel select, period=256, band-hop=${BAND_EVERY_HOPS}×${ANALYSER_HOP}, device: ${currentDevice})`);
+  dlog(`[ALSA] Mic started via native ALSA (${SAMPLE_RATE}Hz, ${FORMAT}, left-channel select, period=256, band-hop=${BAND_EVERY_HOPS}×${ANALYSER_HOP}, device: ${currentDevice})`);
 }
 
 // ── LJUDPERIODEN ────────────────────────────────────────────────────────────────────────────────────
@@ -285,9 +285,7 @@ function onAudioData(buf: Buffer): void {
   let lightSumLocal = 0;
   // SKRÄPKANALEN (12-13): höger I2S-kanal är oanvänd och exakt 0 när styrenheten är frisk.
   let junkSum = 0;
-  // FORMATET: S32_LE är det micen (INMP441) ger; S16_LE finns för andra mikar (ALSA_FORMAT). Samma loop, olika vy och skala.
-  const s32 = currentFormat === 'S32_LE';
-  const frameCount = buf.byteLength >> (s32 ? 3 : 2);   // stereo: två sampel per ram
+  const frameCount = buf.byteLength >> 3;   // S32 stereo: åtta byte per ram
   // INSPELAREN (egen modul): råsamplen samlas i ett block och lämnas efter loopen - ingen kostnad utan inspelare.
   const rec = _recorder;
   if (rec && _recScratch.length < frameCount) _recScratch = new Float32Array(frameCount);
@@ -295,10 +293,10 @@ function onAudioData(buf: Buffer): void {
 
   // SKRÄPJAKTEN 2026-10-17: en ny Int32Array/Int16Array-vy per ljudperiod (~190/s) var micvägens skräp (39 kB/s). Bytena kopieras i
   // stället till en återanvänd buffert med fasta vyer (2 kB memcpy per period); samma tal läses.
-  if (_cbBytes.length < buf.byteLength) { _cbBytes = new Uint8Array(buf.byteLength); _cbI32 = new Int32Array(_cbBytes.buffer); _cbI16 = new Int16Array(_cbBytes.buffer); }
+  if (_cbBytes.length < buf.byteLength) { _cbBytes = new Uint8Array(buf.byteLength); _cbI32 = new Int32Array(_cbBytes.buffer); }
   _cbBytes.set(buf);
-  const samples = s32 ? _cbI32 : _cbI16;
-  const inv = s32 ? 1 / 2147483648 : 1 / 32768;
+  const samples = _cbI32;
+  const inv = 1 / 2147483648;
   for (let i = 0; i < frameCount; i++) {
     const rawPre = samples[i << 1] * inv;
     const rj = samples[(i << 1) + 1] * inv; junkSum += rj * rj;
