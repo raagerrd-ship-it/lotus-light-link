@@ -16,7 +16,7 @@ import type { DirigentVal } from './kedjan/dirigent.js';
 import type { LightCalibration } from './installningar.js';
 
 // EN ÄRLIG GAIN (2026-08-23): ljusstyrka är en LINJÄR funktion av den gain:ade rå-inputen; enda känslighets-kontrollen är
-// tvåpunkts-gain-kurvan mot Sonos-volym. OBS: tickEnergyFloor/onsetEnergyFloor jämförs mot RÅ bands-RMS.
+// tvåpunkts-gain-kurvan mot Sonos-volym. OBS: tickEnergyFloor jämförs mot RÅ bands-RMS.
 export function normalizeFixed(value: number): number {
   return value < 0 ? 0 : value > 1 ? 1 : value;
 }

@@ -31,8 +31,8 @@ import { glid } from './effektram.js';   // glidningen per tick (samma fil som D
 import { Hjartslag } from './hjartslag.js';   // vågen (12-01): slår med basen, klockan tänder i förväg; hörbarheten
 
 /** TAKET OCH KLOCKANS FAS (namnet är kvar från effekten andning, borttagen 12-01): golv = basenergin där taket är släckt, slowMs =
- *  takets fall, fasMs = konsumentens offset mot analysatorns klocka (se AndningPuls). medelMs och uppMs läses inte. */
-export const ANDNING = { medelMs: 1000, golv: 0.45, uppMs: 200, slowMs: 2500, fasMs: 20 };
+ *  takets fall, fasMs = konsumentens offset mot analysatorns klocka (se AndningPuls). */
+export const ANDNING = { golv: 0.45, slowMs: 2500, fasMs: 20 };
 /**
  * KLOCKANS PULS (förr effekten andnings puls, ägaren 11-30 "Starta"; före det gridpulsen i piEngine). Sedan 12-01 formar den inte
  * ljuset: hjärtslag tar stigtiden och leaden härifrån, och statusen läser pulsen och fasen. Pulsen är en
@@ -137,7 +137,6 @@ export class AndningPuls {
  *   KICKARNA     slagets längd utan takt: ett språng över kickSteg från dalen sedan förra kicken, högst en per kickAvstand × slaget;
  *                uteblir kicken räknas tiden vidare efter kickVakt × slaget.
  *   JÄMN KURVA   ljus = takets skala; hystPct = minsta vändning uppåt i lampans procent (2,5 %, syns aldrig som trappsteg).
- * takMs och takLugnMs läses inte sedan 12-01 (taket går upp direkt).
  */
 /** Nivån ska ha legat under cal.tickEnergyFloor så här länge innan det räknas som tystnad (12-14). */
 export const TYST_EFTER_MS = 1000;
@@ -151,9 +150,9 @@ export const TROG_VOLYM = { fran: 15, full: 5, pulsMinus: 0.5 };
 
 
 export const STAMNING = {
-  takMs: 400, toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
+  toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
   fallHard: 3.5, fallMjuk: 1.2,
-  fallLugn: 0.4, takLugnMs: 400, ljusLugn: 0.15,
+  fallLugn: 0.4, ljusLugn: 0.15,
   ljus: 1.2, hystPct: 2.5,
 };
 
@@ -343,7 +342,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     const _f = info.frame;
     const bu = (_f && (_f as any).buildUp) ? (_f as any).buildUp : 0;
     // TAKET (kedjan/puls.ts ceilingFrom): nivåform × uppbyggnad, ettan lyfter. Ingen sektionsdynamik (11-30).
-    const ceil = ceilingFrom(shapeSm, bu, cal.buildUpGain ?? 0, one, cal.barAccentLift ?? 0.30, 0, 0, 1);
+    const ceil = ceilingFrom(shapeSm, bu, cal.buildUpGain ?? 0, one, cal.barAccentLift ?? 0.30);
 
     // ── 6. EFFEKTEN HJÄRTSLAG. ──
     // TAKTENS VIKT w (0..1): in över cal.dirigentInMs (0,3 s) när takten låser, ut över cal.dirigentUtMs (1,5 s) när den tappas.
@@ -412,11 +411,10 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
       }
     }
     this._visT = t; this._formUt = form;
-    const energi = tak;
 
     // LÄGG PÅ: effektens fulla ljus × (taket × vågen). pa = 1 ger exakt form; pa = 0 släpper effektens ljus orört förbi.
     const f = ljus.form * (1 - pa + pa * form);
-    ljus.form = f; ljus.energi = energi; ljus.tyst = tyst; ljus.takt = w; this.form = f;
+    ljus.form = f; ljus.tyst = tyst; this.form = f;
     return ljus;
   }
 }

@@ -1,7 +1,9 @@
 // BEVIS: kedjan/puls.ts (fore 12-14: heartbeat/heartbeat.ts) ar en VERBATIM utbrytning ur piEngine steg 6 (2026-09-23). Referensfunktionerna har ar
 // ordagranna kopior av den gamla inline-koden; modulen ska ge bit-identiska tal pa 200 000 slumpade indata + en simulerad
 // pulsring. Kor: node pi/scripts/heartbeatProof.mjs   (efter npx tsc)
-import { pulseEnvelope, pulseAmpFor, PulseTrack, pulseSplit, trustRaw, trustSmooth, ceilingFrom, composeEnergy, toNormalized } from '../dist/kedjan/puls.js';
+// 12-15: PulseTrack, trustRaw, trustSmooth, composeEnergy och takets sektionsdynamik togs bort ur puls.ts (ingen kod läste dem) och
+// deras jämförelser här. Referensen för taket körs med sektionsdynamiken av (0, 0, 1), som motorn alltid anropade den.
+import { pulseEnvelope, pulseAmpFor, pulseSplit, ceilingFrom, toNormalized } from '../dist/kedjan/puls.js';
 
 // ── referens (gamla piEngine-koden, ordagrant) ──
 function refPpEnv(dt, amp, cal, pulseIntervalMs, shapeRel) {
@@ -40,11 +42,6 @@ function refEnergy(ceil, secScale, build, bd, pn, dropBoost, floorN) {
   let outN = floorN + energyForm * (1 - floorN); if (outN < floorN) outN = floorN; if (outN > 1) outN = 1;
   return { energyForm, outN };
 }
-function refTrust(c, has, lo, hi, prev, tick, up, down) {
-  const raw = has ? Math.min(1, Math.max(0, (c - lo) / Math.max(1e-6, hi - lo))) : 0;
-  const a = Math.min(1, tick / (prev != null && raw < prev ? down : up));
-  return { raw, sm: prev == null ? raw : prev + (raw - prev) * a };
-}
 
 let seed = 12345; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
 const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
@@ -60,30 +57,11 @@ for (let i = 0; i < 200000; i++) {
   eq(pulseAmpFor(idx, sub, acc, shift), refAmpFor(idx, sub, acc, shift), 'amp');
   const ob = rnd() * 0.9, po = rnd() * 0.9; const s1 = pulseSplit(ob, po, acc), s2 = refSplit(ob, po, acc);
   eq(s1.p, s2.p, 'p'); eq(s1.pn, s2.pn, 'pn'); eq(s1.one, s2.one, 'one');
-  const shape = rnd(), bu = rnd(), gain = rnd() * 0.5, lift = rnd() * 0.5, lv = rnd() * 30 - 25, dynDb = pick([0, 12, 6]), dynFloor = 0.2 + rnd() * 0.5;
-  const c1 = ceilingFrom(shape, bu, gain, s1.one, lift, lv, dynDb, dynFloor), c2 = refCeil(shape, bu, gain, s2.one, lift, lv, dynDb, dynFloor);
+  const shape = rnd(), bu = rnd(), gain = rnd() * 0.5, lift = rnd() * 0.5;
+  const c1 = ceilingFrom(shape, bu, gain, s1.one, lift), c2 = refCeil(shape, bu, gain, s2.one, lift, 0, 0, 1);
   eq(c1, c2, 'ceil');
-  const secScale = rnd(), build = 0.5 + rnd(), bd = rnd(), drop = pick([0, rnd()]), floorN = rnd() * 0.3;
-  const e1 = composeEnergy(c1, secScale, build, bd, s1.pn, drop), r2 = refEnergy(c2, secScale, build, bd, s2.pn, drop, floorN);
-  eq(e1, r2.energyForm, 'energy'); eq(toNormalized(e1, floorN), r2.outN, 'outN');
-  const conf = rnd() * 1.2 - 0.1, has = rnd() > 0.2, lo = 0.3, hi = 0.7, prev = pick([undefined, rnd()]), tick = pick([17.5, 24, 18]), up = 400, down = 3000;
-  const t2 = refTrust(conf, has, lo, hi, prev, tick, up, down); const raw1 = trustRaw(conf, has, lo, hi);
-  eq(raw1, t2.raw, 'trustRaw'); eq(trustSmooth(raw1, prev, tick, up, down), t2.sm, 'trustSm');
-}
-// pulsringen: referensimplementation ordagrant
-class RefRing { constructor() { this.T = new Float64Array(8); this.A = new Float64Array(8); this.I = new Float64Array(8).fill(-1e9); this.P = 0; }
-  push(k, t, a) { for (let i = 0; i < 8; i++) if (this.I[i] === k) { if (a > this.A[i]) this.A[i] = a; return; } this.T[this.P] = t; this.A[this.P] = a; this.I[this.P] = k; this.P = (this.P + 1) & 7; }
-  clear() { this.I.fill(-1e9); }
-  value(tDisp, cal, piv, rel) { let out = 0; for (let i = 0; i < 8; i++) { if (this.I[i] <= -1e9) continue; const v = refPpEnv(tDisp - this.T[i], this.A[i], cal, piv, rel); if (v > out) out = v; } return out; } }
-const ring = new RefRing(), track = new PulseTrack(); const cal = { onsetRiseMs: 36, onsetRiseHoldK: 2, fadeMode: 2, fadeIntervalK: 0.45, fadeTauMin: 0.12, fadeTauMax: 1.2, fadeEnergyCalm: 1, fadeEnergyIntense: 1 };
-const pp = { riseMs: 36, riseHoldK: 2, fadeMode: 2, pulseIntervalMs: 461.5, shapeRel: 0.6, fadeEnergyCalm: 1, fadeEnergyIntense: 1, fadeTauMin: 0.12, fadeTauMax: 1.2, fadeIntervalK: 0.45 };
-let t = 0;
-for (let i = 0; i < 50000; i++) {
-  const r = rnd();
-  if (r < 0.3) { const k = Math.floor(t / 461.5) + pick([0, 0.5]); const a = pick([0.45, 0.6, 0.9]); ring.push(k, t - 72, a); track.push(k, t - 72, a); }
-  else if (r < 0.32) { ring.clear(); track.clear(); }
-  t += 17.5 * rnd() * 2;
-  eq(track.valueAt(t + 40, pp), ring.value(t + 40, cal, 461.5, 0.6), 'ring');
+  const floorN = rnd() * 0.3, r2 = refEnergy(c2, 1, 1, 0, 0, 0, floorN);   // referensens energiform = taket (skala 1, förväntan 1, djup 0, ingen drop)
+  eq(toNormalized(c1, floorN), r2.outN, 'outN');
 }
 console.log(`heartbeatProof: ${n} jamforelser, ${diff} avvikelser ${diff === 0 ? '- IDENTISKT' : '- FEL'}`);
 process.exit(diff === 0 ? 0 : 1);

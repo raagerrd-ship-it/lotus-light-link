@@ -3,7 +3,7 @@
  * API-only — the web UI is served by a separate frontend process.
  */
 
-import { readFileSync, readdirSync, existsSync, unlinkSync, mkdirSync } from 'fs';
+import { readFileSync, readdirSync, existsSync, unlinkSync } from 'fs';
 import express from 'express';
 import { getItem, setItem, getJson, getStorageDiagnostics, DATA_DIR } from './storage.js';
 import {
@@ -612,7 +612,6 @@ export function startConfigServer(port = 3050): void {
     res.json(mic.getRawCaptureStatus());
   });
   app.get('/api/raw-capture/wav', (_req, res) => {
-    const mic: any = attachedMic;
     const wav = (attachedMic as any)?.getRawCaptureWav?.();
     if (!wav) { res.status(404).json({ error: 'ingen inspelning klar' }); return; }
     const slug = (attachedMic as any)?.getRawCaptureLabel?.() || 'capture';
@@ -1043,20 +1042,6 @@ export function startConfigServer(port = 3050): void {
   });
 
 
-  // --- Raw mode (for gain calibration) ---
-  app.put('/api/raw-mode', (req, res) => {
-    const engine = requireEngine(res);
-    if (!engine) return;
-    const on = !!req.body.enabled;
-    engine.setRawMode(on);
-    res.json({ ok: true, rawMode: on });
-  });
-
-  app.get('/api/raw-mode', (_req, res) => {
-    const engine = getEngine();
-    res.json({ enabled: engine ? engine.isRawMode() : false });
-  });
-
   // --- Color ---
   app.put('/api/color', (req, res) => {
     const engine = requireEngine(res);
@@ -1486,8 +1471,6 @@ export function startConfigServer(port = 3050): void {
       calibration: {
         dimmingGamma: getDimmingGamma(),
         releaseAlpha: cal.releaseAlpha,
-        brightnessFloor: cal.brightnessFloor,
-        transientGain: cal.transientGain,
       },
       micGain: {
         effective: mic ? mic.getEffectiveGain() : null,

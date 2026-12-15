@@ -7,11 +7,10 @@ import type { EffektBlock, EffektUt } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { DirigentVal, EffektVal, Nyckel } from './dirigent.js';
 
-/** Ljuset genom lotus-kedjan: formen 0..1, effektens tystnad (output låter färg-tilten vila i tystnad) och hur stor del av ljuset
- *  som går med takten (taktens vikt 0..1; heartbeatets fall väljs ur den). */
-/** form = effektens fulla ljus (0..1, utan låtens energi), energi = låtens energi just nu (0..1), som HEARTBEAT lägger på. */
+/** Ljuset genom lotus-kedjan: form = ljuset 0..1 (effektens fulla ljus, som HEARTBEAT lägger låtens energi på), tyst = effektens
+ *  tystnad (output låter färg-tilten vila i tystnad). */
 /** varm = effektens färgtilt (−1..1, 0 = ingen): output skalar rött med 1 + varm och blått med 1 − varm (utom i tystnad). */
-export interface LotusLjus { form: number; energi: number; tyst: boolean; takt: number; varm: number }
+export interface LotusLjus { form: number; tyst: boolean; varm: number }
 
 /** Takten räknas som säker efter ms i följd låst med tempot inom andel (12-14, ägaren: fladder "mellan att den inte visste takten
  *  till att den visste den"; mätt efter ett låtbyte: låst/olåst 12 gånger och tempot 86-150 BPM på 30 s). */
@@ -41,9 +40,9 @@ export const LOTUS_EFFEKTER: ReadonlyArray<EffektVal<LotusInfo> & { namn: LotusE
 ];
 
 export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLjus> {
-  private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 1, energi: 0, tyst: false, takt: 0, varm: 0 }, heartbeat: 1 };
+  private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 1, tyst: false, varm: 0 }, heartbeat: 1 };
   private _basSm = NaN;
-  /** Fullt ljus, heartbeat på, och färgtilten. energi, tyst och takt fylls i av heartbeat-blocket. */
+  /** Fullt ljus, heartbeat på, och färgtilten. tyst fylls i av heartbeat-blocket. */
   steg(info: LotusInfo, _val: DirigentVal): EffektUt<LotusLjus> {
     const ut = this.ut;
     ut.ljus.form = 1; ut.heartbeat = 1;

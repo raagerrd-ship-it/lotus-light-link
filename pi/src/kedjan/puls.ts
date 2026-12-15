@@ -45,22 +45,6 @@ export function pulseAmpFor(idx: number, subdivLevel: number, accent: number, ba
   return onOne ? Math.min(1, 0.45 * accent) : 0.45;
 }
 
-/** De senaste slagen som händelser (pulsstart i väggtid, amplitud), nyckel = slagindex (dedupe ram/tick). (= gamla _pp*-ringen) */
-export class PulseTrack {
-  private t = new Float64Array(8); private a = new Float64Array(8); private idx = new Float64Array(8).fill(-1e9); private pos = 0;
-  push(idxKey: number, tMs: number, amp: number): void {
-    for (let i = 0; i < 8; i++) if (this.idx[i] === idxKey) { if (amp > this.a[i]) this.a[i] = amp; return; }
-    this.t[this.pos] = tMs; this.a[this.pos] = amp; this.idx[this.pos] = idxKey; this.pos = (this.pos + 1) & 7;
-  }
-  clear(): void { this.idx.fill(-1e9); }
-  /** Största pulsvärdet vid visningsögonblicket tDisp. */
-  valueAt(tDisp: number, p: PulseShapeParams): number {
-    let out = 0;
-    for (let i = 0; i < 8; i++) { if (this.idx[i] <= -1e9) continue; const v = pulseEnvelope(tDisp - this.t[i], this.a[i], p); if (v > out) out = v; }
-    return out;
-  }
-}
-
 /** Grid-pulsens nominella onsetTarget: pulsen normeras mot den i stället för att klampas (annars försvann ettans accent). */
 export const PULSE_NOMINAL = 0.45;
 
@@ -76,34 +60,12 @@ export function pulseSplit(onsetBoost: number, predicted: number, barAccent: num
   return out;
 }
 
-/** Rå tillit ur taktens konfidens (mjuk ramp lo..hi), 0 utan takt. */
-export function trustRaw(confidence: number, hasBeat: boolean, lo: number, hi: number): number {
-  return hasBeat ? Math.min(1, Math.max(0, (confidence - lo) / Math.max(1e-6, hi - lo))) : 0;
-}
-/** Asymmetrisk glättning: snabbt upp (upMs), långsamt ner (downMs). prev = undefined första gången. */
-export function trustSmooth(raw: number, prev: number | undefined, tickMs: number, upMs: number, downMs: number): number {
-  const a = Math.min(1, tickMs / (prev != null && raw < prev ? downMs : upMs));
-  return prev == null ? raw : prev + (raw - prev) * a;
-}
-
-/** Energitaket: nivåformen × (1 + uppbyggnad·gain), ettan lyfter mot 1, klamp 1, sedan sektionsdynamik mot refrängen
- *  (levelVsHighDb < 0 → × max(floor, 1 + dB/dynDb); dynDb 0 = av). (= gamla ceil-raderna) */
-export function ceilingFrom(shape: number, buildUp: number, buildUpGain: number, one: number, barAccentLift: number,
-  levelVsHighDb: number, dynDb: number, dynFloor: number): number {
+/** Energitaket: nivåformen × (1 + uppbyggnad·gain), ettan lyfter mot 1, klamp 1. (= gamla ceil-raderna utan sektionsdynamiken) */
+export function ceilingFrom(shape: number, buildUp: number, buildUpGain: number, one: number, barAccentLift: number): number {
   let ceil = shape * (1 + buildUp * buildUpGain);
   ceil += (1 - ceil) * one * barAccentLift;
   if (ceil > 1) ceil = 1;
-  if (dynDb > 0 && levelVsHighDb < 0) { const g = 1 + levelVsHighDb / dynDb; ceil *= g > dynFloor ? g : dynFloor; }
   return ceil;
-}
-
-/** Komposition till energiform 0..1: tak × sektionsskala × förväntan × ((1−bd) + bd·pn), drop lyfter mot 1. (= gamla energyForm) */
-export function composeEnergy(ceil: number, secScale: number, build: number, beatDepthEff: number, pn: number, dropBoost: number): number {
-  const bd = beatDepthEff;
-  let energyForm = ceil * secScale * build * ((1 - bd) + bd * pn);
-  if (dropBoost > 0) energyForm += dropBoost * (1 - energyForm);
-  if (energyForm > 1) energyForm = 1;
-  return energyForm;
 }
 
 /** Golv..1-mappning (output-lagrets första steg; ligger här tills OUTPUT bryts ut). */

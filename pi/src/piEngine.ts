@@ -73,7 +73,7 @@ export class PiLightEngine {
 
   constructor(tickMs = 25) {
     this._inst = new Installningar(tickMs);
-    this._showen = new Show(this._out, this._inst);
+    this._showen = new Show(this._inst);
     this._hb.nollstallForm();
     this._inst.rakna();
     setSlotLeaseMs(Math.round(TICK_PERIOD_MS * 0.6)); // synk: leasen får aldrig blockera nästa rasterfasade write
@@ -101,8 +101,6 @@ export class PiLightEngine {
   isTvMode(): boolean { return this._inst.tvMode; }
   /** PUT /api/tv-calibration: aterapplicera om TV-laget ar aktivt. */
   reloadTvCalibration(): void { this._inst.reloadTv(); }
-  setRawMode(on: boolean): void { this._inst.setRawMode(on); }
-  isRawMode(): boolean { return this._inst.rawMode; }
   setVolume(vol: number | undefined) { this.volume = vol; }
 
   // ── Färgen (OUTPUT) ──
@@ -139,7 +137,6 @@ export class PiLightEngine {
   setMetaTempo(bpm: number, source: string, artist: string, title: string): void { this._showen.setMetaTempo(bpm, source, artist, title); }
   get metaTempo(): { bpm: number; source: string; ratio: number; verdict: string; drives: boolean } { return this._showen.metaTempo; }
   onSonosPosition(posMs: number | null): void { this._showen.onSonosPosition(posMs); }
-  songClockState() { return this._showen.songClockState(); }
   get songPositionMs(): number | null { return this._showen.songPositionMs; }
   get memoryStatus() { return this._showen.memoryStatus; }
   notifyTrackChange(artist?: string | null, title?: string | null): void { this._showen.notifyTrackChange(artist, title); }

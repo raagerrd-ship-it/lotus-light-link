@@ -35,7 +35,6 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
   palette: [number, number, number][] = [];
   paletteVersion = 0;
   private _lastSeenPaletteVersion = -1;
-  lastColorIdx = -1;
   lastTickAtForFade = 0;
   /** Färgen efter kalibreringen (samma array varje tick). */
   readonly finalColor: [number, number, number] = [0, 0, 0];
@@ -122,7 +121,6 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
       this.colorTarget[1] = p0[1];
       this.colorTarget[2] = p0[2];
       this._lastSeenPaletteVersion = this.paletteVersion;
-      this.lastColorIdx = 0;
     }
     const _tickStart = info.tickStart;
     const _prevFadeAt = this.lastTickAtForFade || _tickStart;

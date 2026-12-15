@@ -3,8 +3,7 @@ import { Save, Check, Mic, Bluetooth, Loader2, Sliders } from "lucide-react";
 
 import { apiBase } from "@/lib/apiBase";
 import { PermissionsBanner } from "@/components/PermissionsBanner";
-import { Panel, Row, Stat, Slider, Toggle } from "@/components/piUi";
-import { LightPreview } from "@/components/LightPreview";
+import { Panel, Row, Stat, Slider } from "@/components/piUi";
 import { BeatMonitor } from "@/components/BeatMonitor";
 import { SongMemorySection } from "@/components/SongMemorySection";
 import { useLiveFeed } from "@/lib/liveFeed";
@@ -16,31 +15,27 @@ import { useLiveFeed } from "@/lib/liveFeed";
 
 // EN global inställnings-uppsättning — profiler/presets borttagna 2026-08-25.
 type Cal = {
-  bassWeight: number; attack: number; softness: number;
-  brightnessFloor: number; punchWhiteThreshold: number; transientGain: number;
+  attack: number; softness: number;
+  punchWhiteThreshold: number;
   utGolv: number; utTak: number;
   colorSpectralTilt: number;
-  onsetEnergyFloor: number; tickEnergyFloor: number; flickerDeadband: number;
-  beatCutoffHz: number; beatLeadMs: number;
-  shapeExpand: number;
+  tickEnergyFloor: number; flickerDeadband: number;
+  beatLeadMs: number;
   windowDb: number; lightBassWeight: number;
-  anchorOffsetDb: number; beatDepth: number; fadeIntervalK: number;
-  subdivHalveAboveBpm: number;
+  anchorOffsetDb: number; fadeIntervalK: number;
 };
 
 const DEFAULT_CAL: Cal = {
-  bassWeight: 0.95, attack: 100, softness: 43,
-  brightnessFloor: 18, punchWhiteThreshold: 100, transientGain: 0.45,
+  attack: 100, softness: 43,
+  punchWhiteThreshold: 100,
   utGolv: 0, utTak: 100,
   colorSpectralTilt: 0.25,
 
-  onsetEnergyFloor: 0.025, tickEnergyFloor: 0.025, flickerDeadband: 0,
-  beatCutoffHz: 150, beatLeadMs: 132,
-  shapeExpand: 1.0,
+  tickEnergyFloor: 0.025, flickerDeadband: 0,
+  beatLeadMs: 132,
   // windowDb är LÅST på 10 — inget reglage (ett svep hade förstört tuningen).
   windowDb: 10, lightBassWeight: 0.25,
-  anchorOffsetDb: 4.5, beatDepth: 0.62, fadeIntervalK: 0.35,
-  subdivHalveAboveBpm: 0,   // AV som default — hard grans gav klipp 144→144 / 146→73
+  anchorOffsetDb: 4.5, fadeIntervalK: 0.35,
 };
 
 
@@ -469,27 +464,19 @@ export default function PiMobile() {
     setSaveError(null);
     try {
       const calPayload = {
-        bassWeight: cal.bassWeight,
         attackAlpha: attackToAlpha(cal.attack),
         releaseAlpha: softnessToAlpha(cal.softness),
-        brightnessFloor: cal.brightnessFloor,
         utGolv: cal.utGolv,
         utTak: cal.utTak,
         punchWhiteThreshold: cal.punchWhiteThreshold,
-        transientGain: cal.transientGain,
         colorSpectralTilt: cal.colorSpectralTilt,
-        onsetEnergyFloor: cal.onsetEnergyFloor,
         tickEnergyFloor: cal.tickEnergyFloor,
         flickerDeadband: cal.flickerDeadband,
-        beatCutoffHz: cal.beatCutoffHz,
         beatLeadMs: cal.beatLeadMs,
-        shapeExpand: cal.shapeExpand,
         windowDb: cal.windowDb,
         lightBassWeight: cal.lightBassWeight,
         anchorOffsetDb: cal.anchorOffsetDb,
-        beatDepth: cal.beatDepth,
         fadeIntervalK: cal.fadeIntervalK,
-        subdivHalveAboveBpm: cal.subdivHalveAboveBpm,
       };
       const results = await Promise.allSettled([
         putJson('/api/calibration', calPayload),
@@ -542,27 +529,19 @@ export default function PiMobile() {
       // Mappa lagrad kalibrering tillbaka till UI:ts Cal-form
       // (attackAlpha → attack, releaseAlpha → softness, defaults för saknade fält).
       const mapStoredToCal = (c: any): Cal => ({
-        bassWeight: c?.bassWeight ?? DEFAULT_CAL.bassWeight,
         attack: c?.attackAlpha != null ? alphaToAttack(c.attackAlpha) : DEFAULT_CAL.attack,
         softness: c?.releaseAlpha != null ? alphaToCurve(c.releaseAlpha) : DEFAULT_CAL.softness,
-        brightnessFloor: c?.brightnessFloor ?? DEFAULT_CAL.brightnessFloor,
         utGolv: c?.utGolv ?? DEFAULT_CAL.utGolv,
         utTak: c?.utTak ?? DEFAULT_CAL.utTak,
         punchWhiteThreshold: c?.punchWhiteThreshold ?? DEFAULT_CAL.punchWhiteThreshold,
-        transientGain: c?.transientGain ?? DEFAULT_CAL.transientGain,
         colorSpectralTilt: c?.colorSpectralTilt ?? DEFAULT_CAL.colorSpectralTilt,
-        onsetEnergyFloor: c?.onsetEnergyFloor ?? DEFAULT_CAL.onsetEnergyFloor,
         tickEnergyFloor: c?.tickEnergyFloor ?? DEFAULT_CAL.tickEnergyFloor,
         flickerDeadband: c?.flickerDeadband ?? DEFAULT_CAL.flickerDeadband,
-        beatCutoffHz: c?.beatCutoffHz ?? DEFAULT_CAL.beatCutoffHz,
         beatLeadMs: c?.beatLeadMs ?? DEFAULT_CAL.beatLeadMs,
-        shapeExpand: c?.shapeExpand ?? DEFAULT_CAL.shapeExpand,
         windowDb: c?.windowDb ?? DEFAULT_CAL.windowDb,
         lightBassWeight: c?.lightBassWeight ?? DEFAULT_CAL.lightBassWeight,
         anchorOffsetDb: c?.anchorOffsetDb ?? DEFAULT_CAL.anchorOffsetDb,
-        beatDepth: c?.beatDepth ?? DEFAULT_CAL.beatDepth,
         fadeIntervalK: c?.fadeIntervalK ?? DEFAULT_CAL.fadeIntervalK,
-        subdivHalveAboveBpm: c?.subdivHalveAboveBpm ?? DEFAULT_CAL.subdivHalveAboveBpm,
       });
 
       if (calRes && typeof calRes === 'object') setCal(mapStoredToCal(calRes));
@@ -708,11 +687,6 @@ export default function PiMobile() {
               {/* Ljusinställningar — appens huvudkontroller */}
               <Panel title="Ljus" icon={<Sliders size={12} />} className="space-y-5">
                 <BeatMonitor />
-                <LightPreview
-                  brightnessFloor={cal.brightnessFloor}
-                  beatDepth={cal.beatDepth}
-                  fadeIntervalK={cal.fadeIntervalK}
-                />
 
                 <Slider
                   label="Ljusstyrka"
@@ -721,14 +695,6 @@ export default function PiMobile() {
                   min={0} max={10} step={0.5}
                   onChange={(v) => setCal({ ...cal, anchorOffsetDb: Math.round((12 - v) * 10) / 10 })}
                   hint="Flyttar dB-ankaret: högre värde = ljusare överallt."
-                />
-                <Slider
-                  label="Pulsdjup"
-                  value={cal.beatDepth}
-                  display={cal.beatDepth.toFixed(2)}
-                  min={0.2} max={0.8} step={0.02}
-                  onChange={(v) => setCal({ ...cal, beatDepth: Math.round(v * 100) / 100 })}
-                  hint="Hur djupt takten modulerar inom taket. Högt = mer strobe-känsla."
                 />
                 <Slider
                   label="Efterklang"
@@ -754,18 +720,6 @@ export default function PiMobile() {
                   onChange={(v) => { const k = Math.round(v); setCal({ ...cal, utTak: k, utGolv: Math.min(cal.utGolv, k) }); }}
                   hint="100 = fullt ljus. Högt golv och lågt tak = liten dynamik."
                 />
-                <Row>
-                  <div className="min-w-0">
-                    <div className="text-[13px]">Halvera snabba låtar</div>
-                    <p className="text-[10px] leading-snug text-muted-foreground">
-                      Över 135 BPM pulsar lampan i halva takten.
-                    </p>
-                  </div>
-                  <Toggle
-                    checked={cal.subdivHalveAboveBpm > 0}
-                    onChange={(v) => setCal({ ...cal, subdivHalveAboveBpm: v ? 145 : 0 })}
-                  />
-                </Row>
               </Panel>
 
               <ConnectionSettingsSection

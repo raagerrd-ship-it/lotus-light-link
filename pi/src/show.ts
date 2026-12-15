@@ -6,7 +6,6 @@
 import { SongClock } from './songClock.js';
 import { getLatestFrame, hintAnalyserTrackChange, getRecentKicks } from './alsaMic.js';
 import { dlog, isDebugEnabled } from './debugLog.js';
-import type { LotusOutput } from './kedjan/output.js';
 import type { Installningar } from './installningar.js';
 
 export class Show {
@@ -26,8 +25,8 @@ export class Show {
   /** Latklockan: var i laten vi ar, pa millisekunden. Se songClock.ts. */
   private _clock = new SongClock();
 
-  /** out: färgindex nollställs vid låtbyte; inst: TV-läget. */
-  constructor(private readonly out: LotusOutput, private readonly inst: Installningar) {}
+  /** inst: TV-läget. */
+  constructor(private readonly inst: Installningar) {}
 
   setMetaVerdictSaver(fn: ((artist: string, title: string, verdict: string, analyserBpm: number, ratio: number) => void) | null): void {
     this._metaVerdictSaver = fn;
@@ -110,9 +109,6 @@ export class Show {
     this._clock.onPosition(posMs, Date.now());
   }
 
-  /** Latklockans tillstand — for status/UI och for sektionsuppslag. */
-  songClockState() { return this._clock.state(Date.now()); }
-
   /** Var i laten vi ar just nu, ms. null = klockan vet inte an. */
   get songPositionMs(): number | null { return this._clock.state(Date.now()).positionMs; }
 
@@ -144,7 +140,6 @@ export class Show {
     // Klockan nollas: ingenting fran forra laten galler. Driften behalls dock —
     // klockfelet tillhor hardvaran, inte laten.
     this._clock.reset();
-    this.out.lastColorIdx = -1;
     this._songArtist = artist || ''; this._songTitle = title || '';
 
     const now = Date.now();

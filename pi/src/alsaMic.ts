@@ -9,7 +9,7 @@
  * motorns BandResult härleds ur analysatorns oktavband/onsets. Ingen signal
  * beräknas längre två gånger → en plats att felsöka, en kalibrering.
  *
- * Event-driven: onFFTReady/onFluxReady fyras på BAND_HOP-takt (~75 Hz) direkt
+ * Event-driven: onFluxReady fyras på BAND_HOP-takt (~75 Hz) direkt
  * efter en analysator-hop, så motorn får noll extra latens.
  */
 
@@ -123,16 +123,8 @@ export interface BandResult {
   midHiRms: number;
   totalRms: number;
   flux: number;
-  /** Spectral flux summerad ENBART över sub+bas-bins (< 150 Hz). Används för
-   *  kick/bastrumme-onset så hi-hats/snare inte triggar pulsen. */
-  bassFlux: number;
-  /** DIRIGENTEN, insignal 2: SEKTIONSENERGI (0..1) från analysatorn.
-   *  Följer uppbyggnader/breakdowns; rå amplitud får bara skala loudness. */
-  shape: number;
   /** Spektral andel bas (0..1) — bara för färg-tilt, aldrig brightness. */
   bassShare: number;
-  /** Spektral andel mid/diskant (0..1) — bara för färg-tilt. */
-  hiShare: number;
 }
 
 
@@ -158,17 +150,6 @@ let bandHopCounter = 0;
 // ── BandResult ur analysatorns oktavband ──
 // spec/onset är per-band AGC:ade 0..1. Motorn använder bara spektral andel här;
 // nivåskalan kommer från frame.inputRms × gain och andelarna från frame.subShare/midHiShare (11-29).
-
-// Övre kant (Hz) per analysator-band, i ordning sub..air.
-const BAND_TOP_HZ = [60, 120, 250, 500, 2000, 5000, 10000, 16000];
-// beatCutoffHz väljer vilka band som ingår i bassFlux (kick/bas-onset).
-let beatCutoffBands = 3;   // default 250 Hz → sub+kick+bas
-export function setBeatCutoffHz(hz: number): void {
-  if (!Number.isFinite(hz)) return;
-  let n = 1;
-  for (let i = 0; i < BAND_TOP_HZ.length; i++) if (BAND_TOP_HZ[i] <= hz) n = i + 1;
-  beatCutoffBands = Math.max(1, Math.min(BAND_TOP_HZ.length, n));
-}
 
 // Ring buffer for incoming PCM samples
 const ringBuf = new Float32Array(RING_SIZE);
@@ -220,7 +201,7 @@ export function getMicContentFrozenMs(): number {
 
 
 // Latest computed bands (static object — mutated in place)
-let latestBands: BandResult = { bassRms: 0, midHiRms: 0, totalRms: 0, flux: 0, bassFlux: 0, shape: 0, bassShare: 0.5, hiShare: 0.5 };
+let latestBands: BandResult = { bassRms: 0, midHiRms: 0, totalRms: 0, flux: 0, bassShare: 0.5 };
 
 
 // Timestamp of last FFT completion (performance.now())
@@ -238,16 +219,8 @@ const HS_ALPHA = 0.15;
 const HS_D_COEFF = (1 - HS_ALPHA) * hsGain;
 
 
-// ── Event-driven FFT callback ──
-type FFTReadyCallback = (bands: BandResult) => void;
-let _onFFTReady: FFTReadyCallback | null = null;
+// ── Event-driven band-callback ──
 let _onFluxReady: (() => void) | null = null;   // flux lases ur getLatestBands().flux (skrapjakten 10-18: forr ett boxat argument per band-event)
-
-/** Register callback fired immediately after each FFT frame completes.
- *  The engine uses this to process with zero timer latency. */
-export function onFFTReady(cb: FFTReadyCallback | null): void {
-  _onFFTReady = cb;
-}
 
 export function onFluxReady(cb: (() => void) | null): void {
   _onFluxReady = cb;
@@ -414,10 +387,6 @@ let latestFrame: Frame | null = null;
 export function getLatestFrame(): Frame | null { return latestFrame; }
 /** Väggklocka (ms) då senaste framen producerades — färskhetsguard hos motorn. */
 export function getLatestFrameAt(): number { return _mn.latestFrameAt; }
-/** Mata analysatorn med motorns PLL-grid → kick-grindning + taktfas (barShift). */
-export function setAnalyserBeatGrid(grid: { bpm: number; anchorMs: number } | null): void {
-  analyser.setBeatGrid(grid);
-}
 /** Klockans ihållande fasfel (andel av ett slag) - telemetri till UI:t. */
 export function getAnalyserBeatErr(): number { return analyser.clockOut.beatErr ?? 0; }
 /** Mjuk låtbytes-hint till tempo-sökningen (Sonos trackName ändrades). */
@@ -454,16 +423,6 @@ let _kickPos = 0, _kickLast = 0;
 export function getRecentKicks(): number[] {
   return Array.from(_kickRing).filter((v) => v > 0).sort((x, y) => x - y);
 }
-/** Som getRecentKicks men utan allokering (skrapjakten 10-18; motorn laser ringen flera ganger per sekund): de positiva
- *  kicktiderna stigande i out (minst KICK_RING lang), returnerar antalet. Samma tal i samma ordning. */
-export function getRecentKicksInto(out: Float64Array): number {
-  let n = 0;
-  for (let i = 0; i < KICK_RING; i++) { const v = _kickRing[i]; if (v > 0) out[n++] = v; }
-  for (let i = 1; i < n; i++) { const v = out[i]; let j = i - 1; while (j >= 0 && out[j] > v) { out[j + 1] = out[j]; j--; } out[j + 1] = v; }
-  return n;
-}
-/** Senaste slagets kickAtMs (0 = inget an). Allokeringsfri - PLL:en laser den varje tick. */
-export function getLatestKickAt(): number { return _kickLast; }
 
 let analyserOverBudgetCount = 0;       // hops > budget sedan senaste läsning
 export function getAnalyserCost(): { msEMA: number; msMax: number; hops: number; overBudget: number; budgetMs: number; split: ReturnType<Analyser['getSplitStats']> } {
@@ -477,19 +436,6 @@ export function getAnalyserCost(): { msEMA: number; msMax: number; hops: number;
 // ── FFT frame counter (for diagnostics: faktisk frames/s från ALSA → FFT) ──
 let _fftFrameCount = 0;
 export function getFFTFrameCount(): number { return _fftFrameCount; }
-
-// ── ACR-capture: valbar rå-PCM-tap för ACRCloud-igenkänning ──
-// Tappar rå vänster-kanal PRE-gain/PRE-EQ (renast fingerprint), decimerar
-// 48k→8k (var 6:e sample) och buffrar Int16 mono. Bakom flagga → noll arbete
-// när av (V8 eliminerar grenen i hot-path, samma mönster som DEBUG).
-const ACR_SAMPLE_RATE = 8000;
-const ACR_DECIM = SAMPLE_RATE / ACR_SAMPLE_RATE; // 6
-const ACR_SECONDS = 10;
-const ACR_MAX_SAMPLES = ACR_SAMPLE_RATE * ACR_SECONDS; // 80000
-let acrCaptureActive = false;
-let acrBuf = new Int16Array(ACR_MAX_SAMPLES);
-let acrLen = 0;
-let acrDecimCount = 0;
 
 // ── INSPELAREN (flyttad 2026-09-24 till recorder/recorder.ts) ─────────
 // Forbuffert, ra-fangst och fangstlogik bor i en egen modul BREDVID analysatorn (samma fil i pi-dmx).
@@ -517,48 +463,6 @@ export function getRawCaptureLabel(): string { return _recorder ? _recorder.rawL
 /** WAV av det som samlats. Frigör bufferten — den behövs inte i drift. */
 export function getRawCaptureWav(): Buffer | null { return _recorder ? _recorder.takeWav() : null; }
 
-/** Starta en ~10s rå-PCM-capture (8kHz mono) för ACR-identifiering. */
-export function startAcrCapture(): void {
-  acrLen = 0;
-  acrDecimCount = 0;
-  acrCaptureActive = true;
-}
-
-/** Avbryt pågående ACR-capture utan att bygga WAV. */
-export function stopAcrCapture(): void {
-  acrCaptureActive = false;
-  acrLen = 0;
-}
-
-/** True när ~10s samlats. */
-export function isAcrCaptureReady(): boolean {
-  return acrLen >= ACR_MAX_SAMPLES;
-}
-
-/** Bygg WAV-buffer från capturad PCM. null om inte tillräckligt samlat. */
-export function getAcrCaptureWav(): Buffer | null {
-  if (acrLen < ACR_SAMPLE_RATE * 3) return null; // minst 3s
-  acrCaptureActive = false;
-  const dataBytes = acrLen * 2;
-  const buf = Buffer.alloc(44 + dataBytes);
-  // RIFF header
-  buf.write('RIFF', 0);
-  buf.writeUInt32LE(36 + dataBytes, 4);
-  buf.write('WAVE', 8);
-  buf.write('fmt ', 12);
-  buf.writeUInt32LE(16, 16);          // PCM chunk size
-  buf.writeUInt16LE(1, 20);           // PCM format
-  buf.writeUInt16LE(1, 22);           // mono
-  buf.writeUInt32LE(ACR_SAMPLE_RATE, 24);
-  buf.writeUInt32LE(ACR_SAMPLE_RATE * 2, 28); // byte rate
-  buf.writeUInt16LE(2, 32);           // block align
-  buf.writeUInt16LE(16, 34);          // bits per sample
-  buf.write('data', 36);
-  buf.writeUInt32LE(dataBytes, 40);
-  for (let i = 0; i < acrLen; i++) buf.writeInt16LE(acrBuf[i], 44 + i * 2);
-  return buf;
-}
-
 // NOTE: applyHighShelfSample inlined directly into onAudioData hot loop
 // (function call overhead per sample × 1920/cb = measurable on Pi Zero 2W).
 
@@ -568,13 +472,8 @@ export function getAcrCaptureWav(): Buffer | null {
  *   bassRms/midHiRms : spektral ANDEL (frame.subShare/midHiShare) × ljus-amplituden
  *   totalRms         : ljus-amplituden = frame.inputRms × micGain (ingen AGC)
  *   flux             : analysatorns bredbands-flux (skarp, för onset)
- *   bassFlux         : summerad per-band-onset under beatCutoffHz (kick/bas)
  */
-// Återanvänd buffert — emitBands körs 100 Hz, ingen per-frame allokering.
-const _onsetScratch = new Float64Array(8);
-
 function emitBands(frame: Frame): void {
-  const o = frame.onset;
   // NIVÅN UR ANALYSATORN (11-29, ägaren: "in i analysator skall rå ljuddata gå. Ut skall vi få full information om ljudet"):
   // amplituden = frame.inputRms (ingångens nivå utan AGC, rå per hopp sedan 11-29, analysatorns snabba väg) × micGain (tvåpunkts Sonos-kurva).
   // Förr räknades den här ur mikrofonens råa block-RMS (lightRawRms, som nu bara mäter mic-hälsan och den lärda gainen).
@@ -595,10 +494,7 @@ function emitBands(frame: Frame): void {
   latestBands.totalRms = amp;
   latestBands.flux = frame.flux;
 
-  // DIRIGENTEN v2: shape = sektionsrelativ energi. levelVU är uppmätt för platt
-  // på riktiga låtar; intensity följer uppbyggnader och breakdowns.
   latestBands.bassShare = lowFrac;
-  latestBands.hiShare = hiFrac;
 
   // Nivå-hälsa på den LINJÄRA totalnivån (samma tal som input-baren visar).
   // Inte max(bass, midHi) — de är andelar mot 0.5 och pinnas nära 1.0.
@@ -608,24 +504,10 @@ function emitBands(frame: Frame): void {
   healthFrames++;
 
 
-  // bassFlux: onset-energi i banden under cutoffen. Onsets är 0..1 per band;
-  // medelvärdet håller samma storleksordning som gamla flux (0.05–0.5) så
-  // processOnsets absoluta golv (0.045) och median-prominens gäller oförändrat.
-  const onsets = _onsetScratch;
-  onsets[0] = o.sub; onsets[1] = o.kick; onsets[2] = o.bass; onsets[3] = o.lowMid;
-  onsets[4] = o.mid; onsets[5] = o.highMid; onsets[6] = o.treble; onsets[7] = o.air;
-  let bf = 0;
-  for (let i = 0; i < beatCutoffBands; i++) bf += onsets[i];
-  latestBands.bassFlux = bf / beatCutoffBands;
-
-  // Liten bassFlux-additiv (~0–0.15) ger beat-punch utan att suga ihop formen.
-  const beatPunch = Math.min(0.15, latestBands.bassFlux * 0.25);
-  latestBands.shape = Math.min(1, Math.max(0, frame.intensity + beatPunch));
-
   if (DEBUG_ENABLED) {
     debugTickCount++;
     if (debugTickCount >= DEBUG_INTERVAL) {
-      dlog(`[ALSA-DBG] peak=${debugPeakRaw.toFixed(5)} bass=${latestBands.bassRms.toFixed(6)} midHi=${latestBands.midHiRms.toFixed(6)} total=${latestBands.totalRms.toFixed(6)} flux=${latestBands.flux.toFixed(6)} bassFlux=${latestBands.bassFlux.toFixed(6)}`);
+      dlog(`[ALSA-DBG] peak=${debugPeakRaw.toFixed(5)} bass=${latestBands.bassRms.toFixed(6)} midHi=${latestBands.midHiRms.toFixed(6)} total=${latestBands.totalRms.toFixed(6)} flux=${latestBands.flux.toFixed(6)}`);
       debugTickCount = 0;
       debugPeakRaw = 0;
     }
@@ -635,7 +517,6 @@ function emitBands(frame: Frame): void {
   _fftFrameCount++;
 
   if (_onFluxReady) _onFluxReady();
-  if (_onFFTReady) _onFFTReady(latestBands);
 }
 
 export function getLatestBands(): BandResult {
@@ -648,8 +529,6 @@ export function resetFluxState(): void {
   latestBands.totalRms = 0;
   _mn.lightRawRms = 0;
   latestBands.flux = 0;
-  latestBands.bassFlux = 0;
-  latestBands.shape = 0;
   bandHopCounter = 0;
   // Analysatorns AGC startas om — men SEEDAD från kalibreringen (se
   // seedAnalyserGain) istället för 1×, så den är i rätt storleksordning direkt.
@@ -677,7 +556,6 @@ let currentDevice = process.env.ALSA_DEVICE ?? 'hw:0,0';
 // INMP441 (Google voiceHAT-soundcard overlay) levererar bara S32_LE.
 // Default till S32_LE; kan överridas via ALSA_FORMAT env för andra mikar.
 let currentFormat: 'S16_LE' | 'S32_LE' = (process.env.ALSA_FORMAT as any) ?? 'S32_LE';
-const BYTES_PER_SAMPLE = currentFormat === 'S32_LE' ? 4 : 2;
 
 
 
@@ -863,12 +741,6 @@ function onAudioData(buf: Buffer): void {
       const rj = samples[(i << 1) + 1] * INV_S32; junkSum += rj * rj;
       lightSumLocal += rawPre * rawPre;
       if (rec) recBuf[i] = rawPre;
-      if (acrCaptureActive && acrLen < ACR_MAX_SAMPLES && ++acrDecimCount >= ACR_DECIM) {
-        acrDecimCount = 0;
-        let s = rawPre * 32767;
-        if (s > 32767) s = 32767; else if (s < -32768) s = -32768;
-        acrBuf[acrLen++] = s;
-      }
 
       const absPre = rawPre < 0 ? -rawPre : rawPre;
       if (absPre > prePeak) prePeak = absPre;
@@ -886,12 +758,6 @@ function onAudioData(buf: Buffer): void {
       const rj = samples[(i << 1) + 1] * INV_S16; junkSum += rj * rj;
       lightSumLocal += rawPre * rawPre;
       if (rec) recBuf[i] = rawPre;
-      if (acrCaptureActive && acrLen < ACR_MAX_SAMPLES && ++acrDecimCount >= ACR_DECIM) {
-        acrDecimCount = 0;
-        let s = rawPre * 32767;
-        if (s > 32767) s = 32767; else if (s < -32768) s = -32768;
-        acrBuf[acrLen++] = s;
-      }
 
       const absPre = rawPre < 0 ? -rawPre : rawPre;
       if (absPre > prePeak) prePeak = absPre;
@@ -1102,8 +968,6 @@ export function stopMic(): void {
   _mn.stableRmsSince = 0;
   _mn.stableRmsValue = 0;
   latestBands.flux = 0;
-  latestBands.bassFlux = 0;
-  latestBands.shape = 0;
   _audioCbCount = 0;
   _mn.audioCbBytes = 0;
   _audioCbFirstAt = 0;
