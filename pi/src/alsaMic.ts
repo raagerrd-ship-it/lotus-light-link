@@ -16,9 +16,9 @@
 
 import { dlog, isDebugEnabled } from "./debugLog.js";
 import { i2sVaktPeriod, i2sVaktNollstall } from './i2sVakt.js';
-import { frysPeriod, frysNivaNollstall, frysNollstall } from './frysVakt.js';
+import { frysPeriod, frysNollstall } from './frysVakt.js';
 import { bandTopp, bandNollstall, bandRaknareNollstall } from './micBand.js';
-import { analysPeriod, analysNollstall, analyserHopCount, varmUppAnalysatorn } from './micAnalys.js';
+import { analysPeriod, analyserHopCount, varmUppAnalysatorn } from './micAnalys.js';
 import { SAMPLE_RATE, RING_SIZE, RING_MASK, ANALYSER_HOP, BAND_EVERY_HOPS } from './micTakt.js';
 import type { Recorder } from './recorder/recorder.js';
 import { noteOverrun, noteNativeCall, SLOW_NATIVE_MS } from './runtimeHealth.js';
@@ -29,7 +29,6 @@ import { noteOverrun, noteNativeCall, SLOW_NATIVE_MS } from './runtimeHealth.js'
 // Resolution order: vendored fork → upstream npm pkg. Ingen arecord-reserv (se HARD-FAIL nedan).
 type AlsaKlass = typeof import('alsa-capture').default;   // typerna i types.d.ts; den vendrade bindningen har samma yta
 let AlsaCapture: AlsaKlass | null = null;
-let useNative = false;
 let micBackend: 'alsa-vendored' | 'alsa-npm' | 'none' = 'none';
 let nativeImportError: string | null = null;
 
@@ -38,14 +37,12 @@ let nativeImportError: string | null = null;
 // saknas, så vi inte tyst hamnar i ett 30-50ms-läge utan att märka det.
 try {
   AlsaCapture = (await import('../vendor/alsa-capture/index.js')).default as AlsaKlass;
-  useNative = true;
   micBackend = 'alsa-vendored';
   dlog('[ALSA] Using native alsa-capture (vendored fork, direct snd_pcm_readi)');
 } catch (eVendor: any) {
   const vendorReason = eVendor?.message ?? String(eVendor);
   try {
     AlsaCapture = (await import('alsa-capture')).default;
-    useNative = true;
     micBackend = 'alsa-npm';
     dlog('[ALSA] Using native alsa-capture (npm package, direct snd_pcm_readi)');
   } catch (e: any) {
@@ -54,13 +51,6 @@ try {
     console.error(`[ALSA] FATAL: Native alsa-capture unavailable (${nativeImportError})`);
     console.error(`[ALSA] Engine kommer vägra starta mic — bygg om pi/vendor/alsa-capture på Pi:n.`);
   }
-}
-
-export function getNativeImportError(): string | null { return nativeImportError; }
-
-/** Returns which audio capture backend is currently active. */
-export function getMicBackend(): 'alsa-vendored' | 'alsa-npm' | 'none' {
-  return micBackend;
 }
 
 // ── ENHETEN ─────────────────────────────────────────────────────────────────────────────────────────
@@ -185,12 +175,7 @@ let _recorder: Recorder | null = null;
 let _recScratch = new Float32Array(1024);
 /** Koppla inspelaren till input-lagret (null kopplar ur). */
 export function attachRecorder(r: Recorder | null): void { _recorder = r; }
-export function getRecorder(): Recorder | null { return _recorder; }
 export function enablePreroll(on: boolean): void { _recorder?.enablePreroll(on); }
-/** Vaggklocka for WAV:ens sample 0 och hur manga sampel som kom ur forbufferten. */
-export function getRawCaptureMeta(): { startWallMs: number; prerollSamples: number; rate: number } {
-  return _recorder ? _recorder.rawMeta() : { startWallMs: 0, prerollSamples: 0, rate: 16000 };
-}
 /** Starta en ra-fangst (se Recorder.startRaw). Utan inspelare: 0. */
 export function startRawCapture(seconds: number, label?: string, fullRate = false, prerollS = 0): number {
   return _recorder ? _recorder.startRaw(seconds, label, fullRate, prerollS) : 0;
@@ -209,7 +194,7 @@ export { setMicPlaybackGate, getMicStableContentFrozenMs, getMicContentFrozenMs 
 // SKRÄPKANALEN ligger i i2sVakt.ts.
 export { getMicJunkChannelMs } from './i2sVakt.js';
 // BANDEN OCH NIVÅHÄLSAN ligger i micBand.ts.
-export { onFluxReady, getLatestBands, getLastFFTTimestamp, getFFTFrameCount, getMicHealth, type BandResult, type MicHealth } from './micBand.js';
+export { onFluxReady, getLatestBands, getFFTFrameCount, getMicHealth, type BandResult, type MicHealth } from './micBand.js';
 // ANALYSATORN ligger i micAnalys.ts; ringen här dräneras därifrån en gång per ljudperiod (analysPeriod).
 export { FRAME_MS } from './micTakt.js';
 export { setAudioClockEnabled, getLatestFrame, getAnalyserBeatErr, hintAnalyserTrackChange, setAnalyserBoundSure, getAnalyserBoundSure, getRecentKicks, getAnalyserCost } from './micAnalys.js';
@@ -219,13 +204,6 @@ export { getEffectiveGain, getAutoGainTable, setGainLearnGate, setAutoGainFromVo
 /** Uppvärmningen av analysatorns kod i tomgång (micAnalys.ts); avbryts om micen är öppen. */
 export function warmUpAnalyserInBackground(path: string, done: (r: { hops: number; ms: number; secs: number } | null) => void): void {
   varmUppAnalysatorn(path, isMicActive, done);
-}
-
-/** Låtbyte m.m.: bandens nivåer, frysvaktens nivå och analysatorns hopp börjar om. */
-export function resetFluxState(): void {
-  bandNollstall();
-  frysNivaNollstall();
-  analysNollstall();
 }
 
 // ── START ───────────────────────────────────────────────────────────────────────────────────────────
@@ -244,7 +222,7 @@ export function startMic(): void {
     rejectMicReadyWaiters(message);
   };
 
-  if (useNative && AlsaCapture) {
+  if (AlsaCapture) {
     // Native path — direct ALSA snd_pcm_readi(), no subprocess.
     // periodSize=256 frames (~5.8ms) på Pi Zero 2W. 128 var för aggressivt:
     // ALSA-tråden väcktes var 2.9:e ms och JS hann inte tömma → buffer overrun
@@ -393,11 +371,7 @@ function onAudioData(buf: Buffer): void {
 // 'close' (controller/DMA-stall). Då kommer inga FFT-frames → motorns tick
 // fryser → playback-watchdogen hard-restartade hela processen. Nu re-initieras
 // bara capturen. Anropas från 1 Hz-schedulern i index.ts.
-let _micRestartCount = 0;
 const MIC_STALL_MS = 1500;
-
-export function getLastAudioCbAt(): number { return _mn.lastAudioCbAt; }
-export function getMicRestartCount(): number { return _micRestartCount; }
 
 // C1/C2: reopen skjuts upp så gamla capture-tråden hinner släppa hw:0,0
 // (annars -EBUSY-race), och "startad men aldrig levererat" räknas som stall så
@@ -441,7 +415,6 @@ export function restartCapture(reason: string): boolean {
       console.warn('[ALSA] restartCapture: ingen audio inom grace — watchdogen retriar');
     });
   }, REOPEN_DELAY_MS);
-  _micRestartCount++;
   return true;
 }
 

@@ -76,9 +76,6 @@ export function frysPeriod(lightSumLocal: number, frameCount: number): void {
   }
 }
 
-/** Låtbyte m.m. (resetFluxState): bara nivån börjar om. */
-export function frysNivaNollstall(): void { _f.lightRawRms = 0; }
-
 /** Micen stoppas (stopMic): vakten börjar om. */
 export function frysNollstall(): void {
   _f.lightRawRms = 0;

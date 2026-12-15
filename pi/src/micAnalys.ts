@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { isDebugEnabled } from './debugLog.js';
-import { seedAnalyserGain, kopplaAutogain } from './autogain.js';
+import { kopplaAutogain } from './autogain.js';
 import { createAnalyser, type Frame, type Analyser } from './audio-analyser/index.js';
 import { Analyser as AnalyserClass } from './audio-analyser/index.js';   // uppvarmningens skrapinstans
 import { createSplitBuffers } from './audio-analyser/split.js';
@@ -215,16 +215,4 @@ export function analysPeriod(ringBuf: Float32Array, ringPos: number, frameCount:
       if (latestFrame) emitBands(latestFrame);
     }
   }
-}
-
-/** Låtbyte m.m. (resetFluxState): bandtakten, analysatorns AGC (seedad ur kalibreringen), senaste ramen och kostnadsmätningen börjar om. */
-export function analysNollstall(): void {
-  bandHopCounter = 0;
-  // Analysatorns AGC startas om — men SEEDAD från kalibreringen (se
-  // seedAnalyserGain) istället för 1×, så den är i rätt storleksordning direkt.
-  seedAnalyserGain('reset');
-
-  latestFrame = null;
-  analyserSamplesReceived = 0;
-  analyserMsEMA = 0; analyserMsMax = 0; analyserHopCount = 0; analyserOverBudgetCount = 0;
 }

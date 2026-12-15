@@ -21,8 +21,8 @@ export interface BandResult {
 let latestBands: BandResult = { bassRms: 0, midHiRms: 0, totalRms: 0, flux: 0, bassShare: 0.5 };
 
 // TAL SOM SKRIVS PER BANDRAM (skrapjakten 10-18): falt i ett objekt skrivs pa plats, en modulvariabel (let) med decimaltal far en
-// ny HeapNumber vid varje skrivning. lastFFTTimestamp = senaste bandramens tid (performance.now()).
-const _b = { lastFFTTimestamp: 0, debugPeakRaw: 0 };
+// ny HeapNumber vid varje skrivning.
+const _b = { debugPeakRaw: 0 };
 
 // Nivåraden var 690:e bandram, bara med felsökningen på (isDebugEnabled; flaggan DEBUG är borta 12-15)
 const DEBUG_INTERVAL = 690;
@@ -44,10 +44,6 @@ export function onFluxReady(cb: (() => void) | null): void {
 // ── Bandramarnas räknare (diagnostik: faktiska ramar/s från ALSA genom analysatorn) ──
 let _fftFrameCount = 0;
 export function getFFTFrameCount(): number { return _fftFrameCount; }
-/** Return timestamp (performance.now) of last FFT completion */
-export function getLastFFTTimestamp(): number {
-  return _b.lastFFTTimestamp;
-}
 
 // ── Nivå-hälsa (gain mot Sonos) ──
 // Mäter den LINJÄRA totalnivån (samma tal som input-baren visar): modellen "max använd input → gain → 100 %" gäller då exakt,
@@ -126,7 +122,6 @@ export function emitBands(frame: Frame): void {
     }
   }
 
-  _b.lastFFTTimestamp = performance.now();
   _fftFrameCount++;
 
   if (_onFluxReady) _onFluxReady();
@@ -136,7 +131,7 @@ export function getLatestBands(): BandResult {
   return latestBands;
 }
 
-/** Låtbyte m.m. (resetFluxState) och stopp: bandens nivåer till noll (basandelen står kvar). */
+/** Micen stoppas: bandens nivåer till noll (basandelen står kvar). */
 export function bandNollstall(): void {
   latestBands.bassRms = 0;
   latestBands.midHiRms = 0;
@@ -144,8 +139,7 @@ export function bandNollstall(): void {
   latestBands.flux = 0;
 }
 
-/** Micen startas eller stoppas: bandramarnas räknare och tid börjar om. */
+/** Micen startas eller stoppas: bandramarnas räknare börjar om. */
 export function bandRaknareNollstall(): void {
-  _b.lastFFTTimestamp = 0;
   _fftFrameCount = 0;
 }
