@@ -97,22 +97,22 @@ export function varmUppAnalysatorn(path: string, micAktiv: () => boolean, done: 
  * Risken vid mic-omstart (ljudklockan står still medan offset-filtret släpar) är
  * stängd med en diskontinuitetsvakt i Analyser.setAudioClockMs.
  */
-let AUDIO_CLOCK_ON = true;
+let ljudklockaPa = true;
 /**
  * Brytare i drift (från kalibreringens `audioClock`), så att AV och PÅ kan växlas INUTI samma låt utan omstart
  * och utan att röra BLE-länken. AV nollställer analysatorns ljudklocka, annars hade wallNow() fortsatt på en
  * stillastående audioClockMs.
  */
 export function setAudioClockEnabled(on: boolean): void {
-  if (on === AUDIO_CLOCK_ON) return;
-  AUDIO_CLOCK_ON = on;
+  if (on === ljudklockaPa) return;
+  ljudklockaPa = on;
   if (!on) analyser.clearAudioClock();
 }
-const analyserScratch = new Float32Array(ANALYSER_HOP);   // hoppet analysatorn får
+const hoppBuffert = new Float32Array(ANALYSER_HOP);   // hoppet analysatorn får
 
-let analyserSamplesReceived = 0;
-let latestFrame: Frame | null = null;
-export function getLatestFrame(): Frame | null { return latestFrame; }
+let vantandeSampel = 0;
+let senasteRam: Frame | null = null;
+export function getLatestFrame(): Frame | null { return senasteRam; }
 /** Klockans ihållande fasfel (andel av ett slag) - telemetri till UI:t. */
 export function getAnalyserBeatErr(): number { return analyser.clockOut.beatErr ?? 0; }
 /** Mjuk låtbytes-hint till tempo-sökningen (Sonos trackName ändrades). */
@@ -130,33 +130,33 @@ export function getAnalyserBoundSure(): boolean { return analyser.boundSure; }
 // INTE CPU-% (referens: DMX Zero 2W 1.03–1.26 ms/hop, spak = BIG_EVERY).
 // EMA + max över senaste ~1s (~375 hops) exponeras via getAnalyserCost().
 const ANALYSER_BUDGET_MS = 1000 / 375; // ≈2,667 ms per hopp
-let analyserMsEMA = 0;                 // α = 0,02 → tidskonstant ~50 hopp
-let analyserMsMax = 0;                 // sedan senaste getAnalyserCost()-läsning
+let kostnadEma = 0;                 // α = 0,02 → tidskonstant ~50 hopp
+let kostnadMax = 0;                 // sedan senaste getAnalyserCost()-läsning
 /** Antal bearbetade hopp sedan motorstart. Nollställs ALDRIG: den är ljudklockans tidsbas (tiden får inte hoppa bakåt). */
-export let analyserHopCount = 0;
+export let hoppAntal = 0;
 /** Senaste slagens råa kickAtMs - fylls per RAM, så att inget slag missas. */
 const KICK_RING = 64;
-const _kickRing = new Float64Array(KICK_RING);
-let _kickPos = 0, _kickLast = 0;
+const kickRing = new Float64Array(KICK_RING);
+let kickPlats = 0, kickSenast = 0;
 export function getRecentKicks(): number[] {
-  return Array.from(_kickRing).filter((v) => v > 0).sort((x, y) => x - y);
+  return Array.from(kickRing).filter((v) => v > 0).sort((x, y) => x - y);
 }
 
-let analyserOverBudgetCount = 0;       // hops > budget sedan senaste läsning
+let overBudgetAntal = 0;       // hops > budget sedan senaste läsning
 export function getAnalyserCost(): { msEMA: number; msMax: number; hops: number; overBudget: number; budgetMs: number; split: ReturnType<Analyser['getSplitStats']> } {
   // split: delad analysator (LOTUS_ANALYSER_SPLIT=worker): workerns eftersläpning, kostnad och tappade poster; null = odelad.
-  const out = { msEMA: analyserMsEMA, msMax: analyserMsMax, hops: analyserHopCount, overBudget: analyserOverBudgetCount, budgetMs: ANALYSER_BUDGET_MS, split: analyser.getSplitStats() };
-  analyserMsMax = 0;
-  analyserOverBudgetCount = 0;
+  const out = { msEMA: kostnadEma, msMax: kostnadMax, hops: hoppAntal, overBudget: overBudgetAntal, budgetMs: ANALYSER_BUDGET_MS, split: analyser.getSplitStats() };
+  kostnadMax = 0;
+  overBudgetAntal = 0;
   return out;
 }
 
 // Bandtakten: räknar hopp till nästa bandram.
-let bandHopCounter = 0;
+let bandHoppRaknare = 0;
 
 /** Micen stoppas (stopMic nollar ringen): sampel som väntar på ett helt hopp kastas, så att första hoppet efter en
  *  omöppning börjar på första nya sampel och inte på nollor ur den tömda ringen. */
-export function analysNollstall(): void { analyserSamplesReceived = 0; }
+export function analysNollstall(): void { vantandeSampel = 0; }
 
 /**
  * EN LJUDPERIOD HAR KOMMIT: dränera alla hela hopp ur micens ring (alsaMic.ts äger ringen; ringPos = nästa skrivplats,
@@ -165,38 +165,38 @@ export function analysNollstall(): void { analyserSamplesReceived = 0; }
 export function analysPeriod(ringBuf: Float32Array, ringPos: number, frameCount: number): void {
   const mask = RING_MASK;
   // Dränera alla hela hopp som samlats: 256 ramar per period ger oftast 2 hopp, jitter kan ge 1 eller 3. Läser bakåt från ringPos.
-  analyserSamplesReceived += frameCount;
-  while (analyserSamplesReceived >= ANALYSER_HOP) {
-    const off = analyserSamplesReceived;
+  vantandeSampel += frameCount;
+  while (vantandeSampel >= ANALYSER_HOP) {
+    const off = vantandeSampel;
     const start = (ringPos - off) & mask;
     // Kopiering med indexloop, inte set(ringBuf.subarray(...)): subarray skapade en ny vy per hopp (~100 B,
     // ~36 kB/s skräp). 128 float32 per hopp kostar ingenting; samma värden.
-    for (let i = 0; i < ANALYSER_HOP; i++) analyserScratch[i] = ringBuf[(start + i) & mask];
+    for (let i = 0; i < ANALYSER_HOP; i++) hoppBuffert[i] = ringBuf[(start + i) & mask];
     // Ljudklockan VARJE hopp, FÖRE process(): slagtiden stämplas då ur sampelräknaren, inte ur väggklockan vid
     // leverans (se Analyser.setAudioClockMs). Med setAudioClockEnabled(false) faller analysatorn tillbaka på Date.now().
-    if (AUDIO_CLOCK_ON) analyser.setAudioClockMs(analyserHopCount * HOP_MS);
+    if (ljudklockaPa) analyser.setAudioClockMs(hoppAntal * HOP_MS);
     // Analysatorns kostnad mäts bara med felsökningen på (PUT /api/debug/verbose) - ren diagnostik.
     const t0 = isDebugEnabled() ? performance.now() : 0;
-    latestFrame = analyser.process(analyserScratch);
+    senasteRam = analyser.process(hoppBuffert);
     // KICKRINGEN FYLLS HÄR, inte i motorn: ticken ser bara var ~7:e av analysatorns 375 ramar/s, och kickAtMs är
     // nollskild på ETT hopp per slag. Uppmätt: 2 slag fångade på 12 s vid 130 BPM (~26 verkliga). Här passerar alla.
-    if (latestFrame && latestFrame.kickAtMs > 0 && latestFrame.kickAtMs !== _kickLast) {
-      _kickLast = latestFrame.kickAtMs;
-      _kickRing[_kickPos] = _kickLast; _kickPos = (_kickPos + 1) % KICK_RING;
+    if (senasteRam && senasteRam.kickAtMs > 0 && senasteRam.kickAtMs !== kickSenast) {
+      kickSenast = senasteRam.kickAtMs;
+      kickRing[kickPlats] = kickSenast; kickPlats = (kickPlats + 1) % KICK_RING;
     }
     if (t0 > 0) {
       const dt = performance.now() - t0;
       // EMA (α = 0,02, ~50 hopp) + max sedan senaste läsning
-      analyserMsEMA = analyserMsEMA === 0 ? dt : analyserMsEMA + 0.02 * (dt - analyserMsEMA);
-      if (dt > analyserMsMax) analyserMsMax = dt;
-      if (dt > ANALYSER_BUDGET_MS) analyserOverBudgetCount++;
+      kostnadEma = kostnadEma === 0 ? dt : kostnadEma + 0.02 * (dt - kostnadEma);
+      if (dt > kostnadMax) kostnadMax = dt;
+      if (dt > ANALYSER_BUDGET_MS) overBudgetAntal++;
     }
-    analyserHopCount++;   // antal process()-anrop
-    analyserSamplesReceived -= ANALYSER_HOP;
+    hoppAntal++;   // antal process()-anrop
+    vantandeSampel -= ANALYSER_HOP;
     // Bandram till motorn var BAND_EVERY_HOPS:e hopp.
-    if (++bandHopCounter >= BAND_EVERY_HOPS) {
-      bandHopCounter = 0;
-      if (latestFrame) emitBands(latestFrame);
+    if (++bandHoppRaknare >= BAND_EVERY_HOPS) {
+      bandHoppRaknare = 0;
+      if (senasteRam) emitBands(senasteRam);
     }
   }
 }

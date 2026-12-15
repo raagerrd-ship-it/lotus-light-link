@@ -27,7 +27,7 @@ export const FRAME_MS = (ANALYSER_HOP * BAND_EVERY_HOPS / SAMPLE_RATE) * 1000;
  * Räknas ur ANTALET BEARBETADE HOPP, inte ur väggklockan: samma tidslinje gäller
  * då vid inspelning och vid uppspelning, och den driver aldrig mot ljudet.
  *
- * FALLGROP: `analyserSamplesReceived` ser ut som en sampelräknare men är en
+ * FALLGROP: `vantandeSampel` ser ut som en sampelräknare men är en
  * BUFFERTNIVÅ - den räknas upp och dras sedan ner för varje uttaget hopp, så den
  * pendlar mellan 0 och 127. Används den som klocka står tiden still.
  */

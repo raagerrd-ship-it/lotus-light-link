@@ -18,7 +18,7 @@ import { dlog, isDebugEnabled } from "./debugLog.js";
 import { i2sVaktPeriod, i2sVaktNollstall } from './i2sVakt.js';
 import { frysPeriod, frysNollstall } from './frysVakt.js';
 import { bandTopp, bandNollstall, bandRaknareNollstall } from './micBand.js';
-import { analysPeriod, analysNollstall, analyserHopCount, varmUppAnalysatorn } from './micAnalys.js';
+import { analysPeriod, analysNollstall, hoppAntal, varmUppAnalysatorn } from './micAnalys.js';
 import { SAMPLE_RATE, RING_SIZE, RING_MASK, ANALYSER_HOP, BAND_EVERY_HOPS } from './micTakt.js';
 import type { Recorder } from './recorder/recorder.js';
 import { noteOverrun, noteNativeCall, SLOW_NATIVE_MS } from './runtimeHealth.js';
@@ -55,17 +55,17 @@ try {
 let capture: InstanceType<AlsaKlass> | null = null;
 // LÄGSTA LATENS: hw:0,0 = rå hårdvara utan ALSA:s omvandlingslager. Kräver exakt det format ljudkortet ger (INMP441
 // via google-voicehat-soundcard = S32_LE 48 kHz stereo, det som startMic ställer in). plughw ger 1-2 ms extra.
-let currentDevice = process.env.ALSA_DEVICE ?? 'hw:0,0';
+let enhet = process.env.ALSA_DEVICE ?? 'hw:0,0';
 // INMP441 ger bara S32_LE (S16-grenen och valet ALSA_FORMAT togs bort 2026-12-15: Pi:n körde aldrig något annat).
 const FORMAT = 'S32_LE';
 
 export function getAlsaDevice(): string {
-  return currentDevice;
+  return enhet;
 }
 
 export function setAlsaDevice(device: string): void {
-  if (device === currentDevice && capture) return;
-  currentDevice = device;
+  if (device === enhet && capture) return;
+  enhet = device;
   if (capture) {
     stopMic();
     startMic();
@@ -78,18 +78,18 @@ export function isMicActive(): boolean {
 }
 
 // ── FÖRSTA LJUDET ───────────────────────────────────────────────────────────────────────────────────
-type MicReadyWaiter = {
+type Vantare = {
   resolve: () => void;
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
 };
 
-let micStartError: string | null = null;
-let micReadyWaiters: MicReadyWaiter[] = [];
+let startFelText: string | null = null;
+let vantare: Vantare[] = [];
 
-function clearMicReadyWaiters(): MicReadyWaiter[] {
-  const waiters = micReadyWaiters;
-  micReadyWaiters = [];
+function tomVantare(): Vantare[] {
+  const waiters = vantare;
+  vantare = [];
   // Väntarnas timrar rensas, så att ingen tidsgräns löser ut mot en redan ersatt lista vid snabba start/stopp.
   for (const w of waiters) {
     try { clearTimeout(w.timer); } catch {}
@@ -97,35 +97,35 @@ function clearMicReadyWaiters(): MicReadyWaiter[] {
   return waiters;
 }
 
-function resolveMicReadyWaiters(): void {
-  for (const waiter of clearMicReadyWaiters()) {
+function losVantare(): void {
+  for (const waiter of tomVantare()) {
     waiter.resolve();
   }
 }
 
-function rejectMicReadyWaiters(message: string): void {
-  micStartError = message;
+function avvisaVantare(message: string): void {
+  startFelText = message;
   const error = new Error(message);
-  for (const waiter of clearMicReadyWaiters()) {
+  for (const waiter of tomVantare()) {
     waiter.reject(error);
   }
 }
 
 /** Löses när första ljudperioden kommer; avvisas vid fel i infångningen eller när tiden går ut. */
 export function waitForFirstAudio(timeoutMs = 2500): Promise<void> {
-  if (_audioCbCount > 0) return Promise.resolve();
-  if (micStartError) return Promise.reject(new Error(micStartError));
+  if (periodAntal > 0) return Promise.resolve();
+  if (startFelText) return Promise.reject(new Error(startFelText));
 
   return new Promise<void>((resolve, reject) => {
-    const waiter: MicReadyWaiter = {
+    const waiter: Vantare = {
       resolve,
       reject,
       timer: setTimeout(() => {
-        micReadyWaiters = micReadyWaiters.filter((entry) => entry !== waiter);
-        reject(new Error(`[ALSA] No audio callback within ${timeoutMs}ms (backend=${micBackend}, device=${currentDevice}, format=${FORMAT})`));
+        vantare = vantare.filter((entry) => entry !== waiter);
+        reject(new Error(`[ALSA] No audio callback within ${timeoutMs}ms (backend=${micBackend}, device=${enhet}, format=${FORMAT})`));
       }, timeoutMs),
     };
-    micReadyWaiters.push(waiter);
+    vantare.push(waiter);
   });
 }
 
@@ -138,37 +138,37 @@ let ringPos = 0;
 // modulvariabel är taggad, så loopens `hs` i onAudioData boxades - TurboFan allokerade ett HeapNumber per
 // sampel (256 x 16 B per ljudperiod = ~750 kB/s skräp, hälften av huvudtrådens allt). En typad array ger en ren
 // float64 in och ut; värdet är exakt detsamma.
-const hsState = new Float64Array(1);
+const hylla = new Float64Array(1);
 // Hi-shelven räknas inne i sampelloopen (onAudioData), inte i en funktion: ett anrop per sampel är mätbart på Pi Zero 2 W.
-const hsGain = Math.pow(10, 9 / 20);  // +9 dB hi-shelf för INMP441 på ~1 m avstånd
+const HS_GAIN = Math.pow(10, 9 / 20);  // +9 dB hi-shelf för INMP441 på ~1 m avstånd
 const HS_ALPHA = 0.15;
-// ring = hs + (rawPre - hs) * hsGain, med hs redan uppdaterad → återanvänd deltat:
-// (rawPre - hs_new) = (1 - HS_ALPHA) * d, alltså ring = hs_new + d * HS_D_COEFF.
-const HS_D_COEFF = (1 - HS_ALPHA) * hsGain;
+// ring = hs + (vanster - hs) * HS_GAIN, med hs redan uppdaterad → återanvänd deltat:
+// (vanster - hs_new) = (1 - HS_ALPHA) * d, alltså ring = hs_new + d * HS_D_COEFF.
+const HS_D_COEFF = (1 - HS_ALPHA) * HS_GAIN;
 
 // TAL SOM SKRIVS PER LJUDPERIOD (skräpjakten 10-18): en modulvariabel (let) som får ett decimaltal får en ny HeapNumber
 // vid varje skrivning i V8; fält i ett objekt skrivs på plats. audioCbBytes passerar dessutom Smi-gränsen 2^31 efter ~1,5 h ljud.
-const _mn = { lastAudioCbAt: 0, audioCbBytes: 0 };
+const periodTal = { senastVid: 0, byte: 0 };
 
-let _audioCbCount = 0;
-let _audioCbFirstAt = 0;
+let periodAntal = 0;
+let forstaPeriodVid = 0;
 export function getAudioCbStats() {
-  return { count: _audioCbCount, bytes: _mn.audioCbBytes, firstAt: _audioCbFirstAt };
+  return { count: periodAntal, bytes: periodTal.byte, firstAt: forstaPeriodVid };
 }
 
 /** onAudioData:s återanvända periodbuffert (se SKRÄPJAKTEN i funktionen). */
-let _cbBytes = new Uint8Array(4096), _cbI32 = new Int32Array(_cbBytes.buffer);
-let _overrunLogAt = 0;
+let periodByte = new Uint8Array(4096), periodSampel = new Int32Array(periodByte.buffer);
+let overrunLoggVid = 0;
 
 // ── INSPELAREN (recorder/recorder.ts) ───────────────────────────────────────────────────────────────
 // Förbuffert, råfångst och fångstlogik bor i en egen modul BREDVID analysatorn (samma fil i pi-dmx).
 // Härifrån lämnas bara råsamplen (vänster kanal, före gain och hi-shelv) per ljudperiod.
-let _recorder: Recorder | null = null;
-let _recScratch = new Float32Array(1024);
+let inspelare: Recorder | null = null;
+let inspelarBlock = new Float32Array(1024);
 /** Koppla inspelaren till micen (null kopplar ur). */
-export function attachRecorder(r: Recorder | null): void { _recorder = r; }
+export function attachRecorder(r: Recorder | null): void { inspelare = r; }
 /** Den kopplade inspelaren (råfångstens vägar i servern anropar den direkt). */
-export function getRecorder(): Recorder | null { return _recorder; }
+export function getRecorder(): Recorder | null { return inspelare; }
 
 // ── DELARNA ─────────────────────────────────────────────────────────────────────────────────────────
 // FRYSVAKTEN ligger i frysVakt.ts; sampelloopens summa lämnas dit per ljudperiod (frysPeriod).
@@ -191,17 +191,17 @@ export function warmUpAnalyserInBackground(path: string, done: (r: { hops: numbe
 // ── START ───────────────────────────────────────────────────────────────────────────────────────────
 function startFel(message: string): void {
   console.error(message);
-  rejectMicReadyWaiters(message);
+  avvisaVantare(message);
 }
 
 export function startMic(): void {
   if (capture) return;
 
-  _captureOpenedAt = performance.now();   // stallvaktens utgångspunkt tills första ljudet kommit
-  micStartError = null;
-  _audioCbCount = 0;
-  _mn.audioCbBytes = 0;
-  _audioCbFirstAt = 0;
+  oppnadVid = performance.now();   // stallvaktens utgångspunkt tills första ljudet kommit
+  startFelText = null;
+  periodAntal = 0;
+  periodTal.byte = 0;
+  forstaPeriodVid = 0;
   bandRaknareNollstall();
 
   if (!AlsaCapture) {
@@ -219,7 +219,7 @@ export function startMic(): void {
     channels: 2,
     rate: SAMPLE_RATE,
     format: FORMAT,
-    device: currentDevice,
+    device: enhet,
     periodSize: 256,
   });
 
@@ -227,8 +227,8 @@ export function startMic(): void {
   capture.on('overrun', () => {
     noteOverrun();
     // Loggraden kommer högst var 10:e s - räknaren i /api/status.runtime är sanningen.
-    if (_overrunLogAt + 10000 < Date.now()) {
-      _overrunLogAt = Date.now();
+    if (overrunLoggVid + 10000 < Date.now()) {
+      overrunLoggVid = Date.now();
       console.warn('[ALSA] Buffer overrun detected');
     }
   });
@@ -238,84 +238,84 @@ export function startMic(): void {
     startFel(`[ALSA] capture error: ${msg}`);
   });
   capture.on('close', () => {
-    if (_audioCbCount === 0) startFel('[ALSA] capture closed before first audio callback');
+    if (periodAntal === 0) startFel('[ALSA] capture closed before first audio callback');
   });
-  dlog(`[ALSA] Mic started via native ALSA (${SAMPLE_RATE}Hz, ${FORMAT}, left-channel select, period=256, band-hop=${BAND_EVERY_HOPS}×${ANALYSER_HOP}, device: ${currentDevice})`);
+  dlog(`[ALSA] Mic started via native ALSA (${SAMPLE_RATE}Hz, ${FORMAT}, left-channel select, period=256, band-hop=${BAND_EVERY_HOPS}×${ANALYSER_HOP}, device: ${enhet})`);
 }
 
 // ── LJUDPERIODEN ────────────────────────────────────────────────────────────────────────────────────
 function onAudioData(buf: Buffer): void {
-  const _cbT0 = performance.now();
-  _mn.lastAudioCbAt = _cbT0;
-  _audioCbCount++;
-  _mn.audioCbBytes += buf.byteLength;
-  if (_audioCbFirstAt === 0) {
-    _audioCbFirstAt = performance.now();
-    dlog(`[ALSA] FIRST audio callback fired at t=${_audioCbFirstAt.toFixed(1)}ms, ${buf.byteLength} bytes`);
-    resolveMicReadyWaiters();
+  const t0 = performance.now();
+  periodTal.senastVid = t0;
+  periodAntal++;
+  periodTal.byte += buf.byteLength;
+  if (forstaPeriodVid === 0) {
+    forstaPeriodVid = performance.now();
+    dlog(`[ALSA] FIRST audio callback fired at t=${forstaPeriodVid.toFixed(1)}ms, ${buf.byteLength} bytes`);
+    losVantare();
   }
-  if (isDebugEnabled() && _audioCbCount % 1000 === 0) {
-    dlog(`[ALSA] audio cb count=${_audioCbCount}, totalBytes=${_mn.audioCbBytes}, analyserHops=${analyserHopCount}`);
+  if (isDebugEnabled() && periodAntal % 1000 === 0) {
+    dlog(`[ALSA] audio cb count=${periodAntal}, totalBytes=${periodTal.byte}, analyserHops=${hoppAntal}`);
   }
   // Stereo, vartannat sampel: bara vänster kanal används. INMP441 har ett mic-element; höger är tyst (exakt 0)
   // och läses av skräpkanalvakten. Hi-shelven (en pol) räknas i loopen, utan funktionsanrop per sampel.
   // RINGEN ÄR UTAN GAIN (2026-08-24): analysatorns väg skalas ENBART av analysatorns AGC, ljusets nivå av micGain
   // (micBand.ts). En delad gain på råsamplen fick analysatorn att klippa (nivån låst på 100 %).
   
-  const hsAlpha = HS_ALPHA;
-  let hs = hsState[0];
+  const alfa = HS_ALPHA;
+  let hs = hylla[0];
 
   let pos = ringPos;
   const ring = ringBuf;
   const mask = RING_MASK;
   // Periodens topp före gain (felsökningens nivårad).
-  let prePeak = 0;
+  let periodTopp = 0;
   // Vänsterkanalens kvadratsumma (frysvakten).
-  let lightSumLocal = 0;
+  let kvadratsumma = 0;
   // SKRÄPKANALEN (12-13): höger I2S-kanal är oanvänd och exakt 0 när styrenheten är frisk.
-  let junkSum = 0;
+  let skrapsumma = 0;
   const frameCount = buf.byteLength >> 3;   // S32 stereo: åtta byte per ram
   // INSPELAREN (egen modul): råsamplen samlas i ett block och lämnas efter loopen - ingen kostnad utan inspelare.
-  const rec = _recorder;
-  if (rec && _recScratch.length < frameCount) _recScratch = new Float32Array(frameCount);
-  const recBuf = _recScratch;
+  const rec = inspelare;
+  if (rec && inspelarBlock.length < frameCount) inspelarBlock = new Float32Array(frameCount);
+  const recBuf = inspelarBlock;
 
   // SKRÄPJAKTEN 2026-10-17: en ny Int32Array/Int16Array-vy per ljudperiod (~190/s) var micvägens skräp (39 kB/s). Bytena kopieras i
   // stället till en återanvänd buffert med fasta vyer (2 kB memcpy per period); samma tal läses.
-  if (_cbBytes.length < buf.byteLength) { _cbBytes = new Uint8Array(buf.byteLength); _cbI32 = new Int32Array(_cbBytes.buffer); }
-  _cbBytes.set(buf);
-  const samples = _cbI32;
+  if (periodByte.length < buf.byteLength) { periodByte = new Uint8Array(buf.byteLength); periodSampel = new Int32Array(periodByte.buffer); }
+  periodByte.set(buf);
+  const samples = periodSampel;
   const inv = 1 / 2147483648;
   for (let i = 0; i < frameCount; i++) {
-    const rawPre = samples[i << 1] * inv;
-    const rj = samples[(i << 1) + 1] * inv; junkSum += rj * rj;
-    lightSumLocal += rawPre * rawPre;
-    if (rec) recBuf[i] = rawPre;
+    const vanster = samples[i << 1] * inv;
+    const rj = samples[(i << 1) + 1] * inv; skrapsumma += rj * rj;
+    kvadratsumma += vanster * vanster;
+    if (rec) recBuf[i] = vanster;
 
-    const absPre = rawPre < 0 ? -rawPre : rawPre;
-    if (absPre > prePeak) prePeak = absPre;
-    const d = rawPre - hs;
-    hs += hsAlpha * d;
+    const vansterAbs = vanster < 0 ? -vanster : vanster;
+    if (vansterAbs > periodTopp) periodTopp = vansterAbs;
+    const d = vanster - hs;
+    hs += alfa * d;
     ring[pos] = hs + d * HS_D_COEFF;
     pos = (pos + 1) & mask;
   }
 
-  hsState[0] = hs;
+  hylla[0] = hs;
   if (rec && frameCount > 0) rec.push(recBuf, frameCount);
   ringPos = pos;
-  bandTopp(prePeak);   // nivåradens peak (micBand.ts)
+  bandTopp(periodTopp);   // nivåradens peak (micBand.ts)
 
-  frysPeriod(lightSumLocal, frameCount);   // frysdetektorerna (frysVakt.ts)
+  frysPeriod(kvadratsumma, frameCount);   // frysdetektorerna (frysVakt.ts)
 
-  i2sVaktPeriod(junkSum, frameCount);   // skräpkanal-detektorn (i2sVakt.ts)
+  i2sVaktPeriod(skrapsumma, frameCount);   // skräpkanal-detektorn (i2sVakt.ts)
 
   analysPeriod(ringBuf, ringPos, frameCount);   // analysatorns hopp och bandramarna (micAnalys.ts)
 
   // Ljudperioden (sampelloopen, analysatorns hopp och motorns tick) är det enda som kör på händelseloopen i micvägen.
   // Tar den lång tid är det den som fryser ticken: noteNativeCall loggar den med sammanhang. Mätningen görs bara med
-  // felsökningen på, och strängen byggs bara när den loggas (>= SLOW_NATIVE_MS). _cbT0 behövs alltid (stallvakten).
-  if (isDebugEnabled()) { const _cbMs = performance.now() - _cbT0;
-  noteNativeCall('alsa-audio-cb', _cbMs, _cbMs >= SLOW_NATIVE_MS ? `bytes=${buf.byteLength} hops=${analyserHopCount}` : undefined); }
+  // felsökningen på, och strängen byggs bara när den loggas (>= SLOW_NATIVE_MS). t0 behövs alltid (stallvakten).
+  if (isDebugEnabled()) { const ms = performance.now() - t0;
+  noteNativeCall('alsa-audio-cb', ms, ms >= SLOW_NATIVE_MS ? `bytes=${buf.byteLength} hops=${hoppAntal}` : undefined); }
 }
 
 // ── VAKTEN ──────────────────────────────────────────────────────────────────────────────────────────
@@ -328,31 +328,31 @@ const MIC_STALL_MS = 1500;
 // som öppnats men aldrig levererat räknas som stannad efter 3 s, så att vakten fortsätter försöka.
 const REOPEN_DELAY_MS = 120;
 const FIRST_AUDIO_GRACE_MS = 3000;
-let _reopenPending = false;
-let _captureOpenedAt = 0;
+let omoppningPaVag = false;
+let oppnadVid = 0;
 
 /** Sant om infångningen är öppen men inte har levererat ljud på MIC_STALL_MS. */
 export function isMicStalled(): boolean {
-  if (_reopenPending) return false;            // en ny öppning är på väg - vänta ut den
+  if (omoppningPaVag) return false;            // en ny öppning är på väg - vänta ut den
   if (!capture) return false;
-  if (_mn.lastAudioCbAt === 0) {
+  if (periodTal.senastVid === 0) {
     // Aldrig levererat sedan öppningen: stannad efter FIRST_AUDIO_GRACE_MS.
-    return _captureOpenedAt > 0 && performance.now() - _captureOpenedAt >= FIRST_AUDIO_GRACE_MS;
+    return oppnadVid > 0 && performance.now() - oppnadVid >= FIRST_AUDIO_GRACE_MS;
   }
-  return performance.now() - _mn.lastAudioCbAt >= MIC_STALL_MS;
+  return performance.now() - periodTal.senastVid >= MIC_STALL_MS;
 }
 
 /** Stäng och öppna om infångningen utan att starta om processen. */
 export function restartCapture(reason: string): boolean {
-  if (_reopenPending) return true;             // redan på väg
+  if (omoppningPaVag) return true;             // redan på väg
   if (!capture) return false;                  // inget att öppna om
-  const ageMs = _mn.lastAudioCbAt === 0 ? -1 : Math.round(performance.now() - _mn.lastAudioCbAt);
+  const ageMs = periodTal.senastVid === 0 ? -1 : Math.round(performance.now() - periodTal.senastVid);
   console.warn(`[ALSA] restartCapture (${reason}): senaste audio-cb ${ageMs}ms sedan — re-initierar capturen`);
   try { stopMic(); } catch (e: any) { console.warn(`[ALSA] stopMic under restart: ${e?.message ?? e}`); }
-  _mn.lastAudioCbAt = 0;
-  _reopenPending = true;
+  periodTal.senastVid = 0;
+  omoppningPaVag = true;
   setTimeout(() => {
-    _reopenPending = false;
+    omoppningPaVag = false;
     try {
       startMic();
     } catch (e: any) {
@@ -371,26 +371,26 @@ export function restartCapture(reason: string): boolean {
 export function stopMic(): void {
   if (!capture) return;
 
-  if (_audioCbCount === 0) {
-    rejectMicReadyWaiters('[ALSA] Microphone stopped before first audio callback');
+  if (periodAntal === 0) {
+    avvisaVantare('[ALSA] Microphone stopped before first audio callback');
   } else {
-    resolveMicReadyWaiters();
+    losVantare();
   }
 
   capture.close();
   capture = null;
-  hsState[0] = 0;
+  hylla[0] = 0;
   ringPos = 0;
   ringBuf.fill(0);
   analysNollstall();
   bandNollstall();
   frysNollstall();
   i2sVaktNollstall();
-  _audioCbCount = 0;
-  _mn.audioCbBytes = 0;
-  _audioCbFirstAt = 0;
+  periodAntal = 0;
+  periodTal.byte = 0;
+  forstaPeriodVid = 0;
   bandRaknareNollstall();
-  micStartError = null;
-  _captureOpenedAt = 0;
+  startFelText = null;
+  oppnadVid = 0;
   dlog('[ALSA] Microphone stopped');
 }
