@@ -5,7 +5,7 @@
 #        PIDATA = katalog med kopia av Pi:ns DATA_DIR-json (lases via sftp, skrivs aldrig), RUNS = utkatalog, PLAYLIST = spellista
 #   Windows: register.mjs satter 1 ms timerupplosning via koffi (npm i koffi i en katalog ovanfor) - utan den tickar motorn
 #   i 15,6 ms-steg. Profil: node profTop.mjs <RUNS>/<namn>/alloc.heapprofile <PROF_SECS>; GC: gcParse.mjs (dmx tools/mem).
-#   Deterministisk motsvarighet (virtuell klocka, bevis for oforandrat ljus): engineReplay.mjs.
+#   Deterministisk motsvarighet (virtuell klocka, bevis for oforandrat ljus): pi/tools/arena/detRun.mjs.
 set -u
 H=$(cd "$(dirname "$0")" && pwd)
 S=$(dirname "$H")
