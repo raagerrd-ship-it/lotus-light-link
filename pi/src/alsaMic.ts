@@ -620,7 +620,7 @@ export function isMicActive(): boolean {
 // ── Nivå-hälsa (gain mot Sonos) ──
 // Mäter den LJUS-DRIVANDE signalen: bandenergin som motorn normaliserar (max av
 // bass/midHi), inte hela ljudet. Då gäller modellen "max använd input → gain →
-// 100 %" exakt, och baren visar när topparna slår i taket (energyNorm > 1 → 1).
+// 100 %" exakt, och baren visar när topparna slår i taket.
 let healthBandPeakWin = 0;
 let healthClipFrames = 0;
 let healthFrames = 0;

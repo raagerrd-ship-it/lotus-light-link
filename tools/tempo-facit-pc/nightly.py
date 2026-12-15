@@ -87,7 +87,7 @@ def pi_health():
     out['sync'] = lv.get('sync') if isinstance(lv, dict) else None
     out['section'] = lv.get('section') if isinstance(lv, dict) else None
     out['beat'] = lv.get('beat') if isinstance(lv, dict) else None
-    out['calibration'] = {k: cal.get(k) for k in ('beatLeadMs', 'onsetRiseMs', 'chainLatencyMs', 'beatTempoSmoothS', 'beatOctaveRule', 'useMetaTempo', 'useRecording', 'beatBpmGain', 'beatBpmKeep', 'anchorOffsetDb', 'windowDb')} if isinstance(cal, dict) and not cal.get('error') else cal
+    out['calibration'] = {k: cal.get(k) for k in ('beatLeadMs', 'onsetRiseMs', 'chainLatencyMs', 'useMetaTempo')} if isinstance(cal, dict) and not cal.get('error') else cal
     gaps = get('/api/ble/gaps'); out['bleGaps'] = gaps if isinstance(gaps, dict) else None
     return out
 
