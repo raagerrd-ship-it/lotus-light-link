@@ -12,6 +12,7 @@
  */
 import type { HeartbeatBlock } from './motor.js';
 import type { LotusInfo } from './input.js';
+import type { TvCalibration } from '../installningar.js';
 import type { DirigentVal } from './dirigent.js';
 import type { LotusLjus } from './effekt.js';
 import { glid } from './effektram.js';   // glidningen per tick (samma fil som DMX, ritningen steg 14)
@@ -164,7 +165,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
 
   /** TV-LÄGETS NIVÅ (steg 1 i TV-läget): eget dB-fönster mot ett auto-ankare på bandens nivå. Flyttad ordagrant ur steg() 12-15. */
   private tvNiva(info: LotusInfo): number {
-    const cal = info.cal, P = this.periodMs;
+    const cal = info.cal as TvCalibration, P = this.periodMs;
     let shape: number;
     // TV-LÄGET: eget dB-fönster mot ett auto-ankare (TV_CAL_DEFAULTS: offset 12, fönster 10), på bandens nivå (FREKVENSVIKTAD:
     // bredbandssignalen är i praktiken en basmätare - mid/diskant bär ~3× mer).
@@ -217,7 +218,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
 
   /** UTJÄMNING (steg 3) OCH ATTACK/SLÄPP (steg 4) på formen. Flyttade ordagrant ur steg() 12-15. Ut: formen 0..1 (även shapeUt). */
   private mjuka(shape: number, info: LotusInfo): number {
-    const cal = info.cal, P = this.periodMs;
+    const cal = info.cal as TvCalibration, P = this.periodMs;
     // ── 3. UTJÄMNING (formen uppdateras ~15 Hz medan motorn renderar ~57-75 Hz: stora hopp fördelas över flera ticks) ──
     const shapeUpMs = cal.shapeSmoothUpMs ?? 300;
     const shapeDownMs = cal.shapeSmoothDownMs ?? 120;

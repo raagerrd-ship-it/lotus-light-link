@@ -14,52 +14,19 @@ import { useLiveFeed } from "@/lib/liveFeed";
 
 // EN global inställnings-uppsättning — profiler/presets borttagna 2026-08-25.
 type Cal = {
-  attack: number; softness: number;
   utGolv: number; utTak: number;
   colorSpectralTilt: number;
   tickEnergyFloor: number; flickerDeadband: number;
   beatLeadMs: number;
-  windowDb: number; lightBassWeight: number;
-  anchorOffsetDb: number;
 };
 
 const DEFAULT_CAL: Cal = {
-  attack: 100, softness: 43,
-  utGolv: 0, utTak: 100,
+  utGolv: 30, utTak: 100,
   colorSpectralTilt: 0.25,
 
   tickEnergyFloor: 0.025, flickerDeadband: 0,
-  beatLeadMs: 132,
-  // windowDb är LÅST på 10 — inget reglage (ett svep hade förstört tuningen).
-  windowDb: 10, lightBassWeight: 0.25,
-  anchorOffsetDb: 4.5,
+  beatLeadMs: 96,
 };
-
-
-
-
-/** Shared exponential mapping 0-100 → alpha 0.005-1.0 (lägre värde = mjukare) */
-function curveToAlpha(v: number) {
-  const t = v / 100;
-  const alpha = 1.0 - 0.995 * Math.pow(t, 0.7);
-  return Math.max(0.005, Math.round(alpha * 1000) / 1000);
-}
-/** Release: 0 = rått fall (alpha 1.0), 100 = mycket mjukt (alpha ~0.005) */
-function softnessToAlpha(s: number) { return curveToAlpha(s); }
-/** Attack: 0 = mjuk rise (alpha ~0.005), 100 = omedelbar (alpha 1.0) — INVERS av Release */
-function attackToAlpha(a: number) { return curveToAlpha(100 - a); }
-/** Reverse-mappa alpha → 0-100 UI-värde (för Release) */
-function alphaToCurve(alpha: number) {
-  const t = Math.pow(Math.max(0, (1 - alpha) / 0.995), 1 / 0.7);
-  return Math.round(Math.min(100, Math.max(0, t * 100)));
-}
-/** Reverse-mappa alpha → 0-100 UI-värde (för Attack — invers) */
-function alphaToAttack(alpha: number) {
-  return 100 - alphaToCurve(alpha);
-}
-
-
-
 
 /* ── Settings View ── */
 /* ── Profile Settings View (calibration per preset) ── */
@@ -461,17 +428,12 @@ export default function PiMobile() {
     setSaveError(null);
     try {
       const calPayload = {
-        attackAlpha: attackToAlpha(cal.attack),
-        releaseAlpha: softnessToAlpha(cal.softness),
         utGolv: cal.utGolv,
         utTak: cal.utTak,
         colorSpectralTilt: cal.colorSpectralTilt,
         tickEnergyFloor: cal.tickEnergyFloor,
         flickerDeadband: cal.flickerDeadband,
         beatLeadMs: cal.beatLeadMs,
-        windowDb: cal.windowDb,
-        lightBassWeight: cal.lightBassWeight,
-        anchorOffsetDb: cal.anchorOffsetDb,
       };
       const results = await Promise.allSettled([
         putJson('/api/calibration', calPayload),
@@ -522,19 +484,14 @@ export default function PiMobile() {
       ]);
 
       // Mappa lagrad kalibrering tillbaka till UI:ts Cal-form
-      // (attackAlpha → attack, releaseAlpha → softness, defaults för saknade fält).
+      // (defaults för saknade fält).
       const mapStoredToCal = (c: any): Cal => ({
-        attack: c?.attackAlpha != null ? alphaToAttack(c.attackAlpha) : DEFAULT_CAL.attack,
-        softness: c?.releaseAlpha != null ? alphaToCurve(c.releaseAlpha) : DEFAULT_CAL.softness,
         utGolv: c?.utGolv ?? DEFAULT_CAL.utGolv,
         utTak: c?.utTak ?? DEFAULT_CAL.utTak,
         colorSpectralTilt: c?.colorSpectralTilt ?? DEFAULT_CAL.colorSpectralTilt,
         tickEnergyFloor: c?.tickEnergyFloor ?? DEFAULT_CAL.tickEnergyFloor,
         flickerDeadband: c?.flickerDeadband ?? DEFAULT_CAL.flickerDeadband,
         beatLeadMs: c?.beatLeadMs ?? DEFAULT_CAL.beatLeadMs,
-        windowDb: c?.windowDb ?? DEFAULT_CAL.windowDb,
-        lightBassWeight: c?.lightBassWeight ?? DEFAULT_CAL.lightBassWeight,
-        anchorOffsetDb: c?.anchorOffsetDb ?? DEFAULT_CAL.anchorOffsetDb,
       });
 
       if (calRes && typeof calRes === 'object') setCal(mapStoredToCal(calRes));
@@ -679,14 +636,6 @@ export default function PiMobile() {
               <Panel title="Ljus" icon={<Sliders size={12} />} className="space-y-5">
                 <BeatMonitor />
 
-                <Slider
-                  label="Ljusstyrka"
-                  value={12 - cal.anchorOffsetDb}
-                  display={`${(12 - cal.anchorOffsetDb).toFixed(1)}`}
-                  min={0} max={10} step={0.5}
-                  onChange={(v) => setCal({ ...cal, anchorOffsetDb: Math.round((12 - v) * 10) / 10 })}
-                  hint="Flyttar dB-ankaret: högre värde = ljusare överallt."
-                />
                 <Slider
                   label="Golv (lägsta ljus)"
                   value={cal.utGolv}

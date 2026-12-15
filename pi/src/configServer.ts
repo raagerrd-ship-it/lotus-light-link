@@ -15,7 +15,7 @@ import {
 import { FRAME_MS } from './alsaMic.js';
 import type { PiLightEngine } from './piEngine.js';
 import { loadTvCalibration, TV_CAL_DEFAULTS } from './piEngine.js';
-import { kandaNycklar } from './installningar.js';
+import { kandaNycklar, TV_KEYS } from './installningar.js';
 import { getRuntimeHealth, getBleDownForMs } from './runtimeHealth.js';
 import { getPerf } from './perfStats.js';
 
@@ -954,7 +954,7 @@ export function startConfigServer(port = 3050): void {
     res.json({ active: attachedEngine?.isTvMode() ?? false, calibration: loadTvCalibration(), defaults: TV_CAL_DEFAULTS });
   });
   app.put('/api/tv-calibration', (req, res) => {
-    const merged = { ...loadTvCalibration(), ...kandaNycklar(req.body) };
+    const merged = { ...loadTvCalibration(), ...kandaNycklar(req.body, TV_KEYS) };
     setItem('tv-calibration', JSON.stringify(merged));
     attachedEngine?.reloadTvCalibration();
     res.json({ ok: true, active: attachedEngine?.isTvMode() ?? false, calibration: merged });
@@ -1406,7 +1406,6 @@ export function startConfigServer(port = 3050): void {
       ble: bleStats,
       calibration: {
         dimmingGamma: getDimmingGamma(),
-        releaseAlpha: cal.releaseAlpha,
       },
       micGain: {
         effective: mic ? mic.getEffectiveGain() : null,

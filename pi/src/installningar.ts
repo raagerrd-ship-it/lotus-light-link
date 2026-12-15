@@ -48,16 +48,8 @@ export function computeTickConstants(cal: LightCalibration): TickConstants {
 export interface LightCalibration {
   gammaR: number; gammaG: number; gammaB: number;
   offsetR: number; offsetG: number; offsetB: number;
-  /** HEARTBEAT: snabb attack (snäpper på rise). 1.0 = full snap. */
-  attackAlpha: number;
-  /** HEARTBEAT: mjuk release (softness-slidern). */
-  releaseAlpha: number;
    /** Anti-fladder: deadband i normaliserad enhet (0–0.08). Output ändras inte om |Δ| under detta. Skalas perceptuellt med nivå. */
    flickerDeadband: number;
-   /** Attack-mjukhet vid låg energi (0–1). Lågt brus snäpper inte → inget flimmer; full snap vid hög energi. Default 0.25. */
-   lowSoftFloor: number;
-  /** BAS-AVBRUS: input-EMA tidskonstant på ljus-signalen (ms). Kort EMA före dB-mappning tar bort frame-brus utan att sakta riktiga stegringar. Default 35. */
-  lightSmoothMs: number;
   /** TV-LAGE: slutlig fade pa ljusnivan (ms, tidskonstant) upp resp. ner. 0/saknas = av. Bara i TV-overlayn (2026-10-03). */
   tvFadeInMs?: number; tvFadeOutMs?: number;
   /** Tystnads-gate i tickInner: under detta är input rumsbrus, inte musik.
@@ -84,27 +76,10 @@ export interface LightCalibration {
   useMetaTempo: boolean;
 
 
-  /** Vikt på midHiRms i den viktade nivån (dB-vägen, bara TV-läget sedan 11-29). Default 1.0. */
-  lightHiWeight: number;
-  /** Vikt på bassRms i den viktade nivån — höj för mer "kropp". Default 0.0. */
-  lightBassWeight: number;
-  /** wdb (dB) som mappar till 100 %. Kalibreras live. Default -10. */
-  anchorDb: number;
-  /** dB-fönstrets bredd: 12 = mer kontrast, 30 = mjukare. Default 18. */
-  windowDb: number;
   /** TAKTENS VIKT i ms (fade-planen 11-12): in över dirigentInMs när takten låser, ut över dirigentUtMs när den tappas. Live via PUT /api/calibration. */
   dirigentInMs: number; dirigentUtMs: number;
   /** OUTPUTS SKYDD MOT STROBE: fallMinMs / riseMinMs = snabbaste tillatna fall / stigning pa slutnivan (ms, konstanter, 0 = av). */
   fallMinMs: number; riseMinMs: number;
-  /** Långsam automatisk centrering av dB-ankaret. */
-  autoAnchor: number;
-  autoAnchorSec: number;
-  anchorOffsetDb: number;
-  /** Asymmetrisk input-attack och separat formjämning. */
-  lightRiseMs: number;
-  shapeSmoothUpMs: number;
-  shapeSmoothDownMs: number;
-
   /** FÄRG-TILT: hur mycket spektralbalansen får värma/kyla palett-färgen.
    *  0 = ren palett, 0.25 = default mild. Påverkar ALDRIG brightness. */
   colorSpectralTilt: number;
@@ -118,51 +93,55 @@ export interface LightCalibration {
   utTak: number;
 }
 
+/** TV-LÄGETS FORM: rattarna som bara TV-läget läser (tvNiva och mjuka i heartbeat-blocket). Musiken bär dem inte sedan 12-15:
+ *  där följer taket basenergin i ett steg (TAKET). Standardvärdena står i TV_CAL_DEFAULTS, sparade värden i 'tv-calibration'. */
+export interface TvForm {
+  /** Vikt på mellan/diskant och på basen i den viktade nivån. */
+  lightHiWeight: number; lightBassWeight: number;
+  /** dB-FÖNSTRET: anchorDb = fast ankare (dB som ger 100 %) när autoAnchor är 0; annars ligger fönstrets överkant anchorOffsetDb
+   *  över en långsam medelnivå (autoAnchorSec). windowDb = fönstrets bredd. */
+  anchorDb: number; windowDb: number; autoAnchor: number; autoAnchorSec: number; anchorOffsetDb: number;
+  /** NIVÅNS UTJÄMNING: uppgång lightRiseMs, nedgång lightSmoothMs (ms). */
+  lightRiseMs: number; lightSmoothMs: number;
+  /** FORMENS UTJÄMNING upp/ner (ms). */
+  shapeSmoothUpMs: number; shapeSmoothDownMs: number;
+  /** ATTACK/SLÄPP: attackAlpha 1 = direkt upp, releaseAlpha = släppet (logaritmiskt), lowSoftFloor = mjukare attack vid låg nivå. */
+  attackAlpha: number; releaseAlpha: number; lowSoftFloor: number;
+}
+/** Kalibreringen som gäller i TV-läget: bas + TV-överlägg. */
+export type TvCalibration = LightCalibration & TvForm;
+
 const DEFAULT_CAL: LightCalibration = {
   gammaR: 1.0, gammaG: 1.0, gammaB: 1.0,
   offsetR: 0, offsetG: 0, offsetB: 0,
-  attackAlpha: 1.0,          // SNABB attack — beats får inte missas
-  releaseAlpha: 0.396,       // mjuk fade-out
   flickerDeadband: 0,        // >0 kvantiserar fade:n till procentsteg = hackigt
-  lowSoftFloor: 0.3,
-  tickEnergyFloor: 0.01,
-  beatLeadMs: 72,            // = FADE-IN (2 x onsetRiseMs), inget annat (2026-09-21). Kedjans latens kompenseras INTE: nivakanalen ar
+  tickEnergyFloor: 0.025,     // 12-15: standard = det lotus-Pi:n kör (förr 0,01)
+  beatLeadMs: 96,            // = FADE-IN (2 x onsetRiseMs), inget annat (2026-09-21); 96 = det lotus-Pi:n kör (12-15, förr 72). Kedjans latens kompenseras INTE: nivakanalen ar
                              // reaktiv och landar beat + chainLatencyMs, pulsens topp ska landa pa samma stalle sa de staplar.
   chainLatencyMs: 30,        // MATT 2026-09-21 (klapp + 240 fps-video; klappläget borttaget 12-15, ny mätning kräver nytt verktyg): ljud i mic -> ljus = 29-33 ms, LED < 4 ms. Dokumenterad
                              // konstant, andras bara efter ny matning. Hela ljuset ligger alltsa ~30 ms efter musiken - kant och accepterat.
-  onsetRiseK: 0,             // fade in som andel av slaget (0,10 = 48 ms vid 125 BPM = det godkanda laget 11-05); 0 = av
-  onsetRiseMs: 40,           // 0 gav uppsteg median 26 enheter = strobe; 40 → median 2
+  onsetRiseK: 0.1,           // fade in som andel av slaget (0,10 = 48 ms vid 125 BPM = det godkanda laget 11-05); 0 = av
+  onsetRiseMs: 48,           // 0 gav uppsteg median 26 enheter = strobe; 40 → median 2; 48 = det lotus-Pi:n kör (12-15)
   onsetRiseHoldK: 2.0,       // håll målet stilla medan boosten klättrar (bunden hålltid)
   recordFrames: 0,
   useMetaTempo: false,       // 09-18: FACIT-lage. Katalogen (Deezer) doms mot analysatorn och loggas; true = lat den driva (test)
 
-  lightHiWeight: 1.3,       // mer dynamiskt mid/hi-band utan att ändra beat-vägen
-  lightBassWeight: 0.25,    // kropp utan att låsa ljusnivån till basen
-  anchorDb: -4,
-  windowDb: 10,              // LÅST — ett reglage här förstör hela tuningen
-  lightSmoothMs: 55,         // 2026-09-23 350 -> 55 (agaren i kallaren: energin kom "pa nasta takt", niva lag 300-400 ms; 55 = samma som DMX LIGHT_SMOOTH_MS, "kanns inte mer orolig"). Forr: release pa nivavagen ~ett slag (2026-09-20, anvandaren: "attack 0, slapp nastan hela slaget") - 55 ms lat ljuset rita av sangens stavelser; attacken (lightRiseMs 0) ar orord sa slagen landar direkt
 
   dirigentInMs: 300, dirigentUtMs: 1500,   // dirigentens overgangar (forr konstanten DIRIGENT)
   fallMinMs: 0, riseMinMs: 0,   // outputs skydd mot strobe (konstanter); av
-  autoAnchor: 1,
-  autoAnchorSec: 60,
-  anchorOffsetDb: 4.5,       // (p95−p50) + 0.08×windowDb, korrigerat mot uppmätt p50
-  lightRiseMs: 0,
-  shapeSmoothUpMs: 25,       // känsligaste ratten: 250 kväver allt, 15 → strobe, 0 → fladder
-  shapeSmoothDownMs: 150,
   colorSpectralTilt: 0.25,
-  mjukhet: 0.5,              // mjukhetsvredet (11-30): 0 hård puls, 1 mjukast
-  utGolv: 0, utTak: 100,     // golv och tak i output (12-02), procent av lampans ljus: 0 och 100 = hela lampan
+  mjukhet: 1,                // mjukhetsvredet (11-30): 0 hård puls, 0,5 bryggkväll, 1 lugn kväll = det lotus-Pi:n kör (12-15)
+  utGolv: 30, utTak: 100,    // golv och tak i output (12-02), procent av lampans ljus (0 och 100 = hela lampan); 30 = det lotus-Pi:n kör
 };
 
 
-/** VITLISTAN: bara nycklar som koden känner till (standardvärdenas nycklar och TV-toningen) läses ur och sparas i
- *  'light-calibration' och 'tv-calibration'. Allt annat faller bort, så en borttagen ratt behöver ingen egen rensning.
- *  null/undefined släpps inte igenom: de får inte skugga standardvärdet. */
-const CAL_KEYS = new Set<string>([...Object.keys(DEFAULT_CAL), 'tvFadeInMs', 'tvFadeOutMs']);
-export function kandaNycklar(cal: unknown): Partial<LightCalibration> {
+/** VITLISTAN: bara nycklar som koden känner till läses ur och sparas i 'light-calibration' (musikens nycklar = standardvärdenas)
+ *  och 'tv-calibration' (musikens nycklar + TV-lägets egna, TV_KEYS). Allt annat faller bort, så en borttagen ratt behöver ingen
+ *  egen rensning. null/undefined släpps inte igenom: de får inte skugga standardvärdet. */
+const CAL_KEYS = new Set<string>(Object.keys(DEFAULT_CAL));
+export function kandaNycklar(cal: unknown, nycklar: Set<string> = CAL_KEYS): Partial<LightCalibration> {
   const out: Record<string, unknown> = {};
-  if (cal && typeof cal === 'object') for (const [k, v] of Object.entries(cal)) if (v != null && CAL_KEYS.has(k)) out[k] = v;
+  if (cal && typeof cal === 'object') for (const [k, v] of Object.entries(cal)) if (v != null && nycklar.has(k)) out[k] = v;
   return out as Partial<LightCalibration>;
 }
 
@@ -186,7 +165,13 @@ function saveCalibration(cal: LightCalibration): void {
  *  Defaults = augusti-trimningen (tight-follow v7/v8: bas 0.5 sa dialog syns,
  *  tystnadsgolv under lugn TV, snabb release, inga drops). Persisteras separat
  *  under 'tv-calibration' sa musikens 'light-calibration' aldrig fororenas. */
-export const TV_CAL_DEFAULTS: Partial<LightCalibration> = {
+export const TV_CAL_DEFAULTS: Partial<LightCalibration> & TvForm = {
+  // TV-LÄGETS FORM (TvForm). Värdena är de TV-läget fick på lotus-Pi:n 12-15 (musikens sparade kalibrering + TV-överlägget).
+  lightHiWeight: 0, lightBassWeight: 1,
+  anchorDb: -3, autoAnchor: 1, autoAnchorSec: 120,
+  lightRiseMs: 120, lightSmoothMs: 55,
+  shapeSmoothUpMs: 25, shapeSmoothDownMs: 250,   // upp är känsligaste ratten: 250 kväver allt, 15 → strobe, 0 → fladder
+  lowSoftFloor: 0.3,
   releaseAlpha: 0.85, attackAlpha: 1.0, tickEnergyFloor: 0.0008,
   flickerDeadband: 0.004,
   // TV-lägets golv och tak i output (egna värden, sparas i tv-calibration: musikens följer inte med hit). 37,5 ger samma ljus som
@@ -198,8 +183,10 @@ export const TV_CAL_DEFAULTS: Partial<LightCalibration> = {
   // med auto-ankaret - sank ankaret i stallet: offset 4 -> 12, fonster 6 -> 10 gav ljus p10/p50/p90 54/63/85 % (5 % >= 95).
   anchorOffsetDb: 12, windowDb: 10,
 };
-export function loadTvCalibration(): Partial<LightCalibration> {
-  try { const raw = getItem('tv-calibration'); if (raw) return { ...TV_CAL_DEFAULTS, ...kandaNycklar(JSON.parse(raw)) }; } catch {}
+/** TV-kalibreringens nycklar: musikens + TV-lägets egna (formen och toningen). */
+export const TV_KEYS = new Set<string>([...CAL_KEYS, ...Object.keys(TV_CAL_DEFAULTS)]);
+export function loadTvCalibration(): Partial<LightCalibration> & TvForm {
+  try { const raw = getItem('tv-calibration'); if (raw) return { ...TV_CAL_DEFAULTS, ...kandaNycklar(JSON.parse(raw), TV_KEYS) }; } catch {}
   return { ...TV_CAL_DEFAULTS };
 }
 
