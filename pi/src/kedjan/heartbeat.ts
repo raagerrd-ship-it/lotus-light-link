@@ -13,7 +13,7 @@
  * beviset i LAGET.md 11-29. Ordningen inne i effekten:
  *   1. FORMEN   musik: frame.bassEnergy × frame.bassLevel, uppgång cal.lightRiseMs / nedgång cal.lightSmoothMs.
  *               TV: eget dB-fönster mot ett auto-ankare på bandens nivå (TV-läget, oförändrat).
- *   2. TYSTNAD  ingångsnivån under cal.tickEnergyFloor = rumsbrus -> formen 0 (inte i klapp-läget). Effektens egen, se tystnad().
+ *   2. TYSTNAD  effektens tystnad (ljus.tyst, räknas i kedjan/effekt.ts) -> formen 0.
  *   3. UTJÄMNING cal.shapeSmoothUpMs / shapeSmoothDownMs.
  *   4. ATTACK/SLÄPP cal.attackAlpha / releaseAlpha / lowSoftFloor (förr kallat "HEARTBEAT" steg 4 - det är effektens mjukhet, inte
  *               ritningens heartbeat som ligger efter effekten i heartbeat.ts).
@@ -138,9 +138,6 @@ export class AndningPuls {
  *                uteblir kicken räknas tiden vidare efter kickVakt × slaget.
  *   JÄMN KURVA   ljus = takets skala; hystPct = minsta vändning uppåt i lampans procent (2,5 %, syns aldrig som trappsteg).
  */
-/** Nivån ska ha legat under cal.tickEnergyFloor så här länge innan det räknas som tystnad (12-14). */
-export const TYST_EFTER_MS = 1000;
-
 /** TRÖGT VID LÅG VOLYM (12-14, ägaren: "är det lågt så är det ju bara bakgrundsmusik. Ökar jag volymen så är det för att lyssna";
  *  "trögt kan vara ökande när den går under 15"). trog = 0 från volym 15 och uppåt (som förut), stiger linjärt till 1 vid volym 5 och
  *  under. Vid trog 1 är hörbarheten × (1 − pulsMinus): klockans slag och ljudets lyft blir hälften så höga, ljuset ligger lugnare
@@ -201,25 +198,12 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _visT = NaN; private _formUt = -1; private _hDir = 0;   // jämna kurvan (j1): senaste visning, ljuset ut, riktningen
   private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469; private _kVakt = NaN;   // kickarna: dalen sedan förra kicken, dess tid, intervallet, senaste räknade slaget
 
-  private _underSedan = NaN;   // när nivån gick under tystnadsgrinden (NaN = över)
+  /** TV-TONINGENS tillstånd (formen 0..1); -1 = starta på nästa värde. */
+  tvSm = -1;
   constructor(private readonly periodMs: number, private readonly diag: EffektDiag) {}
 
-  /** Effektens tystnad: ingångsnivån under cal.tickEnergyFloor är rumsbrus, inte musik (inte i klapp-läget).
-   *  Kvar som nivågrind (inte frame.silent): analysatorns tystnad mäts på den AGC-utjämnade nivån mot en annan gräns, så
-   *  ljuset skulle ändras - se LAGET.md 11-29. */
-  tystnad(info: LotusInfo): boolean {
-    const tickFloor = info.cal.tickEnergyFloor;
-    const under = !info.klapp && tickFloor > 0 && info.level < tickFloor;
-    // TYST FÖRST EFTER EN STUND (12-14, ägaren: fladder vid låg volym; mätt vol 8: grinden slog till 14 ggr/170 s mitt i lugna
-    // partier, 0,2-0,5 s åt gången, ljuset -10..-25 pp). Nivån skiljer inte musik från maskinerna vid låg volym (pausat: bakgrund
-    // p50 -50 dBFS, lugna partier -62..-55), varaktigheten gör det: låtbyten är tysta i sekunder, dippar i musiken kortare.
-    if (!under) { this._underSedan = NaN; return false; }
-    if (!(this._underSedan === this._underSedan)) this._underSedan = info.tickStart;
-    return info.tickStart - this._underSedan >= TYST_EFTER_MS;
-  }
-
   /** Ny session (play/anslutning): formen och pulsen börjar om. TV-ankaret behålls (09-21). */
-  nollstallSession(): void { this._underSedan = NaN; this.hjartslag.nollstall(); this.puls.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
+  nollstallSession(): void { this.hjartslag.nollstall(); this.puls.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
   /** Ny tickperiod/initiering (initOnsetBuffer). */
   nollstallForm(): void { this._wlevelSm = undefined; this._bassSm = undefined; this._wdbSlow = undefined; this.shapeSm = undefined; }
   sanera(): void {
@@ -294,7 +278,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     }
 
     // ── 2. TYSTNAD: rumsbrus -> formen 0 ──
-    const tyst = this.tystnad(info);
+    const tyst = ljus.tyst;
     this.tyst = tyst;
     if (tyst) shape = 0;
 
@@ -413,8 +397,17 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     this._visT = t; this._formUt = form;
 
     // LÄGG PÅ: effektens fulla ljus × (taket × vågen). pa = 1 ger exakt form; pa = 0 släpper effektens ljus orört förbi.
-    const f = ljus.form * (1 - pa + pa * form);
-    ljus.form = f; ljus.tyst = tyst; this.form = f;
+    let f = ljus.form * (1 - pa + pa * form);
+    // TV-TONINGEN (bara i TV-läget, flyttad ur output 12-15): egen upp/ner-tidskonstant på ljuset ut (cal.tvFadeInMs/OutMs).
+    if (info.tv && !info.klapp && ((cal.tvFadeInMs ?? 0) > 0 || (cal.tvFadeOutMs ?? 0) > 0)) {
+      if (this.tvSm < 0) this.tvSm = f;
+      else {
+        const ms = (f > this.tvSm ? cal.tvFadeInMs : cal.tvFadeOutMs) ?? 0;
+        this.tvSm += (ms > 0 ? 1 - Math.exp(-(info.tickMs || 18) / ms) : 1) * (f - this.tvSm);
+      }
+      f = this.tvSm;
+    }
+    ljus.form = f; this.form = f;
     return ljus;
   }
 }

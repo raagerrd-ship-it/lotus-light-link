@@ -49,7 +49,7 @@ och heartbeat hör hemma i DMX ("jag tror heartbeat bäst hör hemma i DMX").
 12-01 ändrat (ägaren: "skulle vi ju egentligen aktivera den i lotus och effekten mest bara sätta färg?" - "Kör"): heartbeat är
 ENERGILAGRET i båda systemen. Pulsen räknas av en delad kärna, `kedjan/hjartslag.ts` (energin mot sitt eget spann, bara i ett anslag,
 skalad med hur tydligt pulsen hörs, och klockans slag i förväg när takten är låst). Varje system ger kärnan sina egna tal
-(känslan delas inte). Lotus effekt lämnar fullt ljus och ska få färgen. Output har bara lampans kalibrering: släckgränsen (ur
+(känslan delas inte). Lotus effekt lämnar fullt ljus och färgen. Output har bara lampans kalibrering: släckgränsen (ur
 dimkurvan), dimkurvan (gamma 1,6 i båda) och färgkurvan; inget annat golv ("output skall enbart ha lampans släckgräns inget annat golv").
 
 ## Samma filer i båda systemen
@@ -66,8 +66,8 @@ dimkurvan), dimkurvan (gamma 1,6 i båda) och färgkurvan; inget annat golv ("ou
 ## Läget (2026-12-06)
 
 - **Lotus** följer ritningen (`pi/src/kedjan/`). Enda effekten är hjärtslag: effekten lämnar fullt ljus och heartbeat-blocket
-  lägger på energin med kärnan `kedjan/hjartslag.ts`. Kvar utanför ritningen: färgen, TV-läget och klappläget ligger i output,
-  och låtbytet, låtklockan och tempofacit ligger i `show.ts` (den inspelade showen togs bort 12-15).
+  lägger på energin med kärnan `kedjan/hjartslag.ts`. Färgen, tystnadsgrinden och klappläget ligger i effekten och TV-toningen i
+  heartbeat-blocket (flyttade ur output 12-15); output har bara lampans mappning. Kvar utanför ritningen: låtbytet, låtklockan och tempofacit ligger i `show.ts` (den inspelade showen togs bort 12-15).
 - **Ladan** följer ritningen i koden (stegplanen `pi-dmx/docs/kedjan/dmx-mot-ritningen-20261130.md` är klar 12-01). Energilagret
   följer basens energi med sin egen mätning. Den delade kärnan provades i ladan (energilagret steg 2-4) och togs tillbaka 12-02:
   på åtta lampor plattade den ut betoningen mellan slagen, både i ljusdomaren och för ägarens öga. Filen `kedjan/hjartslag.ts`

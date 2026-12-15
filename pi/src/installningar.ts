@@ -52,7 +52,6 @@ export interface LightCalibration {
   attackAlpha: number;
   /** HEARTBEAT: mjuk release (softness-slidern). */
   releaseAlpha: number;
-  punchWhiteThreshold: number;
    /** Anti-fladder: deadband i normaliserad enhet (0–0.08). Output ändras inte om |Δ| under detta. Skalas perceptuellt med nivå. */
    flickerDeadband: number;
    /** Attack-mjukhet vid låg energi (0–1). Lågt brus snäpper inte → inget flimmer; full snap vid hög energi. Default 0.25. */
@@ -147,7 +146,6 @@ const DEFAULT_CAL: LightCalibration = {
   offsetR: 0, offsetG: 0, offsetB: 0,
   attackAlpha: 1.0,          // SNABB attack — beats får inte missas
   releaseAlpha: 0.396,       // mjuk fade-out
-  punchWhiteThreshold: 100,
   flickerDeadband: 0,        // >0 kvantiserar fade:n till procentsteg = hackigt
   lowSoftFloor: 0.3,
   tickEnergyFloor: 0.01,
@@ -222,6 +220,7 @@ const DROPPED_CAL_KEYS = [
   'beatBpmGain', 'beatBpmKeep', 'beatSyncStrength', 'beatTempoSmoothS',
   'beatTrustLoConf', 'beatTrustHiConf', 'beatTrustSmoothMs', 'beatTrustFloor', 'beatTrustDownMs', 'beatSyncErrFrac',
   'effektFallMs', 'fallTopBpm', 'beatDepth',
+  'punchWhiteThreshold',   // vit-punchen i output borttagen 12-15 (100 = av överallt, inget reglage)
 ];
 
 
@@ -259,7 +258,6 @@ function saveCalibration(cal: LightCalibration): void {
 export const TV_CAL_DEFAULTS: Partial<LightCalibration> = {
   releaseAlpha: 0.85, attackAlpha: 1.0, tickEnergyFloor: 0.0008,
   flickerDeadband: 0.004,
-  punchWhiteThreshold: 100,
   // TV-lägets golv och tak i output (egna värden, sparas i tv-calibration: musikens följer inte med hit). 37,5 ger samma ljus som
   // TV-lägets gamla golv 40 % (brightnessFloor, borttaget ur output 12-02) med släckgränsen 4 % (gamma 1,6): 4 + 96 x 0,375 = 40.
   utGolv: 37.5, utTak: 100,

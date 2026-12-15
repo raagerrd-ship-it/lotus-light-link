@@ -16,7 +16,6 @@ import { useLiveFeed } from "@/lib/liveFeed";
 // EN global inställnings-uppsättning — profiler/presets borttagna 2026-08-25.
 type Cal = {
   attack: number; softness: number;
-  punchWhiteThreshold: number;
   utGolv: number; utTak: number;
   colorSpectralTilt: number;
   tickEnergyFloor: number; flickerDeadband: number;
@@ -27,7 +26,6 @@ type Cal = {
 
 const DEFAULT_CAL: Cal = {
   attack: 100, softness: 43,
-  punchWhiteThreshold: 100,
   utGolv: 0, utTak: 100,
   colorSpectralTilt: 0.25,
 
@@ -468,7 +466,6 @@ export default function PiMobile() {
         releaseAlpha: softnessToAlpha(cal.softness),
         utGolv: cal.utGolv,
         utTak: cal.utTak,
-        punchWhiteThreshold: cal.punchWhiteThreshold,
         colorSpectralTilt: cal.colorSpectralTilt,
         tickEnergyFloor: cal.tickEnergyFloor,
         flickerDeadband: cal.flickerDeadband,
@@ -533,7 +530,6 @@ export default function PiMobile() {
         softness: c?.releaseAlpha != null ? alphaToCurve(c.releaseAlpha) : DEFAULT_CAL.softness,
         utGolv: c?.utGolv ?? DEFAULT_CAL.utGolv,
         utTak: c?.utTak ?? DEFAULT_CAL.utTak,
-        punchWhiteThreshold: c?.punchWhiteThreshold ?? DEFAULT_CAL.punchWhiteThreshold,
         colorSpectralTilt: c?.colorSpectralTilt ?? DEFAULT_CAL.colorSpectralTilt,
         tickEnergyFloor: c?.tickEnergyFloor ?? DEFAULT_CAL.tickEnergyFloor,
         flickerDeadband: c?.flickerDeadband ?? DEFAULT_CAL.flickerDeadband,

@@ -116,7 +116,7 @@ export class Diagnostik {
     }
 
     // ── Diagnostics ──
-    const fc = out.finalColor, isPunch = out.isPunch;
+    const fc = out.finalColor, isPunch = out.vit;
     diag.bassNorm = normalizeFixed(bands.bassRms);
     { const _fb = inf.frame as any; diag.anBass = _fb?.bassEnergy ?? 0; diag.anBassShort = _fb?.bassEnergyShort ?? 0; diag.anBassPart = _fb?.bassLevel ?? 0; }
     diag.midHiNorm = normalizeFixed(bands.midHiRms);

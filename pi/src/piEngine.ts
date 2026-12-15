@@ -66,7 +66,7 @@ export class PiLightEngine {
   private readonly _lampa = new Lampa({
     loopStart: (): void => this._synk.startLoop(),
     loopStopp: (): void => this._synk.stopLoop(),
-    nollstallKedjan: (): void => { this._hb.nollstallSession(); this._out.nollstallSession(); this._inp.nollstall(); },
+    nollstallKedjan: (): void => { this._eff.nollstallSession(); this._hb.nollstallSession(); this._out.nollstallSession(); this._inp.nollstall(); },
     vaknar: (): void => { this._hb.ankareSnabbtTill = Date.now() + 20_000; },   // TV-ankaret: volymen kan ha bytts under pausen
     arKlapp: (): boolean => this._klapp.pa,
   });
@@ -94,7 +94,7 @@ export class PiLightEngine {
   /** TV-lage pa/av (Sonos spelar htastream). */
   setTvMode(on: boolean): void {
     if (on === this._inst.tvMode) return;
-    this._out.tvPctSm = -1;
+    this._hb.tvSm = -1;
     if (on) this._showen.tvBorjar();
     this._inst.setTvMode(on);
   }
@@ -103,23 +103,23 @@ export class PiLightEngine {
   reloadTvCalibration(): void { this._inst.reloadTv(); }
   setVolume(vol: number | undefined) { this.volume = vol; }
 
-  // ── Färgen (OUTPUT) ──
-  getPalette(): [number, number, number][] { return this._out.palette; }
+  // ── Färgen (EFFEKTEN) ──
+  getPalette(): [number, number, number][] { return this._eff.palette; }
   setColor(rgb: [number, number, number]) {
-    this._out.colorTarget = [rgb[0], rgb[1], rgb[2]];
+    this._eff.colorTarget = [rgb[0], rgb[1], rgb[2]];
   }
-  /** Palette — lagras i OUTPUT (färgen); färgen sätts via setColor vid låtbyte. */
+  /** Palette — lagras i EFFEKTEN (färgen); färgen sätts via setColor vid låtbyte. */
   setPalette(palette: [number, number, number][]) {
     if (palette.length > 0) {
       const p = palette[0];
-      this._out.colorTarget = [p[0], p[1], p[2]];
+      this._eff.colorTarget = [p[0], p[1], p[2]];
     }
-    this._out.palette = palette;
-    this._out.paletteVersion++;
+    this._eff.palette = palette;
+    this._eff.paletteVersion++;
   }
   /** Justera fade-tid i ms för övergången mellan gammal och ny palette-färg. */
   setColorFadeMs(ms: number) {
-    this._out.colorFadeMs = Math.max(0, ms | 0);
+    this._eff.colorFadeMs = Math.max(0, ms | 0);
     this._inst.rakna();
   }
   /** Sätt frame-tap (eller null för att koppla bort). */
