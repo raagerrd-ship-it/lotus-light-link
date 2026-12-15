@@ -5,7 +5,6 @@ import { apiBase } from "@/lib/apiBase";
 import { PermissionsBanner } from "@/components/PermissionsBanner";
 import { Panel, Row, Stat, Slider } from "@/components/piUi";
 import { BeatMonitor } from "@/components/BeatMonitor";
-import { SongMemorySection } from "@/components/SongMemorySection";
 import { useLiveFeed } from "@/lib/liveFeed";
 
 
@@ -662,8 +661,6 @@ export default function PiMobile() {
             Sparning misslyckades: {saveError}
           </div>
         )}
-
-        <SongMemorySection piBase={piBase} />
 
         <BleDeviceSection piBase={piBase} />
 

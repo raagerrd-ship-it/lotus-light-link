@@ -37,7 +37,6 @@ type AlsaMicModule = typeof import('./alsaMic.js');
 let attachedEngine: PiLightEngine | null = null;
 let attachedMic: AlsaMicModule | null = null;
 /** Latminnet. Valfritt: saknas det svarar endpointsen tomt i stallet for att fela. */
-let attachedSongStore: { list(): any[]; forget(k: string): boolean; save(): Promise<void>; size: number } | null = null;
 let invalidateIdleColorCacheFn: (() => void) | null = null;
 
 export interface SubsystemStarters {
@@ -78,13 +77,11 @@ export function setTempoCache(tc: { get(k: string): any; upsert(k: string, a: st
 export function attachConfigRuntime(runtime: {
   engine: PiLightEngine;
   mic: AlsaMicModule;
-  songStore?: { list(): any[]; forget(k: string): boolean; save(): Promise<void>; size: number } | null;
   tempoCache?: { get(k: string): any; upsert(k: string, a: string, t: string, p: any): void; appendDropEvent(k: string, a: string, t: string, ev: any): void; listFull(): Promise<any[]> } | null;
   invalidateIdleColorCache?: () => void;
 }): void {
   attachedEngine = runtime.engine;
   attachedMic = runtime.mic;
-  attachedSongStore = runtime.songStore ?? null;
   attachedTempoCache = runtime.tempoCache ?? null;
   invalidateIdleColorCacheFn = runtime.invalidateIdleColorCache ?? null;
 
@@ -432,69 +429,13 @@ export function startConfigServer(port = 3050): void {
   // RAW_CAPTURE: full-rate ljudinspelning for offline-uppspelning i bänken.
   // Poängen är att kunna A/B:a analysator-ändringar mot IDENTISK insignal —
   // syntetiska scenarier reproducerar inte de verkliga tempo-felen.
-  // ── LATMINNET ────────────────────────────────────────────────────────────
-  // Listan finns for att agaren ska kunna SLANGA ett varde. Ett felaktigt tempo
-  // i minnet ar VARRE an inget varde: det anvands med hog konfidens och rattas
-  // darfor inte av realtidsanalysen. Analysen kan sla fel pa en enskild
-  // inspelning -- kort klipp, tyst intro, en lat utan stabil puls.
-  app.get('/api/songs', (_req, res) => {
-    const st = attachedSongStore;
-    if (!st) { res.json({ songs: [], size: 0, available: false }); return; }
-    res.json({
-      available: true,
-      size: st.size,
-      songs: st.list().map((e: any) => ({
-        key: e.key, artist: e.artist, title: e.title,
-        bpm: e.bpm, bpmSource: e.bpmSource,
-        analysedSeconds: e.analysedSeconds, analysedAt: e.analysedAt,
-        beats: e.beats ? e.beats.length : 0,
-        drops: e.drops ? e.drops.length : 0,
-        // Uppmatt synkkorrigering: hur langt inspelningens tidslinje lag fel.
-        syncOffsetMs: e.syncOffsetMs ?? null,
-        downbeats: e.downbeats ? e.downbeats.length : 0,
-        parts: e.parts ? e.parts.map((p: any) => p.label) : [],
-      })),
-    });
-  });
-  app.post('/api/songs/forget', async (req, res) => {
-    const st = attachedSongStore;
-    const key = String(req.body?.key ?? '');
-    if (!st) { res.status(503).json({ error: 'inget latminne' }); return; }
-    if (!key) { res.status(400).json({ error: 'key saknas' }); return; }
-    const had = st.forget(key);
-    if (had) await st.save();
-    res.json({ ok: true, forgotten: had, size: st.size });
-  });
-
   app.post('/api/raw-capture/start', (req, res) => {
     const mic: any = attachedMic;
     if (!mic?.startRawCapture) { res.status(503).json({ error: 'mic ej attachad' }); return; }
     // `label` = latnamn + facit-BPM, t.ex. "Ricky Rose - Utan Dig 90". Foljer med
     // ut i filnamnet sa klippet inte blir facit-lost nar det hamnar i testbanken.
     const sec = mic.startRawCapture(Number(req.body?.seconds) || 30, String(req.body?.label ?? ''), req.body?.fullRate === true);   // fullRate (11-12): 48 kHz, hogst 150 s - underlag till klockarenan
-    // LATPOSITIONEN VID FORSTA SAMPLET, fran latklockan.
-    //
-    // Insamlaren laste den sjalv INNAN den bad om start, och plockade dessutom
-    // vardet med en generisk sokning genom statusen som lika garna hittar Sonos
-    // nedrundade sekundvarde som klockans exakta. Bada felen gor offseten for
-    // LITEN, vilket far hela den lagrade tidslinjen -- slag, delar, drops -- att
-    // pasta att allt hander tidigare an det gor. Showen gick darfor FORE musiken:
-    // uppmatt 500-1700 ms, olika for varje inspelning.
-    //
-    // Motorn ager bade micen och klockan och ar den enda som kan svara pa var i
-    // laten det forsta samplet togs.
-    const posMs = (attachedEngine as any)?.songPositionMs ?? null;
-    res.json({ ok: true, seconds: sec, label: String(req.body?.label ?? ''), positionMs: posMs });
-  });
-  /**
-   * Reglaget "Spela in", som ren text — for `lotus-corpus.sh`, som ar ett skalskript
-   * och inte ska behova tolka hela statusen for att veta om den far spela in.
-   */
-  app.get('/api/toggles', (_req, res) => {
-    const c: any = (getEngine() as any)?.cal ?? {};
-    res.type('text/plain').send(
-      `recordEnabled=${c.recordEnabled !== false ? 1 : 0}
-`);
+    res.json({ ok: true, seconds: sec, label: String(req.body?.label ?? '') });
   });
   // ── FACIT FRAN PC:N (09-19) ── PC:n HAMTAR snuttar och skriver facit tillbaka: inga portar att
   // oppna, ingen PC-adress pa Pi:n. Snutten ar 30 s @48 kHz (samma ljud som analysatorn), raderas

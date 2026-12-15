@@ -79,11 +79,6 @@ export interface LightCalibration {
   /** MÄTVERKTYG: spela in N faktiskt skickade BLE-ramar till frames.csv.
    *  Triggas genom att sätta fältet till ett NYTT värde. 0 = av. */
   recordFrames: number;
-  /**
-   * Ska nya latar spelas in? AV = insamlaren later bli, minnet vaxer inte.
-   * Redan lagrade latar paverkas inte.
-   */
-  recordEnabled: boolean;
   /** FACIT, inte styrning (09-18): katalogtempot (Deezer via Sonos artist+titel) doms alltid mot analysatorn och
    *  loggas per lat i tempo-cache.json; bara med true far det DRIVA gridet (testlage). Lampan ska ga pa var analysator. */
   useMetaTempo: boolean;
@@ -142,7 +137,6 @@ const DEFAULT_CAL: LightCalibration = {
   onsetRiseMs: 40,           // 0 gav uppsteg median 26 enheter = strobe; 40 → median 2
   onsetRiseHoldK: 2.0,       // håll målet stilla medan boosten klättrar (bunden hålltid)
   recordFrames: 0,
-  recordEnabled: true,
   useMetaTempo: false,       // 09-18: FACIT-lage. Katalogen (Deezer) doms mot analysatorn och loggas; true = lat den driva (test)
 
   lightHiWeight: 1.3,       // mer dynamiskt mid/hi-band utan att ändra beat-vägen
@@ -195,6 +189,7 @@ const DROPPED_CAL_KEYS = [
   'effektFallMs', 'fallTopBpm', 'beatDepth',
   // KLOCKANS PULS borttagen 12-15 (envelopen formade inte ljuset sedan 12-01; ettans accent var av = 1): pulsens form och effektval.
   'barAccent', 'barAccentLift', 'beatMultiplier', 'beatDoubleBelowBpm', 'fadeMode', 'fadeIntervalK', 'fadeTauMin', 'fadeTauMax',
+  'recordEnabled',   // låtminnet och insamlaren borttagna 12-15
   'punchWhiteThreshold',   // vit-punchen i output borttagen 12-15 (100 = av överallt, inget reglage)
 ];
 

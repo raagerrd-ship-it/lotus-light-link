@@ -1,14 +1,12 @@
 /**
- * LÅTBYTET OCH LÅTKLOCKAN (lotus): låtbytet (hinten till analysatorn), låtklockan (Sonos-positionen, läses av inspelaren) och
- * tempofacit/inlärningen (statistik per låt, styr inget ljus). Utbrutet ur piEngine.ts 2026-11-30.
- * Den inspelade showen och låtminnets ljus (useRecording) togs bort 2026-12-15: ljuset har en väg, kedjan.
+ * LÅTBYTET (lotus): låtbytet (hinten till analysatorn) och tempofacit/inlärningen (statistik per låt, styr inget ljus).
+ * Utbrutet ur piEngine.ts 2026-11-30. Den inspelade showen, låtminnet och låtklockan togs bort 2026-12-15: ljuset har en väg, kedjan.
  */
-import { SongClock } from './songClock.js';
 import { getLatestFrame, hintAnalyserTrackChange, getRecentKicks } from './alsaMic.js';
 import { dlog, isDebugEnabled } from './debugLog.js';
 import type { Installningar } from './installningar.js';
 
-export class Show {
+export class Latbyte {
   private _songArtist = '';
   private _songTitle = '';
   /** KATALOGTEMPO (09-18): publicerat BPM for aktuell lat (Deezer), 0 = inget. Se setMetaTempo + tempoFacit. */
@@ -21,9 +19,6 @@ export class Show {
   private _learnSaver: ((artist: string, title: string, summary: Record<string, number>) => void) | null = null;
   /** Vidgat re-lås-fönster efter låtbyte (getBeatInfo().reacquiring). */
   reacqUntil = 0;
-
-  /** Latklockan: var i laten vi ar, pa millisekunden. Se songClock.ts. */
-  private _clock = new SongClock();
 
   /** inst: TV-läget. */
   constructor(private readonly inst: Installningar) {}
@@ -100,29 +95,9 @@ export class Show {
     return { bpm: this._metaBpm, source: this._metaSource, ratio: this._metaRatio, verdict: this._metaVerdict, drives: this._metaDrives };
   }
 
-  /**
-   * Sonos rapporterade position. Matas sa ofta det gar — klockan anvander bara
-   * FORANDRINGAR (flankarna), for vardet sjalvt ar kvantiserat till hela
-   * sekunder och darmed ±500 ms. Flanken daremot ar skarp.
-   */
-  onSonosPosition(posMs: number | null): void {
-    this._clock.onPosition(posMs, Date.now());
-  }
-
-  /** Var i laten vi ar just nu, ms. null = klockan vet inte an. */
-  get songPositionMs(): number | null { return this._clock.state(Date.now()).positionMs; }
-
-  /** Diagnostik för status: låtklockan och de senaste kickarna. */
+  /** Diagnostik för status: de senaste 64 slagens rå kickAtMs, kronologiskt (pi/tools/kick-ab.py läser memory.kicks). */
   get memoryStatus() {
-    const c = this._clock.state(Date.now());
-    return {
-      positionMs: c.positionMs == null ? null : Math.round(c.positionMs),
-      /** Senaste 64 slagens rå kickAtMs, kronologiskt. */
-      kicks: getRecentKicks(),
-      clockEdges: c.edges,
-      clockDriftPpm: c.driftPpm,
-      clockErrorMs: c.lastErrorMs,
-    };
+    return { kicks: getRecentKicks() };
   }
 
   /**
@@ -137,9 +112,6 @@ export class Show {
     }
     this.learnReset();
     this._metaBpm = 0; this._metaSource = ''; this._metaRatio = 0; this._metaVerdict = ''; this._metaDrives = false;
-    // Klockan nollas: ingenting fran forra laten galler. Driften behalls dock —
-    // klockfelet tillhor hardvaran, inte laten.
-    this._clock.reset();
     this._songArtist = artist || ''; this._songTitle = title || '';
 
     const now = Date.now();

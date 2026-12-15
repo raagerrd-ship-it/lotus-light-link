@@ -108,8 +108,6 @@ type EngineModule = typeof import('./piEngine.js');
 let alsaMic: AlsaMicModule | null = null;
 let sonos: SonosModule | null = null;
 let engineMod: EngineModule | null = null;
-/** Latminnets lista (/api/songs), satt vid boot. null = filen kunde inte lasas. */
-let songStoreRef: import('./songStore.js').SongStore | null = null;
 /** Katalogtempo-cachen (tempoLookup.ts), satt vid boot. null = ingen katalog -> analysatorn som forr. */
 let tempoCacheRef: import('./tempoLookup.js').TempoCache | null = null;
 let engineInstance: import('./piEngine.js').PiLightEngine | null = null;
@@ -137,7 +135,7 @@ async function startRecorder(): Promise<void> {
   if (recorder || !alsaMic) return;
   const { Recorder } = await import('./recorder/recorder.js');
   const { DATA_DIR } = await import('./storage.js');
-  const { songKey } = await import('./songStore.js');
+  const { songKey } = await import('./tempoLookup.js');
   const { getLastSent } = await import('./ble-driver/protocol.js');
   const mic: any = alsaMic;
   recorder = new Recorder({
@@ -263,8 +261,7 @@ async function ensureEngineInstance(): Promise<void> {
   // ── KATALOGTEMPO (09-18) ── Deezer via Sonos artist+titel, cache per lat. Se tempoLookup.ts.
   // Oberoende av latminnet: faller katalogen bort kor motorn pa analysatorn som forr.
   try {
-    const { TempoCache } = await import('./tempoLookup.js');
-    const { songKey } = await import('./songStore.js');
+    const { TempoCache, songKey } = await import('./tempoLookup.js');
     const tc = new TempoCache((await import('./storage.js')).DATA_DIR + '/tempo-cache.json');
     tc.load(); tempoCacheRef = tc;
     configServer?.setTempoCache?.(tc);   // 09-23: /api/tempo/cache ska svara aven fore forsta laten (se configServer.setTempoCache)
@@ -290,16 +287,6 @@ async function ensureEngineInstance(): Promise<void> {
     console.log(`[tempo] katalogcache: ${tc.size} låtar, journal ${(tc.bakedBytes / 1024).toFixed(0)} KB inbakad (facit-läge: katalogen driver ${JSON.parse(getItem('light-calibration') || '{}').useMetaTempo === true ? 'PÅ' : 'av'})`);
   } catch (e) { console.log('[tempo] katalogcache kunde inte laddas:', (e as Error).message); }
 
-  // LÅTMINNETS LISTA (songs.json, skrivs av refinern): bara för appens lista och "glöm" (/api/songs). Motorn läser den inte.
-  try {
-    const { SongStore } = await import('./songStore.js');
-    const store = new SongStore((await import('./storage.js')).DATA_DIR + '/songs.json');
-    await store.load();
-    songStoreRef = store;
-    console.log(`[songStore] ${store.size} kända låtar`);
-  } catch (e) {
-    console.log(`[songStore] kunde inte läsas (${(e as Error).message}) — ingen lista`);
-  }
   
 
 
@@ -352,7 +339,6 @@ async function startMicSubsystem(): Promise<void> {
       configServer?.attachConfigRuntime?.({
         engine: eng,
         mic: alsaMic,
-        songStore: songStoreRef,
         tempoCache: tempoCacheRef,
         invalidateIdleColorCache: engineMod?.invalidateIdleColorCache,
       });
@@ -469,11 +455,6 @@ async function startSonosSubsystem(): Promise<void> {
       // även om Sonos redan spelar.
       // EN prenumeration (A3): dispatchar till både engine-side-effects och
       // lifecycle:s playing-handler.
-      // Latklockan far HELA positionsflodet (1 Hz), inte bara de uppdateringar
-      // som rakar passera significant-change-grinden (0,1 Hz). Klockan plockar
-      // sjalv ut flankarna och ignorerar upprepade varden.
-      sonos.onSonosPositionTick((posMs) => engineInstance?.onSonosPosition(posMs));
-
       await sonos.onSonosChange((state) => {
         applySonosStateToEngine(state, lastArtUrl, wasTvMode, lastPaletteSig, lastChosen);
         // LÅTENS MINNE (11-13, källarväxlingen): ett Sonos-spår med namn och vanlig låtlängd är EN låt - då är låtgränsen säker och ett
@@ -481,8 +462,6 @@ async function startSonosSubsystem(): Promise<void> {
         // Sätts före låtbyteshinten nedan så nya låtens minne börjar i rätt läge.
         alsaMic?.setAnalyserBoundSure?.(!state.isTvMode && !!state.trackName && (state.durationMs ?? 0) > 0 && (state.durationMs ?? 0) <= SONG_MAX_MS);
         noteTrackName(state.trackName ?? null, state.artistName ?? null);
-        // Latklockan: mata varje uppdatering. Den plockar sjalv ut flankarna.
-        engineInstance?.onSonosPosition(state.positionMs ?? null);
         // TV-läge håller motorn IGÅNG så den reaktiva TV-profilen tickar.
         // Idle gäller enbart äkta "spelar inte".
         const playing = typeof state.playbackState === 'string'

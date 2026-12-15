@@ -13,7 +13,18 @@ import { isDebugEnabled } from './debugLog.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, copyFileSync, statSync, unlinkSync } from 'node:fs';
 import { appendFile, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { songKey } from './songStore.js';
+
+/** Nyckeln. Normaliserad så små stavningsskillnader från Sonos inte ger dubbletter. */
+export function songKey(artist: string, title: string): string {
+  const n = (s: string) => (s || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')      // diakriter bort: "för" och "for" samma
+    .replace(/\s*[-–—]\s*(radio edit|remaster(ed)?( \d{4})?|single version|live)\b.*$/i, '')
+    .replace(/\s*\((radio edit|remaster(ed)?( \d{4})?|single version)\)\s*$/i, '')
+    .replace(/[^a-z0-9]+/g, '');
+  return n(artist) + '|' + n(title);
+}
 
 export interface TempoHit { bpm: number; rawBpm: number; source: string; matchArtist: string; matchTitle: string; id: number; score: number; genre?: string }
 export interface TempoCacheEntry {

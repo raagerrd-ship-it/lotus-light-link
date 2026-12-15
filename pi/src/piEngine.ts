@@ -4,7 +4,7 @@
  *   MOTOR (kedjan/motor.ts) kör blocken INPUT → (analysatorn) → DIRIGENT → EFFEKT → HEARTBEAT → OUTPUT i kedjan/.
  *   Delarna runt kedjan, en fil per roll:
  *     installningar.ts  kalibreringen, TV-överlägget, rå-läget, idle-färgen, tick-konstanterna
- *     show.ts           låtbytet, låtklockan, tempofacit/inlärningen
+ *     latbyte.ts        låtbytet, tempofacit/inlärningen
  *     tickSynk.ts       ticken i fas med radions anslutningshändelser, guard-svepet, rastermätaren
  *     lampa.ts          BLE-ägarskapet, play/paus, viloläget och frånkopplingen, ägarvakten, mic-safe-mode
  *     drift.ts          minnet och GC (låtbytesstädningen, GC-mätaren)
@@ -22,7 +22,7 @@ import { LotusEffekt, LOTUS_EFFEKTER, type LotusLjus } from './kedjan/effekt.js'
 import { LotusHeartbeat } from './kedjan/heartbeat.js';
 import { LotusOutput } from './kedjan/output.js';
 import { Installningar, type LightCalibration } from './installningar.js';
-import { Show } from './show.js';
+import { Latbyte } from './latbyte.js';
 import { TickSynk, TICK_PERIOD_MS } from './tickSynk.js';
 import { Lampa } from './lampa.js';
 import { Drift } from './drift.js';
@@ -44,7 +44,7 @@ export class PiLightEngine {
 
   // ── Delarna ──
   private readonly _inst: Installningar;
-  private readonly _showen: Show;
+  private readonly _latbyte: Latbyte;
   private readonly _synk = new TickSynk((): void => this.tickInner());
   private readonly _drift = new Drift();
   private readonly _diagn = new Diagnostik();
@@ -71,7 +71,7 @@ export class PiLightEngine {
 
   constructor(tickMs = 25) {
     this._inst = new Installningar(tickMs);
-    this._showen = new Show(this._inst);
+    this._latbyte = new Latbyte(this._inst);
     this._hb.nollstallForm();
     this._inst.rakna();
     setSlotLeaseMs(Math.round(TICK_PERIOD_MS * 0.6)); // synk: leasen får aldrig blockera nästa rasterfasade write
@@ -86,14 +86,14 @@ export class PiLightEngine {
     setSlotLeaseMs(Math.round(TICK_PERIOD_MS * 0.6));
   }
   getCalibration(): LightCalibration { return this._inst.cal; }
-  /** configServer läser `engine.cal` direkt (/api/toggles, statusens beatMode) - förr motorns eget fält. */
+  /** configServer läser `engine.cal` direkt (statusens beatMode) - förr motorns eget fält. */
   get cal(): LightCalibration { return this._inst.cal; }
   reloadCalibration(): void { this._inst.reload(); }
   /** TV-lage pa/av (Sonos spelar htastream). */
   setTvMode(on: boolean): void {
     if (on === this._inst.tvMode) return;
     this._hb.tvSm = -1;
-    if (on) this._showen.tvBorjar();
+    if (on) this._latbyte.tvBorjar();
     this._inst.setTvMode(on);
   }
   isTvMode(): boolean { return this._inst.tvMode; }
@@ -129,15 +129,13 @@ export class PiLightEngine {
     this._analysisTap = cb;
   }
 
-  // ── Låtbytet, låtklockan och tempofacit ──
-  setMetaVerdictSaver(fn: ((artist: string, title: string, verdict: string, analyserBpm: number, ratio: number) => void) | null): void { this._showen.setMetaVerdictSaver(fn); }
-  setLearnSaver(fn: ((artist: string, title: string, summary: Record<string, number>) => void) | null): void { this._showen.setLearnSaver(fn); }
-  setMetaTempo(bpm: number, source: string, artist: string, title: string): void { this._showen.setMetaTempo(bpm, source, artist, title); }
-  get metaTempo(): { bpm: number; source: string; ratio: number; verdict: string; drives: boolean } { return this._showen.metaTempo; }
-  onSonosPosition(posMs: number | null): void { this._showen.onSonosPosition(posMs); }
-  get songPositionMs(): number | null { return this._showen.songPositionMs; }
-  get memoryStatus() { return this._showen.memoryStatus; }
-  notifyTrackChange(artist?: string | null, title?: string | null): void { this._showen.notifyTrackChange(artist, title); }
+  // ── Låtbytet och tempofacit ──
+  setMetaVerdictSaver(fn: ((artist: string, title: string, verdict: string, analyserBpm: number, ratio: number) => void) | null): void { this._latbyte.setMetaVerdictSaver(fn); }
+  setLearnSaver(fn: ((artist: string, title: string, summary: Record<string, number>) => void) | null): void { this._latbyte.setLearnSaver(fn); }
+  setMetaTempo(bpm: number, source: string, artist: string, title: string): void { this._latbyte.setMetaTempo(bpm, source, artist, title); }
+  get metaTempo(): { bpm: number; source: string; ratio: number; verdict: string; drives: boolean } { return this._latbyte.metaTempo; }
+  get memoryStatus() { return this._latbyte.memoryStatus; }
+  notifyTrackChange(artist?: string | null, title?: string | null): void { this._latbyte.notifyTrackChange(artist, title); }
 
   // ── Lampan: BLE, play/paus, viloläge ──
   get playing(): boolean { return this._lampa.playing; }
@@ -157,7 +155,7 @@ export class PiLightEngine {
 
   // ── Diagnostik ──
   getDiagnostics(): DiagSnapshot { return diag; }
-  getBeatInfo(): BeatInfo { return beatInfo(this._hb, this._dir.val, this._inst.cal, this._showen.reacqUntil); }
+  getBeatInfo(): BeatInfo { return beatInfo(this._hb, this._dir.val, this._inst.cal, this._latbyte.reacqUntil); }
   /** Slagstarter (väggtid = slaget − lead) sedan sinceMs, kronologiskt (events.pulses för PC-analysens slagfas). */
   getRecentPulses(sinceMs: number): number[] { return this._hb.tider.pulser(sinceMs); }
   getSyncDiag() { return this._synk.getSyncDiag(); }
@@ -173,7 +171,7 @@ export class PiLightEngine {
       if (this._synk.aktiv && this._lampa.playing && this._lampa.owner === 'active') {
         const bands = getLatestBands();
         // Tempofacit och inlärning (statistik, styr inget ljus). Takten och pulsen räknas i blocken ur analysatorns klocka.
-        this._showen.tempoFacit();
+        this._latbyte.tempoFacit();
         // Analys-tap: rapportera RÅ band/flux (oförvrängd källa) @75Hz till recorder.
         if (this._analysisTap && bands) {
           this._analysisTap(bands.bassRms, bands.midHiRms, bands.totalRms, flux);
