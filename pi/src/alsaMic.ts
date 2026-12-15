@@ -27,7 +27,8 @@ import { noteOverrun, noteNativeCall, SLOW_NATIVE_MS } from './runtimeHealth.js'
 // Dynamic import — alsa-capture is vendored as a fork in pi/vendor/alsa-capture/
 // (upstream nan@2.17 is incompatible with Node 24 V8). The fork bumps nan to ^2.26.2.
 // Resolution order: vendored fork → upstream npm pkg. Ingen arecord-reserv (se HARD-FAIL nedan).
-let AlsaCapture: any = null;
+type AlsaKlass = typeof import('alsa-capture').default;   // typerna i types.d.ts; den vendrade bindningen har samma yta
+let AlsaCapture: AlsaKlass | null = null;
 let useNative = false;
 let micBackend: 'alsa-vendored' | 'alsa-npm' | 'none' = 'none';
 let nativeImportError: string | null = null;
@@ -36,7 +37,7 @@ let nativeImportError: string | null = null;
 // arecord-fallback är borttagen. Engine vägrar starta mic om native binding
 // saknas, så vi inte tyst hamnar i ett 30-50ms-läge utan att märka det.
 try {
-  AlsaCapture = (await import('../vendor/alsa-capture/index.js')).default;
+  AlsaCapture = (await import('../vendor/alsa-capture/index.js')).default as AlsaKlass;
   useNative = true;
   micBackend = 'alsa-vendored';
   dlog('[ALSA] Using native alsa-capture (vendored fork, direct snd_pcm_readi)');
@@ -63,7 +64,7 @@ export function getMicBackend(): 'alsa-vendored' | 'alsa-npm' | 'none' {
 }
 
 // ── ENHETEN ─────────────────────────────────────────────────────────────────────────────────────────
-let capture: any = null;
+let capture: InstanceType<AlsaKlass> | null = null;
 // LÄGSTA LATENS: hw:0,0 = rå hårdvara, ingen ALSA plugin-konvertering.
 // Kräver att engine matchar exakt format som soundcardet stödjer (INMP441
 // via google-voicehat-soundcard overlay = S32_LE 48kHz stereo — vilket är
@@ -71,7 +72,7 @@ let capture: any = null;
 let currentDevice = process.env.ALSA_DEVICE ?? 'hw:0,0';
 // INMP441 (Google voiceHAT-soundcard overlay) levererar bara S32_LE.
 // Default till S32_LE; kan överridas via ALSA_FORMAT env för andra mikar.
-let currentFormat: 'S16_LE' | 'S32_LE' = (process.env.ALSA_FORMAT as any) ?? 'S32_LE';
+let currentFormat: 'S16_LE' | 'S32_LE' = (process.env.ALSA_FORMAT as 'S16_LE' | 'S32_LE' | undefined) ?? 'S32_LE';
 
 export function getAlsaDevice(): string {
   return currentDevice;
