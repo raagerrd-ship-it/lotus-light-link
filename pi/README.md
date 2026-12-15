@@ -247,7 +247,7 @@ systemctl status lotus-light-engine
 
 | File | Description |
 |---|---|
-| `src/index.ts` | Main entry — boots all subsystems |
+| `src/index.ts` | Main entry — boots all subsystems (uppstarten och main; delsystemens start ligger i `src/delsystem.ts`) |
 | `src/alsaMic.ts` | ALSA mic → ring buffer → FFT bands (event-driven) |
 | `src/fftRadix2.ts` | Custom zero-alloc radix-2 Cooley-Tukey FFT (512-point) |
 | `src/nobleBle.ts` | noble BLE driver for BLEDOM protocol |
