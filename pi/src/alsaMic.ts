@@ -163,23 +163,12 @@ let _overrunLogAt = 0;
 // ── INSPELAREN (recorder/recorder.ts) ───────────────────────────────────────────────────────────────
 // Förbuffert, råfångst och fångstlogik bor i en egen modul BREDVID analysatorn (samma fil i pi-dmx).
 // Härifrån lämnas bara råsamplen (vänster kanal, före gain och hi-shelv) per ljudperiod.
-// Funktionerna nedan är tunna genomgångar som vägarna i servern anropar.
 let _recorder: Recorder | null = null;
 let _recScratch = new Float32Array(1024);
 /** Koppla inspelaren till micen (null kopplar ur). */
 export function attachRecorder(r: Recorder | null): void { _recorder = r; }
-export function enablePreroll(on: boolean): void { _recorder?.enablePreroll(on); }
-/** Starta en råfångst (se Recorder.startRaw). Utan inspelare: 0. */
-export function startRawCapture(seconds: number, label?: string, fullRate = false, prerollS = 0): number {
-  return _recorder ? _recorder.startRaw(seconds, label, fullRate, prerollS) : 0;
-}
-export function getRawCaptureStatus(): { active: boolean; seconds: number; done: boolean; label: string } {
-  return _recorder ? _recorder.rawStatus() : { active: false, seconds: 0, done: false, label: '' };
-}
-/** Filnamnsvänligt låtnamn, t.ex. "ricky-rose-utan-dig-90". Tomt om inget angavs. */
-export function getRawCaptureLabel(): string { return _recorder ? _recorder.rawLabel() : ''; }
-/** WAV av det som samlats. Frigör bufferten - den behövs inte i drift. */
-export function getRawCaptureWav(): Buffer | null { return _recorder ? _recorder.takeWav() : null; }
+/** Den kopplade inspelaren (råfångstens vägar i servern anropar den direkt). */
+export function getRecorder(): Recorder | null { return _recorder; }
 
 // ── DELARNA ─────────────────────────────────────────────────────────────────────────────────────────
 // FRYSVAKTEN ligger i frysVakt.ts; sampelloopens summa lämnas dit per ljudperiod (frysPeriod).

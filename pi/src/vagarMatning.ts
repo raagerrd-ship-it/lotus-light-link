@@ -22,11 +22,11 @@ export function matningVagar(app: Express): void {
   // Poängen är att kunna A/B:a analysator-ändringar mot IDENTISK insignal —
   // syntetiska scenarier reproducerar inte de verkliga tempo-felen.
   app.post('/api/raw-capture/start', (req, res) => {
-    const mic: any = attachedMic;
-    if (!mic?.startRawCapture) { res.status(503).json({ error: 'mic ej attachad' }); return; }
+    if (!attachedMic) { res.status(503).json({ error: 'mic ej attachad' }); return; }
+    const rec = attachedMic.getRecorder();
     // `label` = latnamn + facit-BPM, t.ex. "Ricky Rose - Utan Dig 90". Foljer med
     // ut i filnamnet sa klippet inte blir facit-lost nar det hamnar i testbanken.
-    const sec = mic.startRawCapture(Number(req.body?.seconds) || 30, String(req.body?.label ?? ''), req.body?.fullRate === true);   // fullRate (11-12): 48 kHz, hogst 150 s - underlag till klockarenan
+    const sec = rec ? rec.startRaw(Number(req.body?.seconds) || 30, String(req.body?.label ?? ''), req.body?.fullRate === true) : 0;   // fullRate (11-12): 48 kHz, hogst 150 s - underlag till klockarenan
     res.json({ ok: true, seconds: sec, label: String(req.body?.label ?? '') });
   });
   // ── FACIT FRAN PC:N (09-19) ── PC:n HAMTAR snuttar och skriver facit tillbaka: inga portar att
@@ -135,14 +135,14 @@ export function matningVagar(app: Express): void {
     try { res.json(await attachedTempoCache.listFull()); } catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }   // fran disk (tempo-minnet)
   });
   app.get('/api/raw-capture/status', (_req, res) => {
-    const mic: any = attachedMic;
-    if (!mic?.getRawCaptureStatus) { res.status(503).json({ error: 'mic ej attachad' }); return; }
-    res.json(mic.getRawCaptureStatus());
+    if (!attachedMic) { res.status(503).json({ error: 'mic ej attachad' }); return; }
+    res.json(attachedMic.getRecorder()?.rawStatus() ?? { active: false, seconds: 0, done: false, label: '' });
   });
   app.get('/api/raw-capture/wav', (_req, res) => {
-    const wav = (attachedMic as any)?.getRawCaptureWav?.();
+    const rec = attachedMic?.getRecorder() ?? null;
+    const wav = rec?.takeWav();
     if (!wav) { res.status(404).json({ error: 'ingen inspelning klar' }); return; }
-    const slug = (attachedMic as any)?.getRawCaptureLabel?.() || 'capture';
+    const slug = rec?.rawLabel() || 'capture';
     res.setHeader('Content-Type', 'audio/wav');
     res.setHeader('Content-Disposition', 'attachment; filename="' + slug + '.wav"');
     res.send(wav);
