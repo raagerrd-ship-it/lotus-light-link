@@ -4,8 +4,7 @@
  *   MOTOR (kedjan/motor.ts) kör blocken INPUT → (analysatorn) → DIRIGENT → EFFEKT → HEARTBEAT → OUTPUT i kedjan/.
  *   Delarna runt kedjan, en fil per roll:
  *     installningar.ts  kalibreringen, TV-överlägget, rå-läget, idle-färgen, tick-konstanterna
- *     show.ts           låtbytet, låtklockan, låtminnet och den inspelade showen (krokar i OUTPUT), synkmätningen mot micen,
- *                       landmärkesinspelningen, tempofacit/inlärningen
+ *     show.ts           låtbytet, låtklockan, tempofacit/inlärningen
  *     tickSynk.ts       ticken i fas med radions anslutningshändelser, guard-svepet, rastermätaren
  *     lampa.ts          BLE-ägarskapet, play/paus, viloläget och frånkopplingen, ägarvakten, mic-safe-mode
  *     drift.ts          minnet och GC (tystnads- och låtbytesstädningen, GC-mätaren)
@@ -59,9 +58,6 @@ export class PiLightEngine {
   private readonly _info: LotusInfo = {
     frame: null, bands: null as any, level: 0, dtMs: 0, tickStart: 0, tickMs: 0, cal: null as any, tc: null as any,
     tv: false, klapp: false, takt: false, bpm: 0, visasMs: 0,
-    pos: (): number | null => this._showen.songPositionMs,
-    show: (pct: number): number => this._showen.steg(pct),
-    showTvatt: (): number => this._showen.tvatt(),
     klappPa: false, sonosVol: 0,
   };
   private readonly _inp = new LotusInput(this._info);
@@ -77,7 +73,7 @@ export class PiLightEngine {
 
   constructor(tickMs = 25) {
     this._inst = new Installningar(tickMs);
-    this._showen = new Show(this._hb, this._out, this._inst);
+    this._showen = new Show(this._out, this._inst);
     this._hb.nollstallForm();
     this._inst.rakna();
     setSlotLeaseMs(Math.round(TICK_PERIOD_MS * 0.6)); // synk: leasen får aldrig blockera nästa rasterfasade write
@@ -137,20 +133,14 @@ export class PiLightEngine {
     this._analysisTap = cb;
   }
 
-  // ── Showen och låtminnet ──
-  setSongLookup(fn: ((artist: string, title: string) => { bpm: number } | null) | null): void { this._showen.setSongLookup(fn); }
-  notifyCaptureStart(seconds: number, label: string): void { this._showen.notifyCaptureStart(seconds, label); }
+  // ── Låtbytet, låtklockan och tempofacit ──
   setMetaVerdictSaver(fn: ((artist: string, title: string, verdict: string, analyserBpm: number, ratio: number) => void) | null): void { this._showen.setMetaVerdictSaver(fn); }
   setLearnSaver(fn: ((artist: string, title: string, summary: Record<string, number>) => void) | null): void { this._showen.setLearnSaver(fn); }
   setMetaTempo(bpm: number, source: string, artist: string, title: string): void { this._showen.setMetaTempo(bpm, source, artist, title); }
   get metaTempo(): { bpm: number; source: string; ratio: number; verdict: string; drives: boolean } { return this._showen.metaTempo; }
-  setSongOffsetSaver(fn: ((artist: string, title: string, ms: number) => void) | null): void { this._showen.setSongOffsetSaver(fn); }
-  enableLandmarks(on: boolean): void { this._showen.enableLandmarks(on); }
-  get songBpm(): number { return this._showen.songBpm; }
   onSonosPosition(posMs: number | null): void { this._showen.onSonosPosition(posMs); }
   songClockState() { return this._showen.songClockState(); }
   get songPositionMs(): number | null { return this._showen.songPositionMs; }
-  get songSection(): string { return this._showen.songSection; }
   get memoryStatus() { return this._showen.memoryStatus; }
   notifyTrackChange(artist?: string | null, title?: string | null): void { this._showen.notifyTrackChange(artist, title); }
 

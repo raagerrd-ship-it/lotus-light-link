@@ -17,8 +17,7 @@
  *   3. UTJÄMNING cal.shapeSmoothUpMs / shapeSmoothDownMs.
  *   4. ATTACK/SLÄPP cal.attackAlpha / releaseAlpha / lowSoftFloor (förr kallat "HEARTBEAT" steg 4 - det är effektens mjukhet, inte
  *               ritningens heartbeat som ligger efter effekten i heartbeat.ts).
- *   5. TAKET    ceilingFrom: nivåformen × uppbyggnad, ettan, sektionsdynamik; låtminnets energikurva, sektioner och drops (bara
- *               med useRecording och ett känt låtminne).
+ *   5. TAKET    ceilingFrom: nivåformen × uppbyggnad, ettan.
  *   6. EFFEKTEN HJÄRTSLAG (kedjan/hjartslag.ts), den enda sedan 12-01. Ut: ljuset (0..1) och heartbeat (andel på).
  * PULSEN (SNABB, se AndningPuls): en funktion av tiden ur analysatorns klocka plus effektens lead och form. Den ger stigtiden och
  * leaden till hjärtslagets klockslag, och statusens puls och fas.
@@ -163,25 +162,6 @@ export const STAMNING = {
  *  bryr sig bara om takt och energi ("vi skulle ju inte bry oss om vers eller inte i lotus"). Energin = frame.bassEnergy och bärs av
  *  heartbeat. Borta: basens partinivå (bassLevel), sektionsdynamiken mot refrängen (sectionLevelVsHighDb), förvarningen före refrängen (expectHighInMs) och sektionstabellen
  *  ur låtminnet (tak och pulsdjup per del). */
-/**
- * UPPSPELNING: låtens EGEN energikurva driver taket (låtminnet). Offline är HELA låtens dynamik känd, så fönstret sätts mot låtens
- * egen 95-percentil - en gång, korrekt - i stället för att gissa taket ur de senaste sekunderna.
- *
- * DROPS UR MINNET, FYRADE I FÖRVÄG: realtidsanalysen upptäcker en drop först när energin redan stigit; med en tidslinje kan den
- * fyras FÖRE. 120 ms är samma värde som pi-dmx kommit fram till för samma sak.
- */
-const DROP_PRE_MS = 120;
-/**
- * FÖRVÄNTAN: med dropen känd i förväg kan ljuset BYGGA UPP mot den. Formen är den klassiska: en DIPP först, sedan en stigning -
- * utan dippen märks inte uppbyggnaden.
- *
- * PROVAT OCH BORTTAGET 2026-09-02: dubbla presentationstakten när det lagrade tempot var långsamt (78.9 -> 158). Den verkliga
- * orsaken till "blinkar inte" var sektionsbuggen (en låt vars enda sektion hette `intro` dämpades permanent), och dubblingen lade
- * varannan puls MELLAN slagen ("bara fladdrig"). Minnet lagrar det tempo modellen hittade slagen på - presentera i det.
- */
-const BUILD_MS = 5000;   // ~4 takter i 120 BPM
-const BUILD_DIP = 0.45;  // hur djupt det sjunker vid start
-const BUILD_TOP = 0.35;  // hur högt det är precis före dropen
 
 /** Diagnostikfälten TV-formen skriver (DiagSnapshot i diagnostik.ts). */
 export interface EffektDiag { wlevel?: number; wdb?: number; wdbSlow?: number; anchorDb?: number }
@@ -214,7 +194,6 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   tyst = false;
   // ── taket och effekterna ──
   private readonly _psOut: PulseSplitOut = { p: 0, pn: 0, one: 0 };
-  private _pbShape = 0;
   private _ceilMedel = 0;
   /** Taket som ljusvågen har nått (v5): vågen tonar upp till taket över slagets halva stigtid, ner följer den taket direkt. */
   private _takV = 0;
@@ -222,15 +201,6 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _slagStart = NaN;
   private _visT = NaN; private _formUt = -1; private _hDir = 0;   // jämna kurvan (j1): senaste visning, ljuset ut, riktningen
   private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469; private _kVakt = NaN;   // kickarna: dalen sedan förra kicken, dess tid, intervallet, senaste räknade slaget
-  /** Alltid 1 (ingen sektionsskala sedan 11-30), kvar för diagnostiken i show.ts. */
-  readonly secScale = 1;
-  dropIdx = 0;
-  dropBoost = 0;
-  // ── låtminnet (sätts vid låtbyte) ──
-  private _parts: any[] | undefined;
-  private _drops: any[] | undefined;
-  private _pbEnergy: number[] | null = null;   // 0..255, 100 ms-raster
-  private _pbRef = 0;                          // låtens 95-percentil
 
   private _underSedan = NaN;   // när nivån gick under tystnadsgrinden (NaN = över)
   constructor(private readonly periodMs: number, private readonly diag: EffektDiag) {}
@@ -257,20 +227,6 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     if (!Number.isFinite(this.smoothed)) this.smoothed = 0;
     if (!Number.isFinite(this._wlevelSm)) this._wlevelSm = undefined;
     if (!Number.isFinite(this._bassSm)) this._bassSm = undefined;
-  }
-  /** Låtbyte: nollställ låtminnets del; hit = minnesposten (null = okänd låt). */
-  nyLat(hit: any | null): void {
-    this._pbEnergy = null; this._pbRef = 0; this._pbShape = 0;
-    this.dropIdx = 0; this.dropBoost = 0;
-    this._parts = hit?.parts; this._drops = hit?.drops;
-    if (!hit) return;
-    // Referensnivå ur låtens EGEN fördelning (95-percentilen, inte maxvärdet).
-    const e: number[] | undefined = hit.energy;
-    if (e && e.length > 50) {
-      const srt = [...e].sort((x, y) => x - y);
-      this._pbRef = srt[Math.floor(srt.length * 0.95)] || 0;
-      this._pbEnergy = this._pbRef > 0 ? e : null;
-    } else { this._pbEnergy = null; this._pbRef = 0; }
   }
 
   steg(ljus: LotusLjus, pa: number, info: LotusInfo, _val: DirigentVal): LotusLjus {
@@ -386,67 +342,8 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     // buildUp OCH ettan höjer TAKET (adderas inte ovanpå — då klampar de bort pulsen)
     const _f = info.frame;
     const bu = (_f && (_f as any).buildUp) ? (_f as any).buildUp : 0;
-    // UPPSPELNING: taket ur låtens egen energikurva (låtminnet). Faller tillbaka på micen så fort klockan tappar.
-    let shapeUse = shapeSm;
-    if (this._pbEnergy) {
-      const _p = info.pos();
-      if (_p != null && _p >= 0) {
-        // INTERPOLERA MELLAN FACKEN (kurvan har 100 ms upplösning; trappstegen syntes genom fönstret som fladder).
-        const fi = _p / 100;
-        const i = Math.floor(fi);
-        if (i >= 0 && i + 1 < this._pbEnergy.length) {
-          const fr = fi - i;
-          const e0 = this._pbEnergy[i], e1 = this._pbEnergy[i + 1];
-          const v = (e0 + (e1 - e0) * fr) / this._pbRef;
-          const db = 20 * Math.log10(Math.max(v, 1e-4));
-          const win = Math.max(1, cal.windowDb ?? 10);
-          let sh = (db + win) / win;
-          if (sh < 0) sh = 0; else if (sh > 1) sh = 1;
-          // Egen tidskonstant (80 ms): signalen är redan slät och interpolerad.
-          const a2 = Math.min(1, tickMs / 80);
-          this._pbShape += (sh - this._pbShape) * a2;
-          shapeUse = this._pbShape;
-        }
-      }
-    }
     // TAKET (kedjan/puls.ts ceilingFrom): nivåform × uppbyggnad, ettan lyfter. Ingen sektionsdynamik (11-30).
-    const ceil = ceilingFrom(shapeUse, bu, cal.buildUpGain ?? 0, one, cal.barAccentLift ?? 0.30, 0, 0, 1);
-
-    // DROPS UR MINNET: fyras DROP_PRE_MS före sin tidpunkt. Index går bara framåt; hoppar positionen bakåt (seek) söks det om.
-    const _drops = this._drops;
-    if (_drops && _drops.length) {
-      const _pos = info.pos();
-      if (_pos != null) {
-        if (this.dropIdx > 0 && _drops[this.dropIdx - 1] && _pos < _drops[this.dropIdx - 1].t - 2000) {
-          this.dropIdx = 0;                       // spolat bakåt
-          while (this.dropIdx < _drops.length && _drops[this.dropIdx].t + DROP_PRE_MS < _pos) this.dropIdx++;
-        }
-        while (this.dropIdx < _drops.length && _pos >= _drops[this.dropIdx].t - DROP_PRE_MS) {
-          const _d = _drops[this.dropIdx++];
-          // Bara om vi är NÄRA i tiden: en klocka som just hittat rätt får inte spela upp hela låtens drops på en gång.
-          if (Math.abs(_pos - _d.t) < 1500) this.dropBoost = Math.max(this.dropBoost, _d.s ?? 0.5);
-        }
-      }
-    }
-    // FÖRVÄNTAN: bygg upp mot nästa drop (dipp först, stigning sedan).
-    let _build = 1;
-    if (_drops && this.dropIdx < _drops.length) {
-      const _p2 = info.pos();
-      if (_p2 != null) {
-        const _dt = _drops[this.dropIdx].t - _p2;
-        if (_dt > 0 && _dt < BUILD_MS) {
-          const _u = 1 - _dt / BUILD_MS;      // 0 vid start, 1 vid dropen
-          const _sh = _drops[this.dropIdx].s ?? 0.5;
-          _build = 1 - BUILD_DIP * _sh * (1 - _u)
-                     + BUILD_TOP * _sh * (_u * _u);
-        }
-      }
-    }
-    // Avklingning: ~350 ms till halva.
-    if (this.dropBoost > 0) {
-      this.dropBoost *= Math.exp(-tickMs / 500);
-      if (this.dropBoost < 0.01) this.dropBoost = 0;
-    }
+    const ceil = ceilingFrom(shapeSm, bu, cal.buildUpGain ?? 0, one, cal.barAccentLift ?? 0.30, 0, 0, 1);
 
     // ── 6. EFFEKTEN HJÄRTSLAG. ──
     // TAKTENS VIKT w (0..1): in över cal.dirigentInMs (0,3 s) när takten låser, ut över cal.dirigentUtMs (1,5 s) när den tappas.
@@ -462,12 +359,11 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     const mj = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5))), mh = Math.min(mj, 0.5), lugn = Math.max(0, 2 * mj - 1);
     // TAKET FÖLJER LÅTENS ENERGI (ägaren 11-30: "jag vill ju att taket skall följa låtens energi"; 12-01: "en är taket som skall
     // instant kunna gå upp och sjunker sedan sakta över flera sekunder. Nästa är hur lampan lyser och formar vågen"): upp direkt, ner
-    // över ANDNING.slowMs (2,5 s), räknat från golvet (ANDNING.golv = släckt tak). Förväntan och dropen lyfter som förut.
+    // över ANDNING.slowMs (2,5 s), räknat från golvet (ANDNING.golv = släckt tak).
     this._ceilMedel = (this._ceilMedel <= 0 || ceil >= this._ceilMedel) ? ceil : this._ceilMedel + (ceil - this._ceilMedel) * Math.min(1, tickMs / ANDNING.slowMs);
     let tak: number;
     { const _g = ANDNING.golv, _m = this._ceilMedel > _g ? (this._ceilMedel - _g) / (1 - _g) : 0;
-      tak = Math.max(0.001, _m * _build * STAMNING.ljus * (1 - STAMNING.ljusLugn * lugn)); }
-    if (this.dropBoost > 0) tak += this.dropBoost * (1 - tak);
+      tak = Math.max(0.001, _m * STAMNING.ljus * (1 - STAMNING.ljusLugn * lugn)); }
     if (tak > 1) tak = 1; else if (tak < 0) tak = 0;
     // HÖRS PULSEN (ägaren: "hörs ingen puls vill jag inte se en puls men den skall ju fortfarande 'räkna' i bakgrunden"): basenergins
     // sväng (topp - dal), räknad i kärnan (hjartslag.ts horbarhet).

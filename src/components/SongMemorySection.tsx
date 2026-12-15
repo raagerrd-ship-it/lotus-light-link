@@ -26,24 +26,24 @@ export function SongMemorySection({ piBase }: { piBase: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [mode, setMode] = useState<{ beatMode: string; songBpm: number; track: string | null } | null>(null);
   /**
-   * De tva reglagen. null = inte hamtade an, sa vi inte ritar ett falskt lage
+   * Reglaget "Spela in". null = inte hamtat an, sa vi inte ritar ett falskt lage
    * innan motorn svarat.
    */
-  const [toggles, setToggles] = useState<{ record: boolean; use: boolean } | null>(null);
+  const [toggles, setToggles] = useState<{ record: boolean } | null>(null);
 
   useEffect(() => {
     fetch(`${piBase}/api/calibration`, { signal: AbortSignal.timeout(4000) })
       .then((r) => r.json())
       .then((d) => {
         const c = d?.cal ?? d ?? {};
-        setToggles({ record: c.recordEnabled !== false, use: c.useRecording !== false });
+        setToggles({ record: c.recordEnabled !== false });
       })
       .catch(() => { /* utan svar later vi reglagen vara dolda */ });
   }, [piBase]);
 
-  const setToggle = useCallback((key: 'recordEnabled' | 'useRecording', v: boolean) => {
-    setToggles((t) => (t ? { ...t, [key === 'recordEnabled' ? 'record' : 'use']: v } : t));
-    // PUT:en slar ihop mot befintlig kalibrering, sa tva falt racker att skicka.
+  const setToggle = useCallback((key: 'recordEnabled', v: boolean) => {
+    setToggles((t) => (t ? { ...t, record: v } : t));
+    // PUT:en slar ihop mot befintlig kalibrering, sa ett falt racker att skicka.
     fetch(`${piBase}/api/calibration`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -136,15 +136,6 @@ export function SongMemorySection({ piBase }: { piBase: string }) {
               </div>
             </div>
             <Toggle checked={toggles.record} onChange={(v) => setToggle('recordEnabled', v)} />
-          </div>
-          <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-border">
-            <div className="min-w-0">
-              <div className="text-[13px]">Använd inspelning</div>
-              <div className="text-[10px] text-muted-foreground">
-                Av = realtidsanalys även för låtar som finns i minnet. Verkar direkt.
-              </div>
-            </div>
-            <Toggle checked={toggles.use} onChange={(v) => setToggle('useRecording', v)} />
           </div>
         </div>
       )}

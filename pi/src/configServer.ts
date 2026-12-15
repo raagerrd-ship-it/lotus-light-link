@@ -484,29 +484,17 @@ export function startConfigServer(port = 3050): void {
     // Motorn ager bade micen och klockan och ar den enda som kan svara pa var i
     // laten det forsta samplet togs.
     const posMs = (attachedEngine as any)?.songPositionMs ?? null;
-    // Motorn samlar landmarken parallellt med ljudet — samma FFT som sedan
-    // matchar dem, sa de tva sidorna ar symmetriska.
-    try { (attachedEngine as any)?.notifyCaptureStart?.(sec, String(req.body?.label ?? '')); } catch { /* diagnostik */ }
     res.json({ ok: true, seconds: sec, label: String(req.body?.label ?? ''), positionMs: posMs });
   });
-  /** Landmarkesvagens takt — for att kunna se att den lever och hur tat den ar. */
   /**
-   * De tva reglagen, som ren text — for `lotus-corpus.sh`, som ar ett skalskript
+   * Reglaget "Spela in", som ren text — for `lotus-corpus.sh`, som ar ett skalskript
    * och inte ska behova tolka hela statusen for att veta om den far spela in.
    */
   app.get('/api/toggles', (_req, res) => {
     const c: any = (getEngine() as any)?.cal ?? {};
     res.type('text/plain').send(
       `recordEnabled=${c.recordEnabled !== false ? 1 : 0}
-` +
-      `useRecording=${c.useRecording !== false ? 1 : 0}
 `);
-  });
-  app.get('/api/landmarks', async (_req, res) => {
-    try {
-      const mic: any = await import('./alsaMic.js');
-      res.json(mic.getLandmarkStats ? mic.getLandmarkStats() : { frames: 0, emitted: 0 });
-    } catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }
   });
   // ── FACIT FRAN PC:N (09-19) ── PC:n HAMTAR snuttar och skriver facit tillbaka: inga portar att
   // oppna, ingen PC-adress pa Pi:n. Snutten ar 30 s @48 kHz (samma ljud som analysatorn), raderas
@@ -738,17 +726,9 @@ export function startConfigServer(port = 3050): void {
       if (f) {
         analyserFrame = {
           bpm: f.bpm, bpmConfidence: f.bpmConfidence,
-          // Vad LATMINNET gav for den lat som spelas, eller 0 om okand. Gor det
-          // synligt om motorn kor pa ett KANT tempo eller pa realtidsgissningen.
-          songBpm: (getEngine() as any)?.songBpm ?? 0,
-          // 'minne'  = kort tempo fran latminnet (kand lat)
-          // 'analys' = realtidsanalysen (okand lat) -- samma vag som forr
-          // Reglaget maste synas har ocksa: star det pa "analys" nar inspelningen
-          // ar avstangd sager UI:t sanningen om vad som faktiskt driver ljuset.
+          // 'analys' = realtidsanalysen
           // 'katalog' = publicerat BPM (Deezer via Sonos artist+titel) som stamde med analysatorn
-          beatMode: (((getEngine() as any)?.songBpm ?? 0) > 0
-            && (getEngine() as any)?.cal?.useRecording !== false) ? 'minne'
-            : ((getEngine() as any)?.metaTempo?.drives ? 'katalog' : 'analys'),
+          beatMode: (getEngine() as any)?.metaTempo?.drives ? 'katalog' : 'analys',
           metaTempo: (getEngine() as any)?.metaTempo ?? null,
           memory: (getEngine() as any)?.memoryStatus ?? null,
           intensity: f.intensity, buildUp: f.buildUp, inRiser: f.inRiser,
@@ -1058,11 +1038,6 @@ export function startConfigServer(port = 3050): void {
     // `audioClock` i kalibreringen styr ljudklockan i REALTID (A/B utan omstart).
     if ('audioClock' in req.body) {
       import('./alsaMic.js').then((m) => m.setAudioClockEnabled(!!(merged as any).audioClock)).catch(() => {});
-    }
-    // Landmarkesvagen foljer "Anvand inspelning" live — av = noll kostnad (spektrumsinken kopplas bort).
-    if ('useRecording' in req.body) {
-      engine.enableLandmarks(!!(merged as any).useRecording);
-      console.log(`[fingerprint] landmarkesvagen ${(merged as any).useRecording ? 'PA' : 'AV'} (toggle)`);
     }
     res.json({ ok: true });
   });

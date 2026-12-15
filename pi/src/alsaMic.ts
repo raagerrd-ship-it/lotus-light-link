@@ -21,7 +21,6 @@ import { createAnalyser, type Frame, type Analyser } from './audio-analyser/inde
 import { Analyser as AnalyserClass } from './audio-analyser/index.js';   // uppvarmningens skrapinstans
 import { createSplitBuffers } from './audio-analyser/split.js';
 import type { Recorder } from './recorder/recorder.js';
-import { Fingerprinter, type Landmark } from './fingerprint.js';
 import { noteOverrun, noteNativeCall, SLOW_NATIVE_MS } from './runtimeHealth.js';
 
 
@@ -182,18 +181,10 @@ let ringPos = 0;
 const hsState = new Float64Array(1);
 
 // MIC-TAPPEN: ~130 ms EMA av RÅ (o-gainad) block-RMS. Sedan 11-29 INTE ljusets nivå (den är analysatorns frame.inputRms, se
-// emitBands) - bara mic-hälsan (frysvakten), den lärda gainen, kalibreringen och synken mot showens inspelade energikurva.
+// emitBands) - bara mic-hälsan (frysvakten), den lärda gainen och kalibreringen.
 // TAL SOM SKRIVS PER LJUDPERIOD/HOP (skrapjakten 10-18): en modulvariabel (let) som far ett decimaltal far en ny HeapNumber
 // vid varje skrivning i V8 10 (Node 18 = Pi:ns version); falt i ett objekt skrivs pa plats. Samma varden som forr.
 const _mn = { lightRawRms: 0, lastLightSum: -1, lastFFTTimestamp: 0, latestFrameAt: 0, lastAudioCbAt: 0, stableRmsSince: 0, stableRmsValue: 0, blockRms: 0, blockSec: 0, audioCbBytes: 0 };
-/**
- * RA, O-GAINAD block-RMS -- samma storhet som refinern lagrar i energikurvan.
- *
- * Exporteras enbart for synkmatning. `level` i status duger INTE till det: den
- * har passerat gain, AGC och utjamning, och korrelerade darfor bara r=0.08 mot
- * den lagrade kurvan. Det sag ut som daligt synk men var fel matsticka.
- */
-export function getLightRawRms(): number { return _mn.lightRawRms; }
 let _lastFrameCount = -1;
 let _contentFreezeStreak = 0;
 let _contentFreezeAt = 0;
@@ -370,35 +361,6 @@ export function warmUpAnalyserInBackground(path: string, done: (r: { hops: numbe
   setImmediate(step);
 }
 
-// ── LANDMARKEN: var i inspelningen ar vi? ──────────────────────────────────
-//
-// Analysatorn har redan en krok pa 2048-magnituden (setSpectrumSink, 125 Hz).
-// Ingen extra FFT behovs — landmarkena faller ut ur spektrum som anda raknas.
-//
-// TIDSBASEN KOMMER FRAN LJUDET, inte fran vaggklockan. Antalet mottagna sampel
-// delat med samplingsfrekvensen ar exakt samma tidslinje vid inspelning som vid
-// uppspelning; en vaggklocka hade drivit isar dem och gjort matchningen suddig.
-//
-// KOSTNADSSPARR: ingen lyssnare -> fingeravtrycket rors inte alls. pi-dmx matte
-// att for manga par per ruta drev motorn fran 42 % till 98 % CPU och gav
-// SYNLIGT FLIMMER i render-loopen. Har ska kostnaden vara noll nar ingen bryr
-// sig, och matas innan den far vara pa.
-const fingerprinter = new Fingerprinter();
-const fpScratch: Landmark[] = [];
-let _onLandmarks: ((lm: Landmark[]) => void) | null = null;
-let _fpFrames = 0;
-let _fpEmitted = 0;
-
-/** Lyssna pa landmarken. null stanger av hela vagen. */
-export function onLandmarks(fn: ((lm: Landmark[]) => void) | null): void {
-  _onLandmarks = fn;
-  if (!fn) fingerprinter.reset();
-  analyser.setSpectrumSink(fn ? spectrumSink : null);
-}
-
-/** Latbyte -> ingen parbildning over latgransen. */
-export function resetLandmarks(): void { fingerprinter.reset(); }
-
 /**
  * LJUDHARDAD TID, ms sedan motorstart.
  *
@@ -441,21 +403,6 @@ export function setAudioClockEnabled(on: boolean): void {
   if (on === AUDIO_CLOCK_ON) return;
   AUDIO_CLOCK_ON = on;
   if (!on) analyser.clearAudioClock();
-}
-export function audioClockMs(): number { return fpHopCount * HOP_MS; }
-
-/** Rakneverk for att kunna mata att vagen lever och hur tat den ar. */
-export function getLandmarkStats(): { frames: number; emitted: number } {
-  return { frames: _fpFrames, emitted: _fpEmitted };
-}
-
-function spectrumSink(mag: Float32Array, binHz: number): void {
-  const cb = _onLandmarks;
-  if (!cb) return;
-  _fpFrames++;
-  fpScratch.length = 0;
-  fingerprinter.push(mag, binHz, fpHopCount * HOP_MS, fpScratch);
-  if (fpScratch.length) { _fpEmitted += fpScratch.length; cb(fpScratch); }
 }
 const analyserScratch = new Float32Array(ANALYSER_HOP * FFT_EVERY);   // N kontiguerliga 128-block, se FFT_EVERY
 // Forberedda vyer per block (ingen subarray-allokering 375 ggr/s i hop-loopen).
@@ -518,30 +465,6 @@ export function getRecentKicksInto(out: Float64Array): number {
 /** Senaste slagets kickAtMs (0 = inget an). Allokeringsfri - PLL:en laser den varje tick. */
 export function getLatestKickAt(): number { return _kickLast; }
 
-// ── FIN ENERGIKURVA under inspelning ───────────────────────────────────────
-//
-// Refinern raknade den forr ur WAV-filen i 100 ms-steg. Det ar bara 10 Hz, och
-// showen laser den 50 ganger i sekunden — sa varje trumslags ATTACK smetades ut
-// over ett helt hundradels-fonster. Uppmatt borjade ljuset stiga 120 ms FORE
-// slaget, medan realtidsvagen (som ser 375 Hz) stiger pa slaget.
-//
-// Motorn har ljudet i full upplosning under inspelningen anda, sa den bygger
-// kurvan sjalv i showens egen takt. Da ar det ocksa SAMMA signalvag som realtid,
-// en annan berakning pa en fil.
-// EXAKT showens steg. En energipunkt per showsteg gor uppspelningen till en
-// aterGIVNING och inte en interpolation: det som lagrades ar det som spelas.
-const FINE_STEP_MS = 20;
-const FINE_SAMPLES = Math.round(SAMPLE_RATE * FINE_STEP_MS / 1000);
-let _fine: number[] | null = null;
-let _fineSum = 0, _fineN = 0;
-
-/** Borja samla fin energi (vid inspelningsstart). */
-export function startFineEnergy(): void { _fine = []; _fineSum = 0; _fineN = 0; }
-/** Avsluta och lamna kurvan. null om ingen samling pagick. */
-export function stopFineEnergy(): { energy: number[]; stepMs: number } | null {
-  const e = _fine; _fine = null;
-  return e && e.length > 20 ? { energy: e, stepMs: FINE_STEP_MS } : null;
-}
 let analyserOverBudgetCount = 0;       // hops > budget sedan senaste läsning
 export function getAnalyserCost(): { msEMA: number; msMax: number; hops: number; overBudget: number; budgetMs: number; split: ReturnType<Analyser['getSplitStats']> } {
   // split: delad analysator (LOTUS_ANALYSER_SPLIT=worker): workerns lagg/kostnad/tappade records, null = odelad.
@@ -654,7 +577,7 @@ function emitBands(frame: Frame): void {
   const o = frame.onset;
   // NIVÅN UR ANALYSATORN (11-29, ägaren: "in i analysator skall rå ljuddata gå. Ut skall vi få full information om ljudet"):
   // amplituden = frame.inputRms (ingångens nivå utan AGC, rå per hopp sedan 11-29, analysatorns snabba väg) × micGain (tvåpunkts Sonos-kurva).
-  // Förr räknades den här ur mikrofonens råa block-RMS (lightRawRms, som nu bara mäter mic-hälsan, den lärda gainen och synken).
+  // Förr räknades den här ur mikrofonens råa block-RMS (lightRawRms, som nu bara mäter mic-hälsan och den lärda gainen).
   autoGainFrame(frame.inputRms, _junkSince > 0 || _contentFreezeStreak > 0);
   let amp = frame.inputRms * micGainAuto;
   if (amp > 1) amp = 1;
@@ -992,15 +915,6 @@ function onAudioData(buf: Buffer): void {
     const dt = frameCount / SAMPLE_RATE;
     const a = 1 - Math.exp(-dt / 0.13);
     _mn.lightRawRms = _mn.lightRawRms === 0 ? blockRms : _mn.lightRawRms + (blockRms - _mn.lightRawRms) * a;
-    if (_fine) {
-      // Energisumma, inte RMS-medel: en RMS av RMS:er viktar korta block fel.
-      _fineSum += blockRms * blockRms * frameCount;
-      _fineN += frameCount;
-      while (_fineN >= FINE_SAMPLES) {
-        _fine.push(Math.sqrt(_fineSum / _fineN));
-        _fineSum = 0; _fineN = 0;
-      }
-    }
     if (_micPlaybackGate && _mn.lightRawRms >= STABLE_RMS_MIN) {
       const tol = Math.max(STABLE_RMS_DELTA, _mn.lightRawRms * STABLE_RMS_REL);
       if (_mn.stableRmsSince === 0 || Math.abs(_mn.lightRawRms - _mn.stableRmsValue) > tol) {

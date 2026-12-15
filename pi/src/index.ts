@@ -112,7 +112,7 @@ type EngineModule = typeof import('./piEngine.js');
 let alsaMic: AlsaMicModule | null = null;
 let sonos: SonosModule | null = null;
 let engineMod: EngineModule | null = null;
-/** Latminnet, satt vid boot. null = minnet kunde inte lasas -> motorn kor som forr. */
+/** Latminnets lista (/api/songs), satt vid boot. null = filen kunde inte lasas. */
 let songStoreRef: import('./songStore.js').SongStore | null = null;
 /** Katalogtempo-cachen (tempoLookup.ts), satt vid boot. null = ingen katalog -> analysatorn som forr. */
 let tempoCacheRef: import('./tempoLookup.js').TempoCache | null = null;
@@ -264,11 +264,6 @@ async function ensureEngineInstance(): Promise<void> {
   const tick = savedTickMs >= TICK_MS && savedTickMs <= 50 ? savedTickMs : TICK_MS;
   engineInstance = new engineMod.PiLightEngine(tick);
 
-  // ── LÅTMINNE ──────────────────────────────────────────────────────────────
-  // Sonos ger artist och titel vid varje låtbyte, så identiteten är gratis och
-  // en uppslagstabell räcker — inget ljudfingeravtryck behövs.
-  // Minnet är ett TILLÄGG: saknas filen eller låten beter sig motorn precis som
-  // förr. Laddas en gång; en låt analyseras en gång i sitt liv.
   // ── KATALOGTEMPO (09-18) ── Deezer via Sonos artist+titel, cache per lat. Se tempoLookup.ts.
   // Oberoende av latminnet: faller katalogen bort kor motorn pa analysatorn som forr.
   try {
@@ -299,55 +294,15 @@ async function ensureEngineInstance(): Promise<void> {
     console.log(`[tempo] katalogcache: ${tc.size} låtar, journal ${(tc.bakedBytes / 1024).toFixed(0)} KB inbakad (facit-läge: katalogen driver ${JSON.parse(getItem('light-calibration') || '{}').useMetaTempo === true ? 'PÅ' : 'av'})`);
   } catch (e) { console.log('[tempo] katalogcache kunde inte laddas:', (e as Error).message); }
 
+  // LÅTMINNETS LISTA (songs.json, skrivs av refinern): bara för appens lista och "glöm" (/api/songs). Motorn läser den inte.
   try {
     const { SongStore } = await import('./songStore.js');
     const store = new SongStore(process.env.SONG_STORE || ((await import('./storage.js')).DATA_DIR + '/songs.json'));
     await store.load();
-    // LADDA OM NAR REFINERN SKRIVIT. Motorn laste minnet EN gang vid start medan
-    // refinern skriver till samma fil lopande -- nya latar syntes aldrig utan
-    // omstart. Kollar filens mtime vid varje uppslag (alltsa vid latbyte, ett par
-    // ganger per minut) och laser om bara nar den faktiskt andrats.
-    const storePath = process.env.SONG_STORE || ((await import('./storage.js')).DATA_DIR + '/songs.json');
-    const { statSync } = await import('node:fs');
-    let lastMtime = 0;
-    try { lastMtime = statSync(storePath).mtimeMs; } catch { /* saknas an */ }
-    // MATNING av landmarkesvagens kostnad. pi-dmx matte att for manga par per
-    // ruta drev motorn till 98 % CPU och gav synligt flimmer, sa vagen far vara
-    // pa forst nar den ar matt pa den har hardvaran.
-    // Landmarken behovs BARA for latlaset ("Anvand inspelning"). Med togglen av
-    // ar vagen rent slöseri (~6 hashramar/s + rostning for ett las ingen laser).
-    // Foljer darfor togglen (aven live, se PUT /api/calibration). Flaggan LOTUS_FP ar borta 2026-12-14.
-    let _useRec = false;
-    try { _useRec = !!JSON.parse(getItem('light-calibration') || '{}').useRecording; } catch { /* ingen kal an */ }
-    if (_useRec) {
-      engineInstance.enableLandmarks(true);
-      console.log('[fingerprint] landmarkesvagen PA (useRecording)');
-    } else {
-      console.log('[fingerprint] landmarkesvagen AV (useRecording av)');
-    }
-
-    // Motorn mater sitt eget synkfel per lat och sparar svaret. `store.save()`
-    // skriver om filen, vilket bumpar mtime och far uppslaget nedan att ladda
-    // om -- helt ofarligt, det ar samma data plus korrigeringen.
-    engineInstance.setSongOffsetSaver((a: string, t: string, ms: number) => {
-      void store.setSyncOffset(a, t, ms).catch(() => { /* minnet far aldrig falla motorn */ });
-    });
-    engineInstance.setSongLookup((a: string, t: string) => {
-      try {
-        const m = statSync(storePath).mtimeMs;
-        if (m !== lastMtime) {
-          lastMtime = m;
-          // load() ar async; uppslaget maste svara nu. Nasta latbyte far den
-          // uppdaterade tabellen — en lats fordrojning ar helt oproblematisk.
-          void store.load().then(() => console.log(`[songStore] omladdat, ${store.size} låtar`));
-        }
-      } catch { /* minnet far aldrig falla motorn */ }
-      return store.lookup(a, t);
-    });
     songStoreRef = store;
     console.log(`[songStore] ${store.size} kända låtar`);
   } catch (e) {
-    console.log(`[songStore] kunde inte läsas (${(e as Error).message}) — kör utan minne`);
+    console.log(`[songStore] kunde inte läsas (${(e as Error).message}) — ingen lista`);
   }
   
 

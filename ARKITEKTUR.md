@@ -67,7 +67,7 @@ dimkurvan), dimkurvan (gamma 1,6 i båda) och färgkurvan; inget annat golv ("ou
 
 - **Lotus** följer ritningen (`pi/src/kedjan/`). Enda effekten är hjärtslag: effekten lämnar fullt ljus och heartbeat-blocket
   lägger på energin med kärnan `kedjan/hjartslag.ts`. Kvar utanför ritningen: färgen, TV-läget och klappläget ligger i output,
-  och showen ligger i `show.ts`.
+  och låtbytet, låtklockan och tempofacit ligger i `show.ts` (den inspelade showen togs bort 12-15).
 - **Ladan** följer ritningen i koden (stegplanen `pi-dmx/docs/kedjan/dmx-mot-ritningen-20261130.md` är klar 12-01). Energilagret
   följer basens energi med sin egen mätning. Den delade kärnan provades i ladan (energilagret steg 2-4) och togs tillbaka 12-02:
   på åtta lampor plattade den ut betoningen mellan slagen, både i ljusdomaren och för ägarens öga. Filen `kedjan/hjartslag.ts`

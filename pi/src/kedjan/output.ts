@@ -8,12 +8,11 @@
  *   GOLV OCH TAK  ägarens två rattar (12-02; cal.utGolv och cal.utTak, procent av lampans ljus): ljuset 0..1 mappas om till
  *               golvet..taket innan släckgränsen läggs på. 0 och 100 = hela lampan. Ägaren: "Då får jag ju möjligheten att själv
  *               justera dynamiken enkelt".
- *   [SHOWEN]    krok till lotus-ramen (info.show): en inspelad låtshow ersätter pct (useRecording, av live). Hör inte till ritningen.
  *   [TV-FADE]   bara i TV-läget: egen upp/ner-tidskonstant på slutnivån (cal.tvFadeInMs/OutMs). Hör till TV-effekten men räknas på
- *               slutnivån efter showen, därför här.
+ *               slutnivån, därför här.
  *   STROBESKYDD slutnivån faller aldrig snabbare än cal.fallMinMs och stiger aldrig snabbare än cal.riseMinMs (0 = av).
  *   LAMPFYSIK   avrundning, golv, anti-fladder-dödband (cal.flickerDeadband, perceptuellt skalat), färgkalibreringen (gamma/offset-LUT).
- *   [FÄRGEN]    palettens färg med 3 s-tvining, showens tvätt mot vitt, färg-tilt på spektralbalansen (vilar i effektens tystnad),
+ *   [FÄRGEN]    palettens färg med 3 s-tvining, färg-tilt på spektralbalansen (vilar i effektens tystnad),
  *               och klapp-läget. Hör inte till ritningen (ritningen har ingen färg), ligger här för att de skriver på
  *               samma paket.
  *   SÄNDNING    sendToBLE (1-plats-slot) + frame-tap.
@@ -86,8 +85,6 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
     const outN = toNormalized(g + (tk - g) * ljus.form, floor / 100);
     this.outN = outN;
     let pct = outN * 100;
-    // ── [SHOWEN] ──
-    pct = info.show(pct);
     // ── [TV-FADE] ──
     if (info.tv && ((cal.tvFadeInMs ?? 0) > 0 || (cal.tvFadeOutMs ?? 0) > 0)) {
       if (this.tvPctSm < 0) this.tvPctSm = pct;
@@ -118,15 +115,8 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
     }
     this.lastSentPct = pct;
 
-    // ── [FÄRGEN]: palettens mål, showens tvätt mot vitt (huen behålls), tidsbaserad tvining ──
-    const _wash = info.showTvatt();
-    if (_wash >= 0 && this.palette.length > 0) {
-      const pc = this.palette[0];
-      this.colorTarget[0] = pc[0] + (255 - pc[0]) * _wash;
-      this.colorTarget[1] = pc[1] + (255 - pc[1]) * _wash;
-      this.colorTarget[2] = pc[2] + (255 - pc[2]) * _wash;
-      this._lastSeenPaletteVersion = this.paletteVersion;
-    } else if (this.paletteVersion !== this._lastSeenPaletteVersion && this.palette.length > 0) {
+    // ── [FÄRGEN]: palettens mål, tidsbaserad tvining ──
+    if (this.paletteVersion !== this._lastSeenPaletteVersion && this.palette.length > 0) {
       const p0 = this.palette[0];
       this.colorTarget[0] = p0[0];
       this.colorTarget[1] = p0[1];

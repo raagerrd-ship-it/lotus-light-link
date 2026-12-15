@@ -134,14 +134,6 @@ export interface LightCalibration {
    * Redan lagrade latar paverkas inte.
    */
   recordEnabled: boolean;
-  /**
-   * Ska en lagrad inspelning anvandas for uppspelning? AV = motorn kor
-   * realtidsvagen aven for latar den kanner igen.
-   *
-   * Verkar DIREKT, utan att invanta ett latbyte — den finns for att kunna
-   * jamfora de tva vagarna mot samma lat.
-   */
-  useRecording: boolean;
   /** FACIT, inte styrning (09-18): katalogtempot (Deezer via Sonos artist+titel) doms alltid mot analysatorn och
    *  loggas per lat i tempo-cache.json; bara med true far det DRIVA gridet (testlage). Lampan ska ga pa var analysator. */
   useMetaTempo: boolean;
@@ -244,7 +236,6 @@ const DEFAULT_CAL: LightCalibration = {
   beatTrustFloor: 0.35,      // golvet är den viktiga halvan: modulation på transienter
   recordFrames: 0,
   recordEnabled: true,
-  useRecording: true,
   useMetaTempo: false,       // 09-18: FACIT-lage. Katalogen (Deezer) doms mot analysatorn och loggas; true = lat den driva (test)
   beatTempoSmoothS: 12,      // 09-19: "Kla av mig": ogonblicksvardet 97-108 pa 45 s, medianen 101 hela tiden -> 8 om-ankringar blev 0
 
@@ -303,6 +294,7 @@ const DROPPED_CAL_KEYS = [
   // DROP-BLIXTEN BORTTAGEN 11-30 (egen basdetektor som skrev full styrka förbi kedjan; av live). Analysatorns drop (frame.dropCount)
   // och låtminnets drops i effekten är kvar.
   'dropEnabled', 'dropSensitivity', 'dropFlashMs', 'dropSource',
+  'useRecording',   // den inspelade showen och låtminnets ljus borttagna 12-15: ljuset har en väg (kedjan)
 ];
 
 
