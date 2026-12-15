@@ -1,7 +1,7 @@
 /**
  * HJÄRTSLAG (lotus, 2026-12-01, ägaren: "nu en som är mer som heartbeat, fast optimerad efter nya motorn"). Den gamla
  * heartbeat-känslan: ljuset slår till direkt med basen och klingar av. Byggd på nya motorn i tre delar:
- *   KLOCKAN    när takten är låst tänds slaget i förväg ur analysatorns klocka (start, stigtid och lead ur klockans puls i effekt.ts), så
+ *   KLOCKAN    när takten är låst tänds slaget i förväg ur analysatorns klocka (start, stigtid och lead ur slagtiderna i lotus kedjan/heartbeat.ts), så
  *              toppen landar PÅ slaget. Gamla heartbeat kunde bara reagera och kom alltid kedjans latens efter ljudet. Slagets
  *              höjd är de senaste slagens verkliga höjd (HJARTSLAG.minne), så klockans slag och ljudets slag möts på samma nivå.
  *              PER PLATS I TAKTEN (energilagret steg 4, 2026-12-02): höjden minns för varje plats för sig (HJARTSLAG.platser;
@@ -21,7 +21,7 @@
  * Små lyft (under HJARTSLAG.minLyft) släpps inte igenom, så bruset mellan slagen blir inte fladder. Tystnad = vilonivån.
  * HÖRS INGEN PULS SYNS INGEN (ägarens regel; 12-01 "är mycket fladder på lotus" på en ballad utan takt): ljudets lyft skalas med
  * hörbarheten, precis som klockans slag. Förut räknades energin upp mot sitt eget spann även när spannet bara var brus.
- * Effekten styr nivån själv (nej-vägen förbi motorns heartbeat-block). Ingen egen klocka och ingen egen
+ * Vågen i heartbeat-blocket (lotus kedjan/heartbeat.ts lägger taket på). Ingen egen klocka och ingen egen
  * mätning av ljudet: bara analysatorns ram.
  */
 export const HJARTSLAG = {
