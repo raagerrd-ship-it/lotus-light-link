@@ -2,15 +2,13 @@
  * HEARTBEAT = ENERGILAGRET (lotus). Ligger EFTER effekten: effekten lämnar sitt fulla ljus (form = 1) och färgen, och här läggs
  * låtens energi på: ljuset = effektens ljus × TAKET × VÅGEN. "Nej"-vägen: pa = 0 släpper effektens ljus orört förbi.
  * Ordningen varje tick:
- *   1. FORMEN   musik: frame.bassEnergy × frame.bassLevel, uppgång cal.lightRiseMs / nedgång cal.lightSmoothMs.
- *               TV: eget dB-fönster mot ett auto-ankare på bandens nivå.
- *   2. TYSTNAD  effektens tystnad (ljus.tyst, räknas i kedjan/effekt.ts) -> formen 0.
- *   3. UTJÄMNING cal.shapeSmoothUpMs / shapeSmoothDownMs.
- *   4. ATTACK/SLÄPP cal.attackAlpha / releaseAlpha / lowSoftFloor (mjukheten i nivån).
- *   5. SLAGTIDERNA (se Slagtider): stigtiden och leaden ur tempot, klockans fas och slagstarterna (status, inspelaren).
- *   6. TAKET    nivåformen, med långsamt fall (TAKET).
- *   7. VÅGEN    hjärtslaget (kedjan/hjartslag.ts, kärnan som delas med DMX): slår med basen, klockan tänder i förväg.
- *   8. TV-TONINGEN bara i TV-läget: egen upp/ner-tidskonstant på ljuset ut (cal.tvFadeInMs / tvFadeOutMs).
+ *   1. NIVÅN    musik: frame.bassEnergy rakt av (låtens energi ur analysatorn).
+ *               TV: eget dB-fönster mot ett auto-ankare på bandens nivå (tvNiva), sedan TV:ns utjämning och attack/släpp (mjuka).
+ *   2. TYSTNAD  effektens tystnad (ljus.tyst, räknas i kedjan/effekt.ts) -> nivån 0.
+ *   3. SLAGTIDERNA (se Slagtider): stigtiden och leaden ur tempot, klockans fas och slagstarterna (status, inspelaren).
+ *   4. TAKET    följer nivån i ETT steg (TAKET): upp över uppMs, ner över nerMs.
+ *   5. VÅGEN    hjärtslaget (kedjan/hjartslag.ts, kärnan som delas med DMX): slår med basen, klockan tänder i förväg.
+ *   6. TV-TONINGEN bara i TV-läget: egen upp/ner-tidskonstant på ljuset ut (cal.tvFadeInMs / tvFadeOutMs).
  */
 import type { HeartbeatBlock } from './motor.js';
 import type { LotusInfo } from './input.js';
@@ -19,8 +17,11 @@ import type { LotusLjus } from './effekt.js';
 import { glid } from './effektram.js';   // glidningen per tick (samma fil som DMX, ritningen steg 14)
 import { Hjartslag } from './hjartslag.js';   // vågen (12-01): slår med basen, klockan tänder i förväg; hörbarheten
 
-/** TAKET: golv = basenergin där taket är släckt, slowMs = takets fall. */
-export const TAKET = { golv: 0.45, slowMs: 2500 };
+/** TAKET (musik): följer frame.bassEnergy i ETT steg (12-15; förr fyra steg i rad: basens utjämning, formens utjämning,
+ *  attack/släpp och takets fall). golv = basenergin där taket är släckt. uppMs = hur fort taket följer uppåt: 400 ms gör att
+ *  taket lägger sig på basens medelnivå och inte på varje kicks topp (kortare = ljusare tak, 120 gav +6 procentenheter i bänken).
+ *  nerMs = takets fall. TV-läget formar sin nivå själv (tvNiva + mjuka) och går upp direkt, ner över nerMs. */
+export const TAKET = { golv: 0.45, uppMs: 400, nerMs: 2500 };
 /** KLOCKANS FAS (förr PHASE_BIAS_MS i motorn): konsumentens offset mot analysatorns klocka - klockans fas ligger 20 ms sent mot
  *  Beat This! (bänk, 136 låtar). En offset, ingen kopia av klockan. */
 export const KLOCKFAS_MS = 20;
@@ -125,7 +126,6 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _taktW = 0;
   get effW(): number { return this._taktW; }
   // ── formen ──
-  private _bassSm?: number;     // BASEN UR ANALYSATORN, utjämnad (lightRiseMs/lightSmoothMs)
   private _wlevelSm?: number;   // TV: asymmetrisk EMA av frekvensviktad nivå före dB-mappning
   private _wdbSlow?: number;    // TV: långsamt dB-ankare; följer uppåt tre gånger långsammare
   private _lastShape?: number;
@@ -154,13 +154,12 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   constructor(private readonly periodMs: number, private readonly diag: EffektDiag) {}
 
   /** Ny session (play/anslutning): formen och pulsen börjar om. TV-ankaret behålls (09-21). */
-  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this._bassSm = undefined; this.shapeSm = undefined; }
+  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; this.smoothed = 0; this._wlevelSm = undefined; this.shapeSm = undefined; }
   /** Ny tickperiod/initiering (initOnsetBuffer). */
-  nollstallForm(): void { this._wlevelSm = undefined; this._bassSm = undefined; this._wdbSlow = undefined; this.shapeSm = undefined; }
+  nollstallForm(): void { this._wlevelSm = undefined; this._wdbSlow = undefined; this.shapeSm = undefined; }
   sanera(): void {
     if (!Number.isFinite(this.smoothed)) this.smoothed = 0;
     if (!Number.isFinite(this._wlevelSm)) this._wlevelSm = undefined;
-    if (!Number.isFinite(this._bassSm)) this._bassSm = undefined;
   }
 
   /** TV-LÄGETS NIVÅ (steg 1 i TV-läget): eget dB-fönster mot ett auto-ankare på bandens nivå. Flyttad ordagrant ur steg() 12-15. */
@@ -255,39 +254,23 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   }
 
   steg(ljus: LotusLjus, pa: number, info: LotusInfo, _val: DirigentVal): LotusLjus {
-    const cal = info.cal, P = this.periodMs;
-    // ── 1. FORMEN ──
-    let shape: number;
-    if (!info.tv) {
-      // BASEN UR ANALYSATORN: energin = frame.bassEnergy (basens tryck 0..1 mot frasens tak), utan partinivån sedan 11-30.
-      // Uppgången (lightRiseMs) och utjämningen nedåt (lightSmoothMs) är effektens.
-      const _fb = info.frame;
-      const raw = _fb ? _fb.bassEnergy : 0;   // analysatorn ger 0 i tystnad; låtens energi, som heartbeat lägger på (11-30, ingen bassLevel)
-      const downMs = Math.max(1, cal.lightSmoothMs ?? 60);
-      const upMs = cal.lightRiseMs ?? 0;
-      const rising = this._bassSm !== undefined && raw > this._bassSm;
-      const aSm = rising && upMs <= 0 ? 1 : 1 - Math.exp(-P / (rising ? Math.max(1, upMs) : downMs));
-      this._bassSm = this._bassSm === undefined ? raw : this._bassSm + (raw - this._bassSm) * aSm;
-      shape = this._bassSm < 0 ? 0 : this._bassSm > 1 ? 1 : this._bassSm;
-      this._lastShape = shape;
-    } else shape = this.tvNiva(info);
-
-    // ── 2. TYSTNAD: rumsbrus -> formen 0 ──
+    const cal = info.cal;
+    // ── 1-2. NIVÅN som taket ska följa, och TYSTNADEN (rumsbrus -> nivån 0) ──
     const tyst = ljus.tyst;
     this.tyst = tyst;
-    if (tyst) shape = 0;
-
-    // ── 3-4. UTJÄMNING OCH ATTACK/SLÄPP (mjuka) ──
-    const shapeSm = this.mjuka(shape, info);
+    const _f = info.frame;
+    let ceil: number;
+    if (!info.tv) {
+      // MUSIK: låtens energi rakt ur analysatorn (frame.bassEnergy, 0..1 mot frasens tak; 0 i tystnad). All följning gör TAKET.
+      const raw = _f && !tyst ? _f.bassEnergy : 0;
+      ceil = raw < 0 ? 0 : raw > 1 ? 1 : raw;
+      this._lastShape = this.smoothed = this.shapeSm = this.shapeUt = ceil;   // diagnostiken, och TV:ns startläge vid byte
+    } else { const n = this.tvNiva(info); ceil = this.mjuka(tyst ? 0 : n, info); }   // TV: eget dB-fönster, egen utjämning och attack/släpp
 
     // ── SLAGTIDERNA ur analysatorns klocka (börjar om i tystnad) ──
     this.tider.steg(info, tyst);
 
-    // ── 5. TAKET: energin sätter taket (nivåformen, redan klampad 0..1). Ingen sektionsdynamik (11-30), ingen ettans accent och
-    // inget lyft av uppbyggnaden (12-15): lotus bryr sig bara om takt och energi. ──
     const tickMs = info.tickMs || 18;
-    const _f = info.frame;
-    const ceil = shapeSm;
 
     // ── 6. EFFEKTEN HJÄRTSLAG. ──
     // TAKTENS VIKT w (0..1): in över cal.dirigentInMs (0,3 s) när takten låser, ut över cal.dirigentUtMs (1,5 s) när den tappas.
@@ -301,10 +284,13 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     // skippar heartbeat"). Lotus bryr sig bara om takt och energi, inte om vers eller refräng.
     // VREDET (cal.mjukhet 0..1): upp till 0,5 bryggkväll (fallets form), över 0,5 mot lugn kväll (lugn = 0..1).
     const mj = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5))), mh = Math.min(mj, 0.5), lugn = Math.max(0, 2 * mj - 1);
-    // TAKET FÖLJER LÅTENS ENERGI (ägaren 11-30: "jag vill ju att taket skall följa låtens energi"; 12-01: "en är taket som skall
-    // instant kunna gå upp och sjunker sedan sakta över flera sekunder. Nästa är hur lampan lyser och formar vågen"): upp direkt, ner
-    // över TAKET.slowMs (2,5 s), räknat från golvet (TAKET.golv = släckt tak).
-    this._ceilMedel = (this._ceilMedel <= 0 || ceil >= this._ceilMedel) ? ceil : this._ceilMedel + (ceil - this._ceilMedel) * Math.min(1, tickMs / TAKET.slowMs);
+    // ── 4. TAKET FÖLJER LÅTENS ENERGI (ägaren 11-30: "jag vill ju att taket skall följa låtens energi"; 12-01: taket "sjunker sedan
+    // sakta över flera sekunder. Nästa är hur lampan lyser och formar vågen"). ETT steg (12-15): upp över TAKET.uppMs (TV: direkt),
+    // ner över TAKET.nerMs, räknat från golvet (TAKET.golv = släckt tak). Ingen sektionsdynamik (11-30), ingen ettans accent och
+    // inget lyft av uppbyggnaden (12-15): lotus bryr sig bara om takt och energi.
+    { const c = this._ceilMedel;
+      if (c <= 0 || (info.tv && ceil >= c)) this._ceilMedel = ceil;
+      else this._ceilMedel = c + (ceil - c) * (ceil >= c ? 1 - Math.exp(-tickMs / TAKET.uppMs) : Math.min(1, tickMs / TAKET.nerMs)); }
     let tak: number;
     { const _g = TAKET.golv, _m = this._ceilMedel > _g ? (this._ceilMedel - _g) / (1 - _g) : 0;
       tak = Math.max(0.001, _m * STAMNING.ljus * (1 - STAMNING.ljusLugn * lugn)); }
