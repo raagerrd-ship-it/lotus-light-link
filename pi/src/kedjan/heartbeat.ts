@@ -8,7 +8,7 @@
  *   3. UTJÄMNING cal.shapeSmoothUpMs / shapeSmoothDownMs.
  *   4. ATTACK/SLÄPP cal.attackAlpha / releaseAlpha / lowSoftFloor (mjukheten i nivån).
  *   5. SLAGTIDERNA (se Slagtider): stigtiden och leaden ur tempot, klockans fas och slagstarterna (status, inspelaren).
- *   6. TAKET    nivåformen × uppbyggnad, med långsamt fall (TAKET).
+ *   6. TAKET    nivåformen, med långsamt fall (TAKET).
  *   7. VÅGEN    hjärtslaget (kedjan/hjartslag.ts, kärnan som delas med DMX): slår med basen, klockan tänder i förväg.
  *   8. TV-TONINGEN bara i TV-läget: egen upp/ner-tidskonstant på ljuset ut (cal.tvFadeInMs / tvFadeOutMs).
  */
@@ -269,13 +269,11 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     // ── SLAGTIDERNA ur analysatorns klocka (börjar om i tystnad) ──
     this.tider.steg(info, tyst);
 
-    // ── 5. TAKET: energin sätter taket; uppbyggnaden höjer det. ──
+    // ── 5. TAKET: energin sätter taket (nivåformen, redan klampad 0..1). Ingen sektionsdynamik (11-30), ingen ettans accent och
+    // inget lyft av uppbyggnaden (12-15): lotus bryr sig bara om takt och energi. ──
     const tickMs = info.tickMs || 18;
     const _f = info.frame;
-    const bu = (_f && (_f as any).buildUp) ? (_f as any).buildUp : 0;
-    // TAKET: nivåform × (1 + uppbyggnad × gain), klamp 1. Ingen sektionsdynamik (11-30), ingen ettans accent (12-15).
-    let ceil = shapeSm * (1 + bu * (cal.buildUpGain ?? 0));
-    if (ceil > 1) ceil = 1;
+    const ceil = shapeSm;
 
     // ── 6. EFFEKTEN HJÄRTSLAG. ──
     // TAKTENS VIKT w (0..1): in över cal.dirigentInMs (0,3 s) när takten låser, ut över cal.dirigentUtMs (1,5 s) när den tappas.

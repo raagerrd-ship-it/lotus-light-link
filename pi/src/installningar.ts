@@ -92,8 +92,6 @@ export interface LightCalibration {
   anchorDb: number;
   /** dB-fönstrets bredd: 12 = mer kontrast, 30 = mjukare. Default 18. */
   windowDb: number;
-  /** PRE-DROP: hur mycket analysatorns buildUp-tension lyfter ljuset in i droppen. */
-  buildUpGain: number;
   /** TAKTENS VIKT i ms (fade-planen 11-12): in över dirigentInMs när takten låser, ut över dirigentUtMs när den tappas. Live via PUT /api/calibration. */
   dirigentInMs: number; dirigentUtMs: number;
   /** OUTPUTS SKYDD MOT STROBE: fallMinMs / riseMinMs = snabbaste tillatna fall / stigning pa slutnivan (ms, konstanter, 0 = av). */
@@ -144,7 +142,6 @@ const DEFAULT_CAL: LightCalibration = {
   windowDb: 10,              // LÅST — ett reglage här förstör hela tuningen
   lightSmoothMs: 55,         // 2026-09-23 350 -> 55 (agaren i kallaren: energin kom "pa nasta takt", niva lag 300-400 ms; 55 = samma som DMX LIGHT_SMOOTH_MS, "kanns inte mer orolig"). Forr: release pa nivavagen ~ett slag (2026-09-20, anvandaren: "attack 0, slapp nastan hela slaget") - 55 ms lat ljuset rita av sangens stavelser; attacken (lightRiseMs 0) ar orord sa slagen landar direkt
 
-  buildUpGain: 0.25,
   dirigentInMs: 300, dirigentUtMs: 1500,   // dirigentens overgangar (forr konstanten DIRIGENT)
   fallMinMs: 0, riseMinMs: 0,   // outputs skydd mot strobe (konstanter); av
   autoAnchor: 1,
