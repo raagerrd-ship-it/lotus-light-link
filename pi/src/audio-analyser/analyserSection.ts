@@ -208,7 +208,7 @@ export class SectionTracker {
     if (this.secDump) { const row = [(nowMs - this.secSongStartMs) / 1000, blkDb, bKicks, bCent, bInt, breaking ? 1 : 0, dropped ? 1 : 0]; for (let i = 0; i < 8; i++) row.push(this.secBlkSpec[i] / n); row.push(st, ['intro', 'low', 'build', 'high', 'break'].indexOf(this.o.section)); this.secDump.push(row); }
     if (this.o.section === 'high') { this.lastHighDb = this.secCurDbSum / this.secCurDbN; }
     this.o.levelVsHighDb = Number.isFinite(this.lastHighDb) ? blkDb - this.lastHighDb : 0;
-    this.predictHigh(nowMs, bInt);
+    this.predictHigh(nowMs);
     if (this.dbgSecBlock) this.dbgSecBlock({ nowMs, section: this.o.section, sectionStartMs: this.o.sectionStartMs, prev, label, bpm: this.ck.bpm, bInt, bKicks, bCent, blkDb, buildUp: this.ri.buildUp, riseRun: this.secRiseRun, rise, dropped, breaking, tier: this.o.sectionTier, repeatSim: this.o.repeatSim, repeatAgoMs: this.o.repeatAgoMs, spec: Array.from(this.secBlkSpec, (v) => v / n), lastHighDb: this.lastHighDb, expectHighMs: this.o.expectHighMs, expectSource: this.o.expectSource, secLogN: this.secLog.length, secLogLast: this.secLog[this.secLog.length - 1] ?? null, bBon, bBpk, bFlux, bDyn, bHigh, bFlat, pct: this.secPct });
     if (REPEAT & 1) { this.repeatStep(nowMs, blkDb, bKicks, bCent, bInt); this.secBlkMs = 0; this.secBlkN = 0; this.secBlkInt = 0; this.secBlkKicks = 0; this.secBlkCent = 0; this.secBlkSpec.fill(0); this.secBlkRms2 = 0; this.secBlkBon = 0; this.secBlkBpk = 0; this.secBlkFlux = 0; this.secBlkRms4 = 0; return; }
     let sum = 0; for (let i = 0; i < 8; i++) sum += this.secBlkSpec[i];
@@ -325,7 +325,7 @@ export class SectionTracker {
   }
 
   /** FORUTSAGELSE av nasta 'high'. */
-  private predictHigh(nowMs: number, bInt: number): void {
+  private predictHigh(nowMs: number): void {
     const bpm = this.ck.bpm; const barMs = bpm > 0 ? 240000 / bpm : 0;
     let exp = 0, src = 0;
     if ((REPEAT & 4) && this.o.section !== 'high' && this.o.repeatSim >= SectionTracker.REPEAT_THR && this.repeatHighRun >= 2 && this.o.repeatHighAtMs > nowMs + 500 && this.o.repeatHighAtMs - nowMs <= 32000) { exp = this.o.repeatHighAtMs; src = 4; }

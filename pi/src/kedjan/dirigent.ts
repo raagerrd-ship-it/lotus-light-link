@@ -5,7 +5,7 @@
  * informationen och en hålltid (hur länge nyckeln får inneha upplåsningen efter att villkoret släppt, 0 = bara medan det gäller).
  * Listan står i företrädesordning: första upplåsta posten väljs. Posten med TOM knippa är reserven (fallback) och gäller när
  * ingen annan är upplåst. Ägaren: "dirigent och effekt borde vara samma i båda också. Bara vilka effekter skall ju skilja" och
- * (lotus 11-29) "att andning är fallback, nivå låses upp". Filen är generell (inga lotus- eller DMX-detaljer).
+ * (lotus 11-29) "att andning är fallback, nivå låses upp" (effekterna hette så då; i dag är hjärtslag reserven och tv låses upp). Filen är generell (inga lotus- eller DMX-detaljer).
  *
  * SAMMA FIL I BÅDA REPONA (ritningen steg 14, 2026-11-30): lotus-light-link pi/src/kedjan/ och dmx-control pi-dmx/engine/src/kedjan/,
  * md5 i KEDJAN_SHARED.md5, deployspärren kedjan_shared.py. Tre tillägg för ladan, som lotus inte använder (lotus väljer som förut):

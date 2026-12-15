@@ -3,7 +3,7 @@ import { workerData, parentPort, receiveMessageOnPort } from 'node:worker_thread
 import { Analyser, type AnalyserConfig } from './analyser.js';
 import { BeatFeed } from './analyserClock.js';
 import { PROFILE } from './analyserProfile.js';
-import { C_WRITE, C_WAITING, C_WAITING_B, C_WAKE, seqLow, HopLaneSlow, type HopFeed, type WorkerData, type WorkerMsg } from './split.js';
+import { C_WRITE, C_WAITING, C_WAITING_B, C_WAKE, seqLow, HopLaneSlow, type WorkerData, type WorkerMsg } from './split.js';
 
 const { cfg, buffers, resumeSeq, sync, part = 'all' } = workerData as WorkerData & { cfg: AnalyserConfig };   // TVÅ TRÅDAR
 const ctrl = new Int32Array(buffers.ctrl);

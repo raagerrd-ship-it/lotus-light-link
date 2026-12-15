@@ -1,20 +1,20 @@
 /** ENAD ANALYSATOR (2026-09-24) — en fil, samma byte i lotus-light-link (pi/src/audio-analyser/) och dmx-control (pi-dmx/engine/src/). Anteckningar (kommentarerna som stod i koden): docs/analysator/analyser.md */
 
-import { sysEnv, stabilise, makeFack, off, stenarAv, type Fack, BODY_CEIL_DB_S, BE_FALLBACK_MS, BASS_SPAN_DB, BIG_EVERY,
+import { sysEnv, stabilise, makeFack, stenarAv, type Fack, BODY_CEIL_DB_S, BE_FALLBACK_MS, BASS_SPAN_DB, BIG_EVERY,
   type BeatGrid, type AnalyserDetection, type Cfg, type Role } from './analyserFack.js';
 export { BASS_SPAN_DB, BODY_CEIL_DB_S };
 export type { BeatGrid, AnalyserDetection, Cfg, Role };
 import {
-  POST_N, POST_PCM, POST_LEN, P_SEQ, P_N, P_ENVF, P_NOW, P_REC, P_PERF, P_FLAGS, P_HINT_MS, P_VCLOCK, P_FLAGCNT, RING_MARGIN, FLAG_BITS, B, BS, S,
+  POST_N, POST_PCM, POST_LEN, P_SEQ, P_N, P_ENVF, P_NOW, P_REC, P_PERF, P_FLAGS, P_HINT_MS, P_VCLOCK, P_FLAGCNT, RING_MARGIN, FLAG_BITS, B, BS,
   packFlagCounts, lostFlags, seqLow, seqDelta, C_WAITING, C_FORM_SEQ, S_LOST_FLAGS,
   F_HINT, F_VCLOCK_SET, F_VCLOCK_NULL,
   C_WRITE, C_READ, S_REC_SEQ, S_PROCESSED, S_LAG_MS, S_LAG_MAX, S_BUSY_US, S_BUSY_MAX_US, S_SKIPPED, STATE_LEN,
-  stateWrite, stateRead, createSplitBuffers, type SplitBuffers, type WorkerData,
+  stateWrite, createSplitBuffers, type SplitBuffers, type WorkerData,
   C_WAKE, syncWait, HopLaneFast, HopLaneSlow, StateReader,
   C_WAITING_B, C_BIG_READ, BS_SEQ, svarDelar,
   BS_SPEC_N, BS_SKIPPED, BIG_STATE_LEN, SPEC_SLOTS, SPEC_MAX,
 } from './split.js';
-const Bh = B.hop, Bf = B.fft, Bl = B.level, Bk = B.kick, BSs = BS.spectrum, Sc = S.clock;   // kärnans platser ur taggarna
+const Bh = B.hop, Bf = B.fft, Bl = B.level, Bk = B.kick, BSs = BS.spectrum;   // kärnans platser ur taggarna
 import FFT from "fft.js";
 import { BeatFeed, publishPhase, type ClockCfg } from "./analyserClock.js";   // ANALYSATORNS KLOCKA
 import { DropDetector } from "./analyserDrop.js";
@@ -378,7 +378,7 @@ export class Analyser {
   }
 
   /** DEN HÅLLNA SEKTIONSENERGIN (ritningen steg 11a, 2026-12-01, ordagrant ur DMX-dirigentens tierEma): analysen av sektionens hållna
-   *  energi hör till LÅNGSAM. intensity jämnas ut 5 s uppåt (måste förtjänas) och 2 s nedåt (showen följer när musiken släpper). EN DROP
+   *  energi hör till LÅNGSAM. intensity jämnas ut 5 s uppåt (måste förtjänas) och 2 s nedåt (ljuset följer när musiken släpper). EN DROP
    *  ÄR BEVISET (dropCount ändras): minst 0,75 direkt. SEKTIONEN ÄR BEVISET (första 1,5 s av en sektion): high med analysatorns egen
    *  energitier 2 -> minst 0,75, break/low -> högst 0,35. Sist i hoppet på väggklockans dt (som dirigentens ruta). Lotus läser den inte. */
   private iHold = 0.5;

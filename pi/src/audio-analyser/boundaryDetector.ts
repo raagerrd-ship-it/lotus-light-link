@@ -90,7 +90,7 @@ export class BoundaryDetector {
 
   private pX = new Float32Array(P_RING); private pR = new Float64Array(P_ML + 1); private pA = new Float64Array(P_ML + 2);   // RYTMEN SOM VITTNE
   private pB = new Float64Array(F_NB); private pL = new Float64Array(F_NB); private pS = 0; private pCnt = 0; private pPos = 0; private pT0 = 0;
-  private pRef = 0; private pCand = 0; private pRun = 0; private pNew = 0; private pNewRun = 0; private pRefS = 0; private pBestS = 0; private pMs = 8;   // perioder i spektrum
+  private pRef = 0; private pCand = 0; private pRun = 0; private pNew = 0; private pNewRun = 0; private pMs = 8;   // perioder i spektrum
   private pPend = 0;
 
   /** Anslagsstyrkan i ett spektrum och dess lopande sjalvlikhet. */
@@ -116,7 +116,6 @@ export class BoundaryDetector {
 
   /** Pulsens period i de senaste sekunderna mot latens etablerade; ett ihallande byte = ny lat. */
   private pulseDecide(now: number): void {
-    this.pBestS = 0; this.pRefS = 0;
     if (this.pCnt < P_N + P_ML) return;
     const dt = (now - this.pT0) / (this.pCnt - 1), R = this.pR, A = this.pA, m2 = this.pS * this.pS / P_N, v0 = R[0] - m2;
     if (!(v0 > 0) || !(dt > 0)) { this.pRun = 0; this.pNewRun = 0; return; }
@@ -127,13 +126,13 @@ export class BoundaryDetector {
       let fs = 0, fl = 0; for (let lag = bl * P_FINE * (1 - P_SAME), e = bl * P_FINE * (1 + P_SAME); lag <= e; lag += 0.25) { const s = this.pComb(lag); if (s > fs) { fs = s; fl = lag; } }
       if (fs >= P_GONE * bs) bl = fl;
     }
-    const clear = bs >= P_CLEAR; this.pBestS = bs; this.pMs = dt;
+    const clear = bs >= P_CLEAR; this.pMs = dt;
     if (!this.pRef) {
       if (clear && this.pCand > 0 && Math.abs(bl / this.pCand - 1) <= P_SAME) { if (++this.pRun >= P_EST) { this.pRef = bl; this.pRun = 0; } }
       else { this.pCand = clear ? bl : 0; this.pRun = clear ? 1 : 0; }
       return;
     }
-    const rs = this.pComb(this.pRef); this.pRefS = rs;
+    const rs = this.pComb(this.pRef);
     if (clear && Math.abs(bl / this.pRef - 1) <= P_SAME) { this.pRef += P_FOLLOW * (bl - this.pRef); this.pNewRun = 0; return; }
     if (clear && rs <= P_GONE * bs) {
       if (this.pNewRun > 0 && Math.abs(bl / this.pNew - 1) <= P_SAME) this.pNewRun++; else { this.pNew = bl; this.pNewRun = 1; }
@@ -340,7 +339,7 @@ export class BoundaryDetector {
     this.boundaryCount++;
     this.playStart = 0;
     this.resetNovelty(); this.fPendAt = 0; this.loudSince = 0;
-    this.pRef = 0; this.pCand = 0; this.pRun = 0; this.pNewRun = 0; this.pPend = 0; this.pRefS = 0;
+    this.pRef = 0; this.pCand = 0; this.pRun = 0; this.pNewRun = 0; this.pPend = 0;
   }
 
   /** Nytt segment efter tystnad: anslagsringen borjar om. */

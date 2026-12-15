@@ -1,5 +1,5 @@
 # md5 (CRLF->LF) av kedjans gemensamma filer - samma i lotus-light-link (pi/src/kedjan/) och dmx-control (pi-dmx/engine/src/kedjan/). Samma format som ANALYSER_SHARED.md5
 daee053a7a634b7d55dccbf73be6bbfe motor.ts
-13764859cae351e645f11b2240d757d3 dirigent.ts
-76403d54915c93e27e04764dd4067ee4 effektram.ts
+70493f139e1c41efeb3a8b376157a3a5 dirigent.ts
+ddf37987ad0f14d230b4fac0bfba812b effektram.ts
 f06d7c2b4eedb0c81348f02b075e0db7 hjartslag.ts
