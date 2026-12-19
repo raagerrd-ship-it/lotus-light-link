@@ -105,6 +105,10 @@ export class Slagtider {
  *   JÄMN KURVA   ljus = takets skala; hystPct = minsta vändning uppåt i lampans procent (2,5 %, syns aldrig som trappsteg).
  */
 
+/** FÖRSKJUTNINGEN GLIDER (ägaren 12-19: "förskjutningen skall fadas in på tex 5 slag"): när klockan tar över från kicken, och när
+ *  kicken tar över från klockan, flyttas slagets start en femtedel av avståndet per slag i stället för allt på ett slag. */
+export const GLID_SLAG = 5;
+
 export const STAMNING = {
   toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
   fallHard: 3.5, fallMjuk: 1.2,
@@ -140,11 +144,14 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _takV = 0;
   /** Slaget som gäller nu: klockans med takt, kickens utan (visningstid, ms; NaN = inget än). */
   private _slagStart = NaN;
+  // FÖRSKJUTNINGEN: _gN = hur långt slagets start har glidit från kickens tid (0) till klockans (GLID_SLAG); _d = kickens tid mot
+  // klockans start (ms, mätt medan båda finns); _gAnk/_gPer = klockans startrutnät (står kvar när takten tappas, medan den glider ut).
+  private _gN = 0; private _d = 0; private _gAnk = 0; private _gPer = 0;
   private _visT = NaN; private _formUt = -1; private _hDir = 0;   // jämna kurvan (j1): senaste visning, ljuset ut, riktningen
   private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469; private _kVakt = NaN;   // kickarna: dalen sedan förra kicken, dess tid, intervallet, senaste räknade slaget
 
   /** Ny session (play/anslutning): pulsen börjar om. */
-  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; }
+  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._gN = 0; this._gPer = 0; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; }
   steg(ljus: LotusLjus, pa: number, info: LotusInfo, _val: DirigentVal): LotusLjus {
     const cal = info.cal;
     // ── 1-2. NIVÅN som taket ska följa, och TYSTNADEN (rumsbrus -> nivån 0) ──
@@ -199,9 +206,24 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     // (nedan), så toppen kommer en lead efter. Klockan gäller först när taktens vikt nått hälften.
     const klocka = takt && w >= 0.5 && _f !== null && !tyst;
     if (klocka) {
-      const ankare = _f!.beatPhaseMs - KLOCKFAS_MS, lead = this.tider.leadMs - STAMNING.toppMs;
-      const sk = ankare + Math.floor((t + lead - ankare) / per) * per - lead;
-      if (!(this._slagStart === this._slagStart) || sk - this._slagStart > per / 2) this._slagStart = sk;
+      const var_ = this._gPer > 0;
+      this._gAnk = _f!.beatPhaseMs - KLOCKFAS_MS - (this.tider.leadMs - STAMNING.toppMs); this._gPer = per;
+      // Klockan kommer: mät var kickens slag ligger mot klockans start. Utan ett färskt kickslag finns inget att glida från.
+      if (this._gN === 0 && !var_) {
+        if (t - this._slagStart < 2 * per) this._d = this._slagStart - (this._gAnk + Math.round((this._slagStart - this._gAnk) / per) * per);
+        else this._gN = GLID_SLAG;
+      }
+    }
+    if (tyst) { this._gN = 0; this._gPer = 0; }
+    // Slagets start ur klockans rutnät, förskjuten mot kickens tid med det som är kvar av glidningen. Varje slag flyttar en
+    // femtedel: mot klockan med takt, mot kicken utan. Framme vid kicken (0) startar kicken slagen (nedan).
+    if (this._gPer > 0 && (klocka || this._gN > 0)) {
+      const P = this._gPer, fs = (1 - this._gN / GLID_SLAG) * this._d;
+      const sk = this._gAnk + Math.floor((t - fs - this._gAnk) / P) * P + fs;
+      if (!(this._slagStart === this._slagStart) || sk - this._slagStart > P / 2) {
+        this._slagStart = sk;
+        if (klocka) { if (this._gN < GLID_SLAG) this._gN++; } else if (--this._gN === 0) this._gPer = 0;
+      }
     }
     // LJUS = TAKET × VÅGEN i varje tick. Fade-in har vågen, inte taket (ägaren 12-01: "taket skall inte ha det. utan ljusvågen"):
     // stiger taket tonar ljuset upp till det över slagets halva stigtid, ner direkt.
@@ -213,7 +235,9 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
       if (!tyst && raw - this._kLo > STAMNING.kickSteg && t - this._kSen > STAMNING.kickAvstand * per) {
         const d = t - this._kSen; if (d > 0 && d < 2000) this._kIntervall += 0.2 * (d - this._kIntervall);
         this._kSen = t; this._kLo = raw; this._kVakt = t;
-        if (!klocka && !(t - this._slagStart < per / 2)) this._slagStart = t;   // utan takt: kicken startar slagets fade
+        if (!(this._gPer > 0)) { if (!(t - this._slagStart < per / 2)) this._slagStart = t; }   // utan klockans rutnät: kicken startar slagets fade
+        // Med klockan framme: kickens tid mot klockans start, det som förskjutningen glider över.
+        else if (klocka && this._gN === GLID_SLAG) { const P = this._gPer; this._d += 0.2 * (t - (this._gAnk + Math.round((t - this._gAnk) / P) * P) - this._d); }
       } else if (!(this._kVakt === this._kVakt) || t - this._kVakt > STAMNING.kickVakt * per) { this._kSen = t; this._kVakt = t; }
     }
     // HJÄRTSLAG: slagets fade (klockans eller kickens start) över taket.
