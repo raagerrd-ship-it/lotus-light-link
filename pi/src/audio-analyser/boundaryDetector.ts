@@ -14,11 +14,6 @@ const NOV_TAU_S = 45;   // glomska pa fordelningen
 const NOV_DIST_MIN_S = 20;   // innan sa mycket data samlats galler bara absoluta kravet
 const NOV_DIST_BUCKETS = 48;   // d ar ett L1-avstand i 0..2
 const NOV_BANDS = [40, 80, 160, 320, 640, 1280, 2560, 5120, 11000];
-const TEMPO_SHIFT_PCT = 0.06;   // TEMPOVAXLING UPPAT
-const TEMPO_SHIFT_MAX = 0.40;   // mer = troligen oktavhopp, inte musik
-const TEMPO_SHIFT_HOLD_MS = 900;   // sa lange maste okningen sta
-const TEMPO_SHIFT_REFRACT_MS = 12000;
-const TEMPO_REF_S = 20;   // latens etablerade tempo
 const F_NB = 24, F_BLO = 40, F_BHI = 12000;   // LATENS FORM
 const F_CLO = 250, F_CHI = 5000;   // kromagrammets omfang
 const F_BLK_MS = 500;   // ett sarlagsblock
@@ -53,13 +48,6 @@ export class BoundaryDetector {
 
   boundaryCount = 0;   // Stiger vid varje passerad latgrans
   lastBoundary = "";   // Varfor senaste gransen sattes
-  tempoShiftCount = 0;   // Stiger vid varje tempoVAXLING uppat
-  tempoShiftFrom = 0; tempoShiftTo = 0;   // Tempot vaxlingen gick fran
-  private tempoUpSince = 0;
-  private tempoUpFrom = 0;
-  private tempoRef = 0;
-  private tempoRefAt = 0;
-  private tempoShiftAt = -1e9;
   /** Gransignalen vid senaste beslutet. */
   get lastEvidence(): string[] { return this.lastBoundary ? [this.lastBoundary] : []; }
 
@@ -290,31 +278,6 @@ export class BoundaryDetector {
 
   /** LATGRANS I EN GAPLOS STROM. */
   private boundary(now: number, tLive: number, o: { bpm: number; bpmConfidence: number; level: number }): boolean {
-    if (o.bpmConfidence > 0.5 && o.bpm > 40) {
-      if (!this.tempoRef) this.tempoRef = o.bpm;
-      const up = (o.bpm - this.tempoRef) / this.tempoRef;
-      if (up >= TEMPO_SHIFT_PCT) {
-        if (!this.tempoUpSince) { this.tempoUpSince = now; this.tempoUpFrom = this.tempoRef; }
-        else if (now - this.tempoUpSince >= TEMPO_SHIFT_HOLD_MS && now - this.tempoShiftAt >= TEMPO_SHIFT_REFRACT_MS) {
-          const trueUp = (o.bpm - this.tempoUpFrom) / this.tempoUpFrom;
-          const octave = Math.abs(trueUp - 0.5) < 0.07 || trueUp > TEMPO_SHIFT_MAX;
-          this.tempoUpSince = 0;
-          if (!octave) {
-            this.tempoShiftAt = now;
-            this.tempoShiftFrom = Math.round(this.tempoUpFrom); this.tempoShiftTo = Math.round(o.bpm);
-            this.tempoShiftCount++;
-            this.tempoRef = o.bpm; this.tempoRefAt = now;
-          }
-        }
-      } else {
-        this.tempoUpSince = 0;
-        const dtS = this.tempoRefAt ? Math.min(0.5, (now - this.tempoRefAt) / 1000) : 0;
-        const a = TEMPO_REF_S > 0 ? Math.min(1, dtS / TEMPO_REF_S) : 1;
-        this.tempoRef += (o.bpm - this.tempoRef) * a;
-        this.tempoRefAt = now;
-      }
-    }
-
     let why = "";
     let back = 0;
     const np = this.pPend;

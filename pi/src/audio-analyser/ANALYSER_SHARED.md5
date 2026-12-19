@@ -1,9 +1,9 @@
 # md5 (CRLF->LF) av de gemensamma filerna - samma i lotus-light-link och dmx-control. Skrivs av analyser_shared.py --write
-b1a8b7df879d8bf36935ef86d3e8ecfe analyser.ts
+3189bea93f5ef6c8f3b50780edbc3b27 analyser.ts
 3fe39a42c2256d9b1ace06616a81a06e analyserFack.ts
 9c5d73d136edf07348c1a8598e3c7a74 analyserDrop.ts
-fa113d3cc8190607a6a7da8bc1a1e1fd analyserSection.ts
-f305964023586cb987b3ee8cd7ceba30 analyserSpectrum.ts
+0bdac61772a21593d8ae9967388a94af analyserSection.ts
+5535ac8169b2eaed2b08f14b22a1bf89 analyserSpectrum.ts
 baa2d8ea475e3f28ee594281e2f0edb6 analyserLevel.ts
 8624267757d74f3d9628ab12f1a0c7fb analyserKick.ts
 dd26d543c810e8aaf85abb97a966afac analyserRiser.ts
@@ -14,4 +14,4 @@ c712c415baf420ce5a94b0a84150e144 analyserFft.ts
 090621d319fe1956fe7709f0106c3acf slowWorker.ts
 ba3c86c95b610912b96f3bc0d14f77d2 analyserClock.ts
 c2dddf71d2be2a4189670e4c04f33277 recorder.ts
-486ee56d6cd89a6e9e5ebcd7970c8831 boundaryDetector.ts
+6aec4ca1b28c8e413bef176573cd7539 boundaryDetector.ts

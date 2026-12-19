@@ -122,7 +122,6 @@ export interface Frame {
   bassNoteIdx: number; bassNoteAtMs: number;   // BASNOTERNA: antal basnoter sedan start, och när den senaste kom (performance.now-ms)
   inputRms: number;   // INGÅNGENS NIVÅ UTAN AGC (11-29): fönstrets rms före förstärkningen, RÅ per hopp (ingen utjämning: analysatorn ger information, effekten formar)
   subShare: number; midHiShare: number;   // SPEKTRUMETS ANDELAR (11-29): sub (20-60 Hz) resp. 250 Hz-16 kHz av de åtta bandens absoluta magnitud
-  midHiDb: number;   // ABSOLUT mid+diskant-niva i dB
   onset: Spectrum;   // per-band ONSET/anslag
   drum: { kick: number; snare: number; hat: number; bass: number };   // TRUM-KIT-envelopes
   stenarAv: number;   // en bit per avstängd sten (analyserFack.ts stenarAv)
@@ -527,7 +526,7 @@ export class Analyser {
     this.outFrame = {
       silent: true, level: 0, levelVU: 0, energy: 0, centroid: 0, flux: 0,
       kick: false, gain: 1, bpm: 0, bpmConfidence: 0, intensity: 0.5, intensityHold: 0.5,
-      dropCount: 0, miniDropCount: 0, dropBuildCount: 0, dropDemoted: 0, dropSpaced: 0, nearDropDb: 0, nearDipDb: 0, liftDb: 0, stopCount: 0, stopS: 0, dropMiniBack: 0, dropKeys: 0, dropNear: 0, bodyDb: 0, bassEnergy: 0, bassEnergyShort: 0, bassLevel: 1, bassNoteIdx: 0, bassNoteAtMs: -1e9, inputRms: 0, subShare: 0, midHiShare: 0, midHiDb: -120, levelInZone: false, levelBreaking: false, buildUp: 0, sectionBuildProg: 0, inRiser: false, profile: this.f.character.profile, kickAnchorMs: 0,
+      dropCount: 0, miniDropCount: 0, dropBuildCount: 0, dropDemoted: 0, dropSpaced: 0, nearDropDb: 0, nearDipDb: 0, liftDb: 0, stopCount: 0, stopS: 0, dropMiniBack: 0, dropKeys: 0, dropNear: 0, bodyDb: 0, bassEnergy: 0, bassEnergyShort: 0, bassLevel: 1, bassNoteIdx: 0, bassNoteAtMs: -1e9, inputRms: 0, subShare: 0, midHiShare: 0, levelInZone: false, levelBreaking: false, buildUp: 0, sectionBuildProg: 0, inRiser: false, profile: this.f.character.profile, kickAnchorMs: 0,
       kickAtMs: 0, barShift: -1, beatPhaseMs: 0, beatPhaseConf: 0, beatTrust: 0, section: 'intro', sectionAgeMs: 0, sectionIndex: 0, sectionTier: 1, repeatSim: 0, repeatAgoMs: 0, expectHighInMs: -1, prevSection: '', sectionLevelVsHighDb: 0, sectionBars: 0,
       spec: this.outSpec, specAbs: this.outSpecAbs, onset: this.outOnset, drum: this.outDrum, stenarAv: stenarAv(this.f),
     };
@@ -622,7 +621,6 @@ export class Analyser {
     f.bassNoteIdx = bo.noteIdx; f.bassNoteAtMs = bo.noteAtMs;
     f.inputRms = ff.rms;
     { const hi = A[3] + A[4] + A[5] + A[6] + A[7], tot = A[0] + A[1] + A[2] + hi + 1e-9; f.subShare = A[0] / tot; f.midHiShare = hi / tot; }
-    { let s2 = 1e-12; for (let b = 3; b < 8; b++) { const lin = Math.pow(10, this.bands.fbDbRaw[b] / 20); s2 += lin * lin; } f.midHiDb = 20 * Math.log10(Math.sqrt(s2)); }
     f.dropCount = dp.dropCount; f.miniDropCount = dp.miniDropCount; f.dropBuildCount = dp.buildStartCount; f.dropDemoted = dp.dropDemoted; f.dropSpaced = dp.dropSpaced;
     f.nearDropDb = dp.nearDropDb; f.nearDipDb = dp.nearDipDb; f.liftDb = dp.liftDb; f.stopCount = dp.stopCount; f.stopS = dp.stopS; f.dropMiniBack = dp.dropMiniBack; f.dropKeys = dp.dropKeys; f.dropNear = dp.dropNear; f.levelInZone = inZone; f.levelBreaking = breaking; f.buildUp = ri.buildUp; f.inRiser = inRiser;
     f.kickAtMs = kickAtMs; f.barShift = -1;

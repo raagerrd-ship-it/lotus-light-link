@@ -42,7 +42,7 @@ export class SpectrumBands {
   fbCoef = new Float64Array(3 * 2 * 5);   // per lågband
   private fbState = new Float64Array(3 * 2 * 4);   // x1 x2 y1 y2 per biquad
   private fbPow = new Float64Array(3); private fbPrevAmp = new Float64Array(3); fbA = new Float64Array(3);
-  fbAbs = new Float32Array(8); fbDbRaw = new Float32Array(8); fbLvl = new Float32Array(8);  private fbPeak = new Float32Array(8).fill(1e-4); private fbOnMed = new Float32Array(8); private fbOnMad = new Float32Array(8);
+  fbAbs = new Float32Array(8); fbLvl = new Float32Array(8);  private fbPeak = new Float32Array(8).fill(1e-4); private fbOnMed = new Float32Array(8); private fbOnMad = new Float32Array(8);
   fbAlvl = 0.5; private fbWarm = 0;
   specRing: Float32Array | null = null;
 specCopy = new Float32Array(0);specN = 0;  aBandLvl = 0;
@@ -97,7 +97,6 @@ specCopy = new Float32Array(0);specN = 0;  aBandLvl = 0;
         avg = sum / nb * SpectrumBands.FB_K[b]; fluxN = fl / nb * SpectrumBands.FB_K[b];
       }
       this.fbAbs[b] = avg;
-      if (b >= 3) this.fbDbRaw[b] = 20 * Math.log10(avg + 1e-7);
       const minPeak = this.lv.lvlSmooth * 0.15;
       if (gated && avg > this.fbPeak[b]) this.fbPeak[b] = Math.max(avg, minPeak);
       else this.fbPeak[b] = Math.max(this.fbPeak[b] * 0.9993, minPeak);
