@@ -8,7 +8,8 @@ import { getLatestFrame, getAnalyserBeatErr } from './alsaMic.js';
 import { MIN_BEAT_CONFIDENCE } from './audio-analyser/beatClock.js';
 import { DATA_DIR } from './storage.js';
 import type { LotusEffektNamn } from './kedjan/effekt.js';
-import { KLOCKFAS_MS, type LotusHeartbeat } from './kedjan/heartbeat.js';
+import type { LotusHeartbeat } from './kedjan/heartbeat.js';
+import { KLOCKFAS_MS, type HjartslagEffekt } from './kedjan/effektHjartslag.js';
 import type { LotusOutput } from './kedjan/output.js';
 import type { LotusInfo } from './kedjan/input.js';
 import type { DirigentVal } from './kedjan/dirigent.js';
@@ -59,7 +60,7 @@ export class Diagnostik {
   private _recT0 = 0;
 
   /** niva = det som formar nivån just nu: heartbeat-blocket (musik) eller effekten TV. */
-  efterTick(inf: LotusInfo, ef: LotusHeartbeat, niva: NivaDiag, out: LotusOutput): void {
+  efterTick(inf: LotusInfo, ef: LotusHeartbeat, puls: HjartslagEffekt, niva: NivaDiag, out: LotusOutput): void {
     const bands = inf.bands, level = inf.level, pct = out.pct, tyst = ef.tyst;
 
     // ── FRAME_RECORDER — sann utsignal, en rad per faktiskt skickad ram (~53 Hz).
@@ -70,7 +71,7 @@ export class Diagnostik {
       if (_rf > 0) {
         if (this._recTarget !== _rf) { this._recTarget = _rf; this._recBuf = []; this._recT0 = performance.now(); }
         if (this._recBuf.length < _rf) {
-          const _ph = ef.tider.fas(inf, Date.now());
+          const _ph = puls.tider.fas(inf, Date.now());
           this._recBuf.push([Math.round(performance.now() - this._recT0), pct, _ph,
                              inf.bpm, getLatestFrame()?.beatTrust ?? 0, niva.shapeSm ?? 0].join(','));
           if (this._recBuf.length === _rf) {
@@ -111,7 +112,7 @@ export interface BeatInfo {
 /** Taktklockans tillstånd — för /api/status och UI. Takten är analysatorns klocka. */
 /** Nivån till ram-inspelarens kolumn shape (heartbeat-blocket i musik, effekten TV i TV-läget). */
 export interface NivaDiag { shapeSm?: number }
-export function beatInfo(eff: LotusHeartbeat, dirVal: DirigentVal, cal: LightCalibration, reacqUntil: number): BeatInfo {
+export function beatInfo(eff: HjartslagEffekt, dirVal: DirigentVal, cal: LightCalibration, reacqUntil: number): BeatInfo {
   const now = Date.now();
   const pu = eff.tider, lead = pu.leadMs;
   // Analysatorns klocka (samma läsning som INPUT): låst = tempo > 40, ankare och konfidens >= MIN_BEAT_CONFIDENCE.

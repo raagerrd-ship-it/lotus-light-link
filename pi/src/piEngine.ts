@@ -51,7 +51,7 @@ export class PiLightEngine {
   // ── KEDJAN (ritningen 11-29): blocken och motorn som kör dem. Samma info-objekt varje tick (inget skräp per tick). ──
   private readonly _eff = new LotusEffekt(TICK_PERIOD_MS, diag);
   private readonly _dir = new Dirigent<LotusInfo>(LOTUS_EFFEKTER, (i: LotusInfo): number => i.tickStart);
-  private readonly _hb = new LotusHeartbeat();   // energilagret: taket × vågen (hjärtslag), efter effekten
+  private readonly _hb = new LotusHeartbeat();   // energilagret: taket × effektens puls, efter effekten
   private readonly _out = new LotusOutput();
   private readonly _info: LotusInfo = {
     frame: null, bands: null as any, level: 0, dtMs: 0, tickStart: 0, tickMs: 0, cal: null as any, tc: null as any,
@@ -152,9 +152,9 @@ export class PiLightEngine {
 
   // ── Diagnostik ──
   getDiagnostics(): DiagSnapshot { return diag; }
-  getBeatInfo(): BeatInfo { return beatInfo(this._hb, this._dir.val, this._inst.cal, this._latbyte.reacqUntil); }
+  getBeatInfo(): BeatInfo { return beatInfo(this._eff.hjartslag, this._dir.val, this._inst.cal, this._latbyte.reacqUntil); }
   /** Slagstarter (väggtid = slaget − lead) sedan sinceMs, kronologiskt (events.pulses för PC-analysens slagfas). */
-  slagstarterSedan(sinceMs: number): number[] { return this._hb.tider.sedan(sinceMs); }
+  slagstarterSedan(sinceMs: number): number[] { return this._eff.hjartslag.tider.sedan(sinceMs); }
   getSyncDiag() { return this._synk.getSyncDiag(); }
 
   /** Initialize engine — call once at boot. Loop only starts when setPlaying(true). */
@@ -243,7 +243,7 @@ export class PiLightEngine {
       // ── MOTORN: INPUT → (analysatorn) → DIRIGENT → EFFEKT → HEARTBEAT → OUTPUT ──
       if (!this._motor.tick()) return;
 
-      this._diagn.efterTick(inf, this._hb, inf.tv ? this._eff.tv : this._hb, this._out);
+      this._diagn.efterTick(inf, this._hb, this._eff.hjartslag, inf.tv ? this._eff.tv : this._hb, this._out);
     } catch (e) {
       console.error('[Engine] tick error (recovering):', e);
       this.sanitizeState();

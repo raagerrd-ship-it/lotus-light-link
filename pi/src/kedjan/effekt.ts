@@ -1,7 +1,8 @@
 /**
  * EFFEKT (lotus, 2026-12-01; ägaren: "skulle vi ju egentligen aktivera den i lotus och effekten mest bara sätta färg?" - "Kör").
- * Effekten lämnar sitt FULLA ljus (form = 1). Ljusstyrkan (låtens energi och slaget) läggs på efter effekten, i heartbeat-blocket
- * (kedjan/heartbeat.ts = energilagret). Effekten äger också (flyttat ordagrant ur output 12-15):
+ * Effekten formar ljuset: HJARTSLAG lämnar slagets puls (kedjan/effektHjartslag.ts, flyttad hit ur heartbeat 12-19), TV sitt eget
+ * ljus. Låtens energi (taket) läggs på efter effekten, i heartbeat-blocket (kedjan/heartbeat.ts = energilagret). Effekten äger också
+ * (flyttat ordagrant ur output 12-15):
  *   FÄRGEN     palettens mål, övertoningen (colorFadeMs, 3 s) och färgtilten på spektralbalansen (vilar i tystnad).
  *   TYSTNADEN  effektens tystnadsgrind (förr i heartbeat-blocket; färgtilten behöver den i samma tick).
  */
@@ -9,10 +10,12 @@ import type { EffektBlock, EffektUt } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { DirigentVal, EffektVal, Nyckel } from './dirigent.js';
 import { TvEffekt, type EffektDiag } from './effektTv.js';
+import { HjartslagEffekt } from './effektHjartslag.js';
 
-/** Ljuset genom lotus-kedjan: form = ljuset 0..1 (effektens fulla ljus, som HEARTBEAT lägger låtens energi på), tyst = effektens
- *  tystnad, r/g/b = färgen före lampans kalibrering (0..255, flyttal). */
-export interface LotusLjus { form: number; tyst: boolean; r: number; g: number; b: number }
+/** Ljuset genom lotus-kedjan: form = ljuset 0..1 (effektens ljus), puls = hjärtslagets puls 0..1 som HEARTBEAT lägger låtens energi
+ *  på (räknas alltid, även när TV lyser), H = slagets stigtid (ms), tyst = effektens tystnad, r/g/b = färgen före lampans
+ *  kalibrering (0..255, flyttal). */
+export interface LotusLjus { form: number; puls: number; H: number; tyst: boolean; r: number; g: number; b: number }
 
 /** Nivån ska ha legat under cal.tickEnergyFloor så här länge innan det räknas som tystnad (12-14). */
 export const TYST_EFTER_MS = 1000;
@@ -47,7 +50,7 @@ export const LOTUS_EFFEKTER: ReadonlyArray<EffektVal<LotusInfo> & { namn: LotusE
 ];
 
 export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLjus> {
-  private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 1, tyst: false, r: 0, g: 0, b: 0 }, heartbeat: 1 };
+  private readonly ut: EffektUt<LotusLjus> = { ljus: { form: 1, puls: 0, H: 0, tyst: false, r: 0, g: 0, b: 0 }, heartbeat: 1 };
   private _basSm = NaN;
   private _underSedan = NaN;   // när nivån gick under tystnadsgrinden (NaN = över)
   // ── färgen ──
@@ -61,10 +64,12 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
   private _lastTickAtForFade = 0;
   /** Effekten TV (eget ljus, nej till heartbeat). */
   readonly tv: TvEffekt;
+  /** Effekten HJÄRTSLAG (slagets puls; heartbeat lägger taket på). */
+  readonly hjartslag = new HjartslagEffekt();
   constructor(periodMs: number, diag: EffektDiag) { this.tv = new TvEffekt(periodMs, diag); }
 
   /** Ny session (play/anslutning). */
-  nollstallSession(): void { this._underSedan = NaN; this._lastTickAtForFade = 0; this.tv.nollstallSession(); }
+  nollstallSession(): void { this._underSedan = NaN; this._lastTickAtForFade = 0; this.tv.nollstallSession(); this.hjartslag.nollstallSession(); }
 
   /** Effektens tystnad: ingångsnivån under cal.tickEnergyFloor är rumsbrus, inte musik.
    *  Kvar som nivågrind (inte frame.silent): analysatorns tystnad mäts på den AGC-utjämnade nivån mot en annan gräns, så
@@ -80,13 +85,15 @@ export class LotusEffekt implements EffektBlock<LotusInfo, DirigentVal, LotusLju
     return info.tickStart - this._underSedan >= TYST_EFTER_MS;
   }
 
-  /** Tystnaden, ljuset (hjärtslag: fullt ljus och heartbeat på; tv: eget ljus och nej till heartbeat) och färgen. */
+  /** Tystnaden, ljuset (hjärtslag: pulsen och heartbeat på; tv: eget ljus och nej till heartbeat) och färgen. */
   steg(info: LotusInfo, val: DirigentVal): EffektUt<LotusLjus> {
     const ut = this.ut, ljus = ut.ljus;
     const tyst = this.tystnad(info);
     ljus.tyst = tyst;
+    this.hjartslag.steg(info, val, tyst);
+    ljus.puls = this.hjartslag.puls; ljus.H = this.hjartslag.H;
     if (val.effekt === 'tv') { ljus.form = this.tv.steg(info, tyst); ut.heartbeat = 0; }
-    else { ljus.form = 1; ut.heartbeat = 1; }
+    else { ljus.form = ljus.puls; ut.heartbeat = 1; }
     // FÄRG-TILT på spektralbalansen (aldrig ljusstyrka): bas-tung mix → varmare, diskant-tung → svalare. Basandelen utjämnad.
     const bs = info.bands.bassShare ?? 0.5;
     this._basSm = this._basSm === this._basSm ? this._basSm + (bs - this._basSm) * Math.min(1, info.tickMs / TILT_MS) : bs;
