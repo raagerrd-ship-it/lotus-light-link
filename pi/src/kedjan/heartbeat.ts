@@ -6,7 +6,8 @@
  *   2. TYSTNAD  effektens tystnad (ljus.tyst, räknas i kedjan/effekt.ts) -> nivån 0.
  *   3. SLAGTIDERNA (se Slagtider): stigtiden och leaden ur tempot, klockans fas och slagstarterna (status, inspelaren).
  *   4. TAKET    följer nivån i ETT steg (TAKET): upp över uppMs, ner över nerMs.
- *   5. VÅGEN    hjärtslaget (kedjan/hjartslag.ts, kärnan som delas med DMX): slår med basen, klockan tänder i förväg.
+ *   5. VÅGEN    hjärtslaget (kedjan/hjartslag.ts, kärnan som delas med DMX): EN fade per slag. Med takt startar klockan den en lead
+ *               före slaget, utan takt startar basens kick den när den hörs. Samma stigning, höjd och fall: bara tiden skiljer.
  * TV-läget är en egen effekt (kedjan/effektTv.ts) som säger nej till heartbeat: då räknar blocket vidare men släpper ljuset orört.
  */
 import type { HeartbeatBlock } from './motor.js';
@@ -14,7 +15,7 @@ import type { LotusInfo } from './input.js';
 import type { DirigentVal } from './dirigent.js';
 import type { LotusLjus } from './effekt.js';
 import { glid } from './effektram.js';   // glidningen per tick (samma fil som DMX, ritningen steg 14)
-import { Hjartslag } from './hjartslag.js';   // vågen (12-01): slår med basen, klockan tänder i förväg; hörbarheten
+import { Hjartslag, HJARTSLAG } from './hjartslag.js';   // vågen (12-01): slår med basen, klockan tänder i förväg; hörbarheten
 
 /** TAKET (musik): följer frame.bassEnergy i ETT steg (12-15; förr fyra steg i rad: basens utjämning, formens utjämning,
  *  attack/släpp och takets fall). golv = basenergin där taket är släckt. uppMs = hur fort taket följer uppåt: 400 ms gör att
@@ -35,6 +36,12 @@ export const KLOCKFAS_MS = 20;
  * Takten tappad: inga nya starter. Tystnad: börjar om, och efter tystnaden (eller när takten kommer tillbaka) räknas starterna från
  * slaget som pågår.
  */
+/** Stigtiden ur slagets längd (FADE IN UR TEMPOT): K × slaget, aldrig under onsetRiseMs, i 4 ms-steg. En formel för klockans slag
+ *  (slaget ur tempot) och kickens slag (slaget ur kickarnas avstånd), så fadern är lika lång med och utan takt. */
+export function stigMs(cal: LotusInfo['cal'], per: number): number {
+  const b = cal.onsetRiseMs ?? 0, K = +cal.onsetRiseK || 0;
+  return K > 0 && per > 0 ? Math.max(b, Math.round(K * per / 4) * 4) : b;
+}
 export class Slagtider {
   /** Effektens stigtid och lead denna tick (ms). */
   riseMs = 0; leadMs = 0;
@@ -63,8 +70,8 @@ export class Slagtider {
   steg(info: LotusInfo, tyst: boolean): void {
     const cal = info.cal, f = info.frame, takt = info.takt && f !== null;
     // FADE IN + LEAD ur tempot (förr dirigentens tempoFade i motorn).
-    const b = cal.onsetRiseMs ?? 0, K = +cal.onsetRiseK || 0;
-    this.riseMs = K > 0 && takt ? Math.max(b, Math.round(K * 60000 / info.bpm / 4) * 4) : b;
+    const b = cal.onsetRiseMs ?? 0;
+    this.riseMs = takt ? stigMs(cal, 60000 / info.bpm) : b;
     this.leadMs = (cal.beatLeadMs ?? 0) + 2 * (this.riseMs - b);
     if (tyst) { this.nollstall(); return; }
     if (!takt) { this.harTakt = false; return; }
@@ -98,9 +105,6 @@ export class Slagtider {
  *   JÄMN KURVA   ljus = takets skala; hystPct = minsta vändning uppåt i lampans procent (2,5 %, syns aldrig som trappsteg).
  */
 
-/** Utan takt stiger ljuset mot formen över så här lång tid (ms, 12-15). Med takt (w = 1) orört. */
-export const UTAN_TAKT_UPP_MS = 300;
-
 export const STAMNING = {
   toppMs: 15, kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
   fallHard: 3.5, fallMjuk: 1.2,
@@ -118,7 +122,8 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   /** Nivån ut denna tick (diagnostiken energyForm). */
   form = 0;
   /** HJÄRTSLAG: vågen som formar ljuset. */
-  readonly hjartslag = new Hjartslag();
+  /** EN FADE (ägaren 12-19): ljudets egna lyft är av (anslag oändligt), så slagets fade är det enda som lyfter ljuset. */
+  readonly hjartslag = new Hjartslag({ ...HJARTSLAG, anslag: Infinity });
   /** Slagtiderna (stigtid, lead, fas, slagstarter), räknade här varje tick ur analysatorns klocka. */
   readonly tider = new Slagtider();
   /** TAKTENS VIKT (0..1): in över cal.dirigentInMs när takten låser, ut över cal.dirigentUtMs när den tappas. Oklippt (diagnostiken). */
@@ -133,14 +138,13 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   private _ceilMedel = 0;
   /** Taket som ljusvågen har nått (v5): vågen tonar upp till taket över slagets halva stigtid, ner följer den taket direkt. */
   private _takV = 0;
-  /** Klockans slag som gäller nu (visningstid, ms; NaN = inget än). */
-  private _mjuk = -1;   // ljuset förra ticken för MJUKT UTAN TAKT (-1 = inget)
+  /** Slaget som gäller nu: klockans med takt, kickens utan (visningstid, ms; NaN = inget än). */
   private _slagStart = NaN;
   private _visT = NaN; private _formUt = -1; private _hDir = 0;   // jämna kurvan (j1): senaste visning, ljuset ut, riktningen
   private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469; private _kVakt = NaN;   // kickarna: dalen sedan förra kicken, dess tid, intervallet, senaste räknade slaget
 
   /** Ny session (play/anslutning): pulsen börjar om. */
-  nollstallSession(): void { this._mjuk = -1; this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; }
+  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._kVakt = NaN; this._formUt = -1; this._hDir = 0; }
   steg(ljus: LotusLjus, pa: number, info: LotusInfo, _val: DirigentVal): LotusLjus {
     const cal = info.cal;
     // ── 1-2. NIVÅN som taket ska följa, och TYSTNADEN (rumsbrus -> nivån 0) ──
@@ -189,13 +193,16 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     const t = info.visasMs;
     // Slagets tider (fade in och lead ur tempot) - toppen landar där den alltid gjort. Utan tempo: kickarnas intervall.
     const per = info.bpm > 40 ? 60000 / info.bpm : this._kIntervall;
-    const H = this.tider.riseMs * (cal.onsetRiseHoldK ?? 2.0);
-    // KLOCKANS SLAG: ett per klockslag (analysatorns klocka, KLOCKFAS_MS). Utan takt eller i tystnad räknas tiden vidare.
-    if (takt && _f && !tyst) {
-      const ankare = _f.beatPhaseMs - KLOCKFAS_MS, lead = this.tider.leadMs - STAMNING.toppMs;
+    const H = stigMs(cal, per) * (cal.onsetRiseHoldK ?? 2.0);
+    // EN FADE, TVÅ STARTER (ägaren 12-19: "den enda direkta skillnaden skall vara latensen"). Med takt startar KLOCKAN fadern en lead
+    // före slaget (analysatorns klocka, KLOCKFAS_MS), så toppen landar på slaget. Utan takt startar KICKEN samma fade när den hörs
+    // (nedan), så toppen kommer en lead efter. Klockan gäller först när taktens vikt nått hälften.
+    const klocka = takt && w >= 0.5 && _f !== null && !tyst;
+    if (klocka) {
+      const ankare = _f!.beatPhaseMs - KLOCKFAS_MS, lead = this.tider.leadMs - STAMNING.toppMs;
       const sk = ankare + Math.floor((t + lead - ankare) / per) * per - lead;
       if (!(this._slagStart === this._slagStart) || sk - this._slagStart > per / 2) this._slagStart = sk;
-    } else if (!(this._slagStart === this._slagStart) || t - this._slagStart > per) this._slagStart = t;
+    }
     // LJUS = TAKET × VÅGEN i varje tick. Fade-in har vågen, inte taket (ägaren 12-01: "taket skall inte ha det. utan ljusvågen"):
     // stiger taket tonar ljuset upp till det över slagets halva stigtid, ner direkt.
     if (!(this._takV > 0) || tak <= this._takV) this._takV = tak; else this._takV += (tak - this._takV) * Math.min(1, tickMs / Math.max(1, H / 2));
@@ -206,16 +213,11 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
       if (!tyst && raw - this._kLo > STAMNING.kickSteg && t - this._kSen > STAMNING.kickAvstand * per) {
         const d = t - this._kSen; if (d > 0 && d < 2000) this._kIntervall += 0.2 * (d - this._kIntervall);
         this._kSen = t; this._kLo = raw; this._kVakt = t;
+        if (!klocka && !(t - this._slagStart < per / 2)) this._slagStart = t;   // utan takt: kicken startar slagets fade
       } else if (!(this._kVakt === this._kVakt) || t - this._kVakt > STAMNING.kickVakt * per) { this._kSen = t; this._kVakt = t; }
     }
-    // HJÄRTSLAG: klockans slag (bara med takt) och basens energi ur analysatorn.
-    let form = this.hjartslag.steg(_f ? _f.bassEnergy : 0, w >= 0.5 && takt ? this._slagStart : NaN, 0, per, H, t, tickMs, this._takV, hor, kk, lugn, tyst);
-    // MJUKT UTAN TAKT (12-15, ägaren: "MYCKET hellre mjukare när takt inte är låst än fladder"). Utan klockslag lyfte varje anslag
-    // ljuset på 45 ms (2,4 vändningar/s mot 1,3 med takt). Uppåt följer ljuset nu formen över UTAN_TAKT_UPP_MS, i proportion till hur
-    // lite takten väger (1 − w); med full takt orört. Nedåt följer det formen direkt: fallet blir aldrig snabbare.
-    { const mj = 1 - w;
-      if (!tyst && mj > 0 && this._mjuk >= 0 && form > this._mjuk) form = this._mjuk + (form - this._mjuk) * Math.min(1, tickMs / (UTAN_TAKT_UPP_MS * mj));
-      this._mjuk = tyst ? -1 : form; }
+    // HJÄRTSLAG: slagets fade (klockans eller kickens start) över taket.
+    let form = this.hjartslag.steg(_f ? _f.bassEnergy : 0, this._slagStart, 0, per, H, t, tickMs, this._takV, hor, kk, lugn, tyst);
     // JÄMN KURVA (jokern j1). 1) Samma visningsögonblick = samma ljus (a3b del C): två ticks för samma paket fick förut olika
     // övergångsvikt/slag och fladdrade 1 enhet mitt i en stigning (47, 46). 2) Riktningsspärren (a2 D1): samma riktning följs direkt,
     // en vändning först när den är minst STAMNING.hystPct procent; toppar och dalar ligger kvar exakt. Tystnad och 0 går rakt igenom.
