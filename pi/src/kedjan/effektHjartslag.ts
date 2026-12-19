@@ -12,6 +12,7 @@ import type { LotusInfo } from './input.js';
 import type { DirigentVal } from './dirigent.js';
 import { glid } from './effektram.js';   // glidningen per tick (samma fil som DMX, ritningen steg 14)
 import { Hjartslag, HJARTSLAG } from './hjartslag.js';
+import { Slagstart } from './slagstart.js';   // när slaget startar: klockan eller kicken, glidningen emellan (delad med DMX)
 
 /** KLOCKANS FAS (förr PHASE_BIAS_MS i motorn): konsumentens offset mot analysatorns klocka - klockans fas ligger 20 ms sent mot
  *  Beat This! (bänk, 136 låtar). En offset, ingen kopia av klockan. */
@@ -98,10 +99,6 @@ export const PULS = {
   fallHard: 3.5, fallMjuk: 1.2, fallLugn: 0.4,
 };
 
-/** FÖRSKJUTNINGEN GLIDER (ägaren 12-19: "förskjutningen skall fadas in på tex 5 slag"): när klockan tar över från kicken, och när
- *  kicken tar över från klockan, flyttas slagets start en femtedel av avståndet per slag i stället för allt på ett slag. */
-export const GLID_SLAG = 5;
-
 export class HjartslagEffekt {
   /** Pulsen denna tick (0..1) och slagets stigtid (ms). */
   puls = 0; H = 0;
@@ -112,15 +109,12 @@ export class HjartslagEffekt {
   /** TAKTENS VIKT (0..1): in över cal.dirigentInMs när takten låser, ut över cal.dirigentUtMs när den tappas. Oklippt (diagnostiken). */
   private _taktW = 0;
   get effW(): number { return this._taktW; }
-  /** Slaget som gäller nu: klockans med takt, kickens utan (visningstid, ms; NaN = inget än). */
-  private _slagStart = NaN;
-  // FÖRSKJUTNINGEN: _gN = hur långt slagets start har glidit från kickens tid (0) till klockans (GLID_SLAG); _d = kickens tid mot
-  // klockans start (ms, mätt medan båda finns); _gAnk/_gPer = klockans startrutnät (står kvar när takten tappas, medan den glider ut).
-  private _gN = 0; private _d = 0; private _gAnk = 0; private _gPer = 0;
+  /** Slagets start: klockans med takt, kickens utan, glidningen emellan (kedjan/slagstart.ts). */
+  readonly slag = new Slagstart();
   private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469; private _kVakt = NaN;   // kickarna: dalen sedan förra kicken, dess tid, intervallet, senaste räknade slaget
 
   /** Ny session (play/anslutning): pulsen börjar om. */
-  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this._slagStart = NaN; this._gN = 0; this._gPer = 0; this._kVakt = NaN; }
+  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this.slag.nollstall(); this._kVakt = NaN; }
 
   /** Ett tick: pulsen (0..1) och slagets stigtid. Räknas alltid, även när en annan effekt lyser, så att pulsen kan ta över utan hopp. */
   steg(info: LotusInfo, _val: DirigentVal, tyst: boolean): void {
@@ -151,40 +145,21 @@ export class HjartslagEffekt {
     // före slaget (analysatorns klocka, KLOCKFAS_MS), så toppen landar på slaget. Utan takt startar KICKEN samma fade när den hörs
     // (nedan), så toppen kommer en lead efter. Klockan gäller först när taktens vikt nått hälften.
     const klocka = takt && w >= 0.5 && _f !== null && !tyst;
-    if (klocka) {
-      const var_ = this._gPer > 0;
-      this._gAnk = _f!.beatPhaseMs - KLOCKFAS_MS - (this.tider.leadMs - PULS.toppMs); this._gPer = per;
-      // Klockan kommer: mät var kickens slag ligger mot klockans start. Utan ett färskt kickslag finns inget att glida från.
-      if (this._gN === 0 && !var_) {
-        if (t - this._slagStart < 2 * per) this._d = this._slagStart - (this._gAnk + Math.round((this._slagStart - this._gAnk) / per) * per);
-        else this._gN = GLID_SLAG;
-      }
-    }
-    if (tyst) { this._gN = 0; this._gPer = 0; }
-    // Slagets start ur klockans rutnät, förskjuten mot kickens tid med det som är kvar av glidningen. Varje slag flyttar en
-    // femtedel: mot klockan med takt, mot kicken utan. Framme vid kicken (0) startar kicken slagen (nedan).
-    if (this._gPer > 0 && (klocka || this._gN > 0)) {
-      const P = this._gPer, fs = (1 - this._gN / GLID_SLAG) * this._d;
-      const sk = this._gAnk + Math.floor((t - fs - this._gAnk) / P) * P + fs;
-      if (!(this._slagStart === this._slagStart) || sk - this._slagStart > P / 2) {
-        this._slagStart = sk;
-        if (klocka) { if (this._gN < GLID_SLAG) this._gN++; } else if (--this._gN === 0) this._gPer = 0;
-      }
-    }
     // SLAGETS LÄNGD UTAN TAKT: basenergins kickar (ett språng över PULS.kickSteg från dalen sedan förra kicken, högst en per
     // kickAvstand × slaget) ger intervallet. Uteblir kicken räknas tiden vidare efter kickVakt × slaget.
+    let kick = false;
     { const raw = _f ? _f.bassEnergy : 0;
       if (raw < this._kLo) this._kLo = raw;
       if (!tyst && raw - this._kLo > PULS.kickSteg && t - this._kSen > PULS.kickAvstand * per) {
         const d = t - this._kSen; if (d > 0 && d < 2000) this._kIntervall += 0.2 * (d - this._kIntervall);
         this._kSen = t; this._kLo = raw; this._kVakt = t;
-        if (!(this._gPer > 0)) { if (!(t - this._slagStart < per / 2)) this._slagStart = t; }   // utan klockans rutnät: kicken startar slagets fade
-        // Med klockan framme: kickens tid mot klockans start, det som förskjutningen glider över.
-        else if (klocka && this._gN === GLID_SLAG) { const P = this._gPer; this._d += 0.2 * (t - (this._gAnk + Math.round((t - this._gAnk) / P) * P) - this._d); }
+        kick = true;
       } else if (!(this._kVakt === this._kVakt) || t - this._kVakt > PULS.kickVakt * per) { this._kSen = t; this._kVakt = t; }
     }
-    // HJÄRTSLAG: slagets fade (klockans eller kickens start). Taket lägger heartbeat på.
-    this.puls = this.hjartslag.steg(_f ? _f.bassEnergy : 0, this._slagStart, 0, per, H, t, tickMs, 1, hor, kk, lugn, tyst);
+    // SLAGETS START (kedjan/slagstart.ts): klockans rutnät med leaden, eller kicken, och glidningen emellan.
+    const start = this.slag.steg(t, klocka, klocka ? _f!.beatPhaseMs - KLOCKFAS_MS - (this.tider.leadMs - PULS.toppMs) : 0, per, kick, tyst);
+    // HJÄRTSLAG: slagets fade. Taket lägger heartbeat på.
+    this.puls = this.hjartslag.steg(_f ? _f.bassEnergy : 0, start, 0, per, H, t, tickMs, 1, hor, kk, lugn, tyst);
     this.H = H;
   }
 }
