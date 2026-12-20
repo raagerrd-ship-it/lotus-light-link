@@ -18,6 +18,7 @@ import { getOutstandingPackets, isControllerDrainAttached } from './controllerDr
 import { rasterNoteWrite } from './raster.js';
 import { skrivBegaran } from './begaran.js';
 import { dlog } from "./log.js";
+import type { ConnectedDevice } from './types.js';
 
 // Pre-allocated write buffers (zero alloc per tick)
 const writeBuf = Buffer.from([0x7e, 0x07, 0x05, 0x03, 0, 0, 0, 0x00, 0xef]);
@@ -197,18 +198,9 @@ export function getLastSent(): { r: number; g: number; b: number; brightness: nu
   return { r: lastR, g: lastG, b: lastB, brightness: lastBr, pct: lastPct };
 }
 
-// ── Lease-gate + ACL-outstanding-gate (delas av sendToBLE + keep-alive) ──
-//
-// Returnerar 'ready' = sloten är fri, write tillåten
-//            'busy'  = sloten är låst (lease, writePending, ELLER outstanding ≥ tak)
-//
-// outstanding ≥ ACL_MAX_OUTSTANDING ⇒ host väntar på Number_Of_Completed_Packets
-// från controllern innan vi släpper fram nästa write. Detta är vad som hindrar
-// kärnan från att logga dropped ACL-paket samt håller fade-smoothing-takten
-// jämn (ingen spike av fördröjda färgändringar när controllern hunnit ikapp).
-function leaseAndDrainState(now: number): 'ready' | 'busy' {
-  const drainAttached = isControllerDrainAttached();
-  const outstanding = drainAttached ? getOutstandingPackets() : 0;
+/** Kontrollerns utestående paket: statistiken, fastnad-vakten (räknar och varnar efter STUCK_THRESHOLD_MS, begär ACL-rivning av
+ *  kärnan efter STUCK_DROP_MS) och nollställningen när kön är tom. Ändrar inte grinden. */
+function noteraUtestaende(now: number, outstanding: number): void {
   bleStats.controllerOutstandingCount = outstanding;
   if (outstanding > bleStats.outstandingMaxObserved) {
     bleStats.outstandingMaxObserved = outstanding;
@@ -252,20 +244,39 @@ function leaseAndDrainState(now: number): 'ready' | 'busy' {
       stuckDropRequested = false;
     }
   }
+}
 
-  if (writePending) {
-    if (now - writePendingSince >= WRITE_PENDING_TIMEOUT_MS) {
-      // Stall: släpp sloten så motorn kan fortsätta ticka (write:en får landa senare).
-      writePending = false;
-      bleStats.writeStallReleaseCount = (bleStats.writeStallReleaseCount ?? 0) + 1;
-      if (now - lastStallWarnAt >= STUCK_WARN_INTERVAL_MS) {
-        console.warn(`[BLE] writeAsync stall >${WRITE_PENDING_TIMEOUT_MS}ms — släpper sloten (icke-blockerande recovery)`);
-        lastStallWarnAt = now;
-      }
-    } else {
-      return 'busy';
+/** En skrivning väntar på sitt kvitto. Har den väntat längre än WRITE_PENDING_TIMEOUT_MS släpps sloten (sant); annars är sloten
+ *  upptagen (falskt). */
+function slappHangandeSkrivning(now: number): boolean {
+  if (now - writePendingSince >= WRITE_PENDING_TIMEOUT_MS) {
+    // Stall: släpp sloten så motorn kan fortsätta ticka (write:en får landa senare).
+    writePending = false;
+    bleStats.writeStallReleaseCount = (bleStats.writeStallReleaseCount ?? 0) + 1;
+    if (now - lastStallWarnAt >= STUCK_WARN_INTERVAL_MS) {
+      console.warn(`[BLE] writeAsync stall >${WRITE_PENDING_TIMEOUT_MS}ms — släpper sloten (icke-blockerande recovery)`);
+      lastStallWarnAt = now;
     }
+    return true;
   }
+  return false;
+}
+
+// ── Lease-gate + ACL-outstanding-gate (delas av sendToBLE + keep-alive) ──
+//
+// Returnerar 'ready' = sloten är fri, write tillåten
+//            'busy'  = sloten är låst (lease, writePending, ELLER outstanding ≥ tak)
+//
+// outstanding ≥ ACL_MAX_OUTSTANDING ⇒ host väntar på Number_Of_Completed_Packets
+// från controllern innan vi släpper fram nästa write. Detta är vad som hindrar
+// kärnan från att logga dropped ACL-paket samt håller fade-smoothing-takten
+// jämn (ingen spike av fördröjda färgändringar när controllern hunnit ikapp).
+function leaseAndDrainState(now: number): 'ready' | 'busy' {
+  const drainAttached = isControllerDrainAttached();
+  const outstanding = drainAttached ? getOutstandingPackets() : 0;
+  noteraUtestaende(now, outstanding);
+
+  if (writePending && !slappHangandeSkrivning(now)) return 'busy';
   if (now < slotLockedUntil) return 'busy';
   // Hård host-side ACL-gate: aldrig fler än ACL_MAX_OUTSTANDING paket ute samtidigt.
   // Bara aktiv när drain faktiskt är attached — annars degraderar vi till lease-only
@@ -340,6 +351,50 @@ export function getSentGapStats(): { n: number; medianMs: number; p90Ms: number;
   return { n: gaps.length, medianMs: +med.toFixed(2), p90Ms: +p90.toFixed(2), p99Ms: +q(0.99).toFixed(2), ratio: +(p90 / med).toFixed(3), meanMs: +mean.toFixed(2) };
 }
 
+/** Ramen (färg 0..255 och ljus 0..100) till paketet i writeBuf, och senast skickat (getLastSent). */
+function fyllPaketet(frame: { r: number; g: number; b: number; brightness: number }): void {
+  // BLEDOM RGB-mode: brightness-byten har ingen effekt i 0x03-packet — bara
+  // RGB-värdena styr ljusstyrkan. Därför MÅSTE vi pre-skala RGB med brightness.
+  const scale = brightnessToScale(frame.brightness);
+  const cr = (frame.r * scale + 0.5) | 0;
+  const cg = (frame.g * scale + 0.5) | 0;
+  const cb = (frame.b * scale + 0.5) | 0;
+  const cbr = (scale * 0xff + 0.5) | 0;
+
+  writeBuf[4] = cr; writeBuf[5] = cg; writeBuf[6] = cb;
+
+  lastR = cr; lastG = cg; lastB = cb; lastBr = cbr;
+  lastPct = frame.brightness < 0 ? 0 : frame.brightness > 100 ? 100 : frame.brightness;
+}
+
+/** Ta sloten och skriv paketet i writeBuf. Kastar skrivningen räknas felet och sloten släpps; annars mäts den synkrona tiden. */
+function skrivPaketet(device: ConnectedDevice, now: number): void {
+  const writeStartedAt = now;
+  const seq = taSloten(now);
+
+  const _syncT0 = performance.now();
+  drainWriteStartedAt = writeStartedAt; drainWriteSeq = seq;   // läses av onDrainWriteDone (se SKRIVNINGEN UTAN SKRÄP)
+  try {
+    device.characteristic.write(writeBuf, true, onDrainWriteDone);
+    rasterNoteWrite(_syncT0);   // write→kvitto-latens mäts mot radions raster (raster.ts)
+  } catch (e: any) {
+    writePending = false;
+    writeFailStreak++;
+    bleStats.writeFailCount++;
+    console.warn(`[BLE] Write failed (${writeFailStreak}x): ${e?.message ?? e}`);
+    if (queuedFull) armDrain(0);
+    return;
+  }
+  const _syncMs = performance.now() - _syncT0;
+  if (_syncMs > bleStats.writeSyncMaxMs) bleStats.writeSyncMaxMs = Math.round(_syncMs * 10) / 10;
+  if (_syncMs >= 50) {
+    bleStats.writeSyncSlowCount++;
+    bleStats.lastStuckReason = `write-sync ${_syncMs.toFixed(1)}ms (blocking native call)`;
+  }
+
+  // (kvittot hanteras av onDrainWriteDone - se SKRIVNINGEN UTAN SKRÄP nedan)
+}
+
 function drainQueuedWrite(): void {
   if (drainRunning) return;
   const device = getDevice();
@@ -356,43 +411,8 @@ function drainQueuedWrite(): void {
     const frame = queuedFrame;
     queuedFull = false;
 
-    // BLEDOM RGB-mode: brightness-byten har ingen effekt i 0x03-packet — bara
-    // RGB-värdena styr ljusstyrkan. Därför MÅSTE vi pre-skala RGB med brightness.
-    const scale = brightnessToScale(frame.brightness);
-    const cr = (frame.r * scale + 0.5) | 0;
-    const cg = (frame.g * scale + 0.5) | 0;
-    const cb = (frame.b * scale + 0.5) | 0;
-    const cbr = (scale * 0xff + 0.5) | 0;
-
-    writeBuf[4] = cr; writeBuf[5] = cg; writeBuf[6] = cb;
-    const buf = writeBuf;
-
-    lastR = cr; lastG = cg; lastB = cb; lastBr = cbr;
-    lastPct = frame.brightness < 0 ? 0 : frame.brightness > 100 ? 100 : frame.brightness;
-    const writeStartedAt = now;
-    const seq = taSloten(now);
-
-    const _syncT0 = performance.now();
-    drainWriteStartedAt = writeStartedAt; drainWriteSeq = seq;   // läses av onDrainWriteDone (se SKRIVNINGEN UTAN SKRÄP)
-    try {
-      device.characteristic.write(buf, true, onDrainWriteDone);
-      rasterNoteWrite(_syncT0);   // write→kvitto-latens mäts mot radions raster (raster.ts)
-    } catch (e: any) {
-      writePending = false;
-      writeFailStreak++;
-      bleStats.writeFailCount++;
-      console.warn(`[BLE] Write failed (${writeFailStreak}x): ${e?.message ?? e}`);
-      if (queuedFull) armDrain(0);
-      return;
-    }
-    const _syncMs = performance.now() - _syncT0;
-    if (_syncMs > bleStats.writeSyncMaxMs) bleStats.writeSyncMaxMs = Math.round(_syncMs * 10) / 10;
-    if (_syncMs >= 50) {
-      bleStats.writeSyncSlowCount++;
-      bleStats.lastStuckReason = `write-sync ${_syncMs.toFixed(1)}ms (blocking native call)`;
-    }
-
-    // (kvittot hanteras av onDrainWriteDone - se SKRIVNINGEN UTAN SKRÄP nedan)
+    fyllPaketet(frame);
+    skrivPaketet(device, now);
   } finally {
     drainRunning = false;
   }
