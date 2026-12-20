@@ -1,78 +1,14 @@
 /**
  * ble-driver — portabel BLE-lampdriver (BLEDOM/ELK-klass) för Node + noble.
  *
- * Fristående: inga imports utanför denna mapp. Kopiera mappen rakt in i ett
- * annat Node-projekt och styr en lampa med createLampDriver().
- *
- * Minimal användning:
- *   import { createLampDriver } from './ble-driver/index.js';
- *   const lamp = createLampDriver({ device: { name: 'ELK-BLEDOM01', mac: 'BE:67:00:15:09:41' } });
- *   await lamp.connect();
- *   lamp.startKeepAlive();
- *   setInterval(() => { lamp.setColor(255, 80, 0, 100); }, 25); // latest-frame wins
- *
- * Lagret ovanpå (ljudreaktiv motor) ligger i pi/src/piEngine.ts och bygger på
- * de råa funktionerna som re-exporteras härifrån.
+ * Fristående: inga imports utanför denna mapp. Den här filen samlar mappens funktioner för ett annat projekt
+ * (se README.md och INTEGRATION.md). Lotus-motorn importerar filerna direkt och via ../ble/index.ts.
+ * 12-20: skalet createLampDriver() är borta (anropades aldrig); använd funktionerna nedan direkt.
  */
 
-import { setDeviceConfig, type LampDevice } from './device-config.js';
-import { setLogger } from './log.js';
-import {
-  connectHardcoded, disconnectHardcoded, getHardcodedConnected, setRestartHook,
-} from './connect.js';
-import {
-  sendToBLE, clearQueuedWrite, flushQueuedWriteNow, hasQueuedWrite, setIdleColor, sendPower,
-  setDimmingGamma, getDimmingGamma, setSlotLeaseMs, startKeepAlive, stopKeepAlive,
-} from './protocol.js';
-import { bleStats } from './state.js';
+export type { LampDevice } from './device-config.js';
+export { setLogger } from './log.js';
 
-export interface LampDriverConfig {
-  /** Mål-lampa. Default = projektets BLEDOM. */
-  device?: LampDevice;
-  /** Valfri logger (annars tyst om inte LOTUS_DEBUG=1). */
-  logger?: (...args: unknown[]) => void;
-  /** Tick-lease i ms. Default 25. */
-  slotLeaseMs?: number;
-  /** Dimming-gamma 1.0–3.0. Default 1.6. */
-  dimmingGamma?: number;
-  /** Körs precis innan process.exit(0) vid N consecutive connect-failures. */
-  onConsecutiveFailures?: (info: { count: number; error: string }) => void;
-}
-
-/** Tunt skal runt drivermodulen — ingen ny logik, bara en bekväm yta. */
-export function createLampDriver(config: LampDriverConfig = {}) {
-  if (config.device) setDeviceConfig(config.device);
-  if (config.logger) setLogger(config.logger);
-  if (config.slotLeaseMs != null) setSlotLeaseMs(config.slotLeaseMs);
-  if (config.dimmingGamma != null) setDimmingGamma(config.dimmingGamma);
-  if (config.onConsecutiveFailures) setRestartHook(config.onConsecutiveFailures);
-
-  return {
-    connect: () => connectHardcoded(),
-    disconnect: () => disconnectHardcoded(),
-    isConnected: () => getHardcodedConnected().connected,
-    /** Queua senaste färg + ljusstyrka (0–100). Returnerar WriteResult. */
-    setColor: (r: number, g: number, b: number, brightness = 100) => sendToBLE(r, g, b, brightness),
-    setIdleColor,
-    clearQueuedWrite,
-    flushQueuedWriteNow,
-    hasQueuedWrite,
-    setPower: sendPower,
-    powerOn: () => sendPower(true),
-    powerOff: () => sendPower(false),
-    setDimmingGamma,
-    getDimmingGamma,
-    setSlotLeaseMs,
-    startKeepAlive,
-    stopKeepAlive,
-    getStats: () => ({ ...bleStats }),
-  };
-}
-
-export type LampDriver = ReturnType<typeof createLampDriver>;
-export type { LampDevice };
-
-// ── Låg-nivå re-exports (för motor-lagret och app-glue) ──
 export type { PiCharacteristic, ConnectedDevice } from './types.js';
 export { bleStats, BLE_BUILD_TAG, SERVICE_UUID, CHAR_UUID, getDevice, setDevice, noble, hasNobleLoaded } from './state.js';
 export {

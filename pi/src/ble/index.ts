@@ -20,6 +20,3 @@ export { getOutstandingPackets, isControllerDrainAttached, getAttachedHandle } f
 
 export { getSubsystemState, getAllSubsystemStates, markSubsystemStarting, markSubsystemReady, markSubsystemError, resetSubsystem, getSubsystemTransitions } from './subsystem-state.js';
 export type { SubsystemId, SubsystemStatus, SubsystemState, SubsystemTransition } from './subsystem-state.js';
-
-export { createLampDriver } from '../ble-driver/index.js';
-export type { LampDriver, LampDriverConfig, LampDevice } from '../ble-driver/index.js';
