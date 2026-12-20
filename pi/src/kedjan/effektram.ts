@@ -6,7 +6,7 @@
  *
  * Kurvan är lotus (effekt.ts 11-29): varje effekt som syns har en vikt som glider mot målet (1 för den valda, 0 för de andra),
  * w += (mål - w) × glid(tickMs, inMs), där inMs är intoningstiden för effekten som tonas IN (systemet ger den per tick; DMX cfg.lookFadeMs.
- * Lotus använder bara glid(): bytet mellan hjärtslag och tv är direkt). inMs <= 0 = direkt byte. SMÄLLEN AVBRYTER: en valfri signal per tick
+ * Lotus använder inte filen sedan 12-20: bytet mellan hjärtslag och tv är direkt). inMs <= 0 = direkt byte. SMÄLLEN AVBRYTER: en valfri signal per tick
  * (DMX drop/minidrop) ger direkt byte. Vikterna summerar till 1.
  *
  * Ramen vet ingenting om ljuset: BLANDNINGEN är systemets egen (lotus blandar två tal, DMX färg per lampa ur flera looks), som i
