@@ -5,36 +5,30 @@
  */
 import { readFileSync } from 'node:fs';
 import { isDebugEnabled } from './debugLog.js';
-import { kopplaAutogain } from './autogain.js';
+import { AG_NIVA } from './autogain.js';
 import { createAnalyser, Analyser, type Frame } from './audio-analyser/index.js';   // klassen Analyser: uppvärmningens skräpinstans
 import { createSplitBuffers } from './audio-analyser/split.js';
 import { emitBands } from './micBand.js';
 import { SAMPLE_RATE, RING_MASK, ANALYSER_HOP, BAND_EVERY_HOPS, HOP_MS } from './micTakt.js';
 
-// TVÅ TAPPAR (2026-08-24): ring-bufferten innehåller RÅ (o-gainad) mic-signal.
-//  • ANALYS-tappen: RÅ signal → analysatorns AGC gör HELA gainen dynamiskt
-//    (mål 0.8 = 80 % med headroom). INGEN fast pre-gain: en fast faktor före
-//    AGC:n kan bränna in klippning som AGC:n inte kan ta bort (uppmätt v1.0.743:
-//    level pinnad 100 → ostabilt beat-lås). Taket för AGC:n är maxGain 200× (nedan), så
-//    AGC:n själv når målet från rå mic-nivå. Tystnad hanteras av noiseFloor-
-//    gaten i analysatorn (AGC:n fryser då och förstärker inte mic-brus).
-//    Användarens gain rör ALDRIG denna väg.
-//  • LJUS-tappen: egen linjär RMS × micGain (tvåpunkts Sonos-kurva) → brightness.
-//    Ingen AGC, ingen normalisering → gainen är effektiv hela vägen till lampan.
+// EN GAIN I INGÅNGEN (2026-12-20, autogain.ts): ringen bär mic-signalen × ingångens gain (lärd per Sonos-volym, högsta
+// nivån på AG_NIVA, sampeltopparna runt halva skalan). Analysatorns egen nivåreglering är LÅST på 1× som i ladan (setGainLock nedan), så analysatorn
+// och ljusvägens nivå läser samma signal. Före 12-20: två tappar (08-24), rå signal → analysatorns fria AGC, och en egen
+// gain bara på ljusvägens nivå.
 const ANALYSER_CFG = {
   sampleRate: SAMPLE_RATE,
   hopSize: ANALYSER_HOP,
-  // Percentil-AGC: 0.75 är ett TAK för topparna (95:e percentilen), inte ett medel.
-  autoGainTarget: 0.75,
-  maxGain: 200,
   noiseFloor: 0.0015,
+  // ANALYSATORNS TYSTNAD (frame.silent nollar basenergin): samma gräns som effektens tystnadsgrind (cal.tickEnergyFloor, standard
+  // 0,025 av nivåns tak). Analysatorns standard 0,05 är ladans, på linjenivå; här ligger hela låten under 0,16 efter gainen, och
+  // 0,05 släckte basenergin i 5-45 % av musiken (mätt 12-20).
+  silenceLevel: 0.025 * AG_NIVA,
   // Onset-förbättringarna (log-kompression, vitning per bin, normaliserad novelty) är AV (2026-09-19): första gången de
   // slog till skarpt föll tempoträffen 30/64 -> 12/64 på samma korpus (bench.mjs), live 50 % -> 16 % ok.
   onsetEnhancements: false,
 };
 const analyser = createAnalyser(ANALYSER_CFG);
-kopplaAutogain((seed) => analyser.resetGain(seed));   // autogainens AGC-seed (autogain.ts)
-analyser.setGainLock(false);
+analyser.setGainLock(true, 1);   // nivåregleringen låst 1× som i ladan: ingångens gain (autogain.ts) gör hela jobbet
 
 /**
  * UPPVÄRMNING I BAKGRUNDEN (2026-10-04, portad från pi-dmx warmup.ts). V8 optimerar process() först när den varit het en
@@ -54,7 +48,7 @@ export function varmUppAnalysatorn(path: string, micAktiv: () => boolean, done: 
   const split = process.env.LOTUS_ANALYSER_SPLIT === 'worker' || process.env.LOTUS_ANALYSER_SPLIT === 'inline';
   // Ingen worker kopplas till skräpets ringbuffert - fast-rollen skriver bara (blockerar aldrig) och läser ett tomt tillstånd.
   const an = split ? new Analyser(ANALYSER_CFG, { role: 'fast', split: createSplitBuffers() }) : new Analyser(ANALYSER_CFG);
-  an.setGainLock(false);
+  an.setGainLock(true, 1);
   const buf = new Float32Array(HOP);
   const t0 = performance.now();
   let hops = 0, off = 0;

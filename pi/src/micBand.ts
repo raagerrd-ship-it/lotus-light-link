@@ -3,7 +3,7 @@
  * 2026-12-15 (koden flyttad ordagrant). micvägen anropar emitBands var BAND_EVERY_HOPS:e hopp; motorn väcks av onFluxReady.
  */
 import { dlog, isDebugEnabled } from './debugLog.js';
-import { micGainAuto, autoGainFrame } from './autogain.js';
+import { micGainAuto, autoGainFrame, AG_NIVA } from './autogain.js';
 import { _junkSince } from './i2sVakt.js';
 import { frysFoljd } from './frysVakt.js';
 import type { Frame } from './audio-analyser/index.js';
@@ -46,8 +46,8 @@ let bandramAntal = 0;
 export function getFFTFrameCount(): number { return bandramAntal; }
 
 // ── Nivå-hälsa (gain mot Sonos) ──
-// Mäter den LINJÄRA totalnivån (samma tal som input-baren visar): modellen "max använd input → gain → 100 %" gäller då exakt,
-// och baren visar när topparna slår i taket.
+// Mäter den LINJÄRA totalnivån (samma tal som input-baren visar): 1,0 = nivåns tak (AG_NIVA), dit ingångens gain lägger låtens
+// högsta nivå, så modellen "max använd input → gain → 100 %" gäller som förut och baren visar när topparna slår i taket.
 let halsaToppFonster = 0;
 let halsaKlippRamar = 0;
 let halsaRamar = 0;
@@ -81,15 +81,15 @@ export function getMicHealth(): MicHealth {
  * Härled motorns BandResult ur analysatorns senaste frame. INGEN egen FFT —
  * spektrumet är redan beräknat en gång i audio-analyser.
  *   bassRms/midHiRms : spektral ANDEL (frame.subShare/midHiShare) × ljus-amplituden
- *   totalRms         : ljus-amplituden = frame.inputRms × micGain (ingen AGC)
+ *   totalRms         : ingångens nivå = frame.inputRms / AG_NIVA (andel av nivåns tak; gainen ligger redan på samplen)
  *   flux             : analysatorns bredbands-flux (skarp, för onset)
  */
 export function emitBands(frame: Frame): void {
   // NIVÅN UR ANALYSATORN (11-29, ägaren: "in i analysator skall rå ljuddata gå. Ut skall vi få full information om ljudet"):
-  // amplituden = frame.inputRms (ingångens nivå utan AGC, rå per hopp sedan 11-29, analysatorns snabba väg) × micGain (tvåpunkts Sonos-kurva).
-  // Förr räknades den här ur mikrofonens råa block-RMS (som nu bara mäter mic-hälsan, frysVakt.ts).
-  autoGainFrame(frame.inputRms, _junkSince > 0 || frysFoljd > 0);
-  let amp = frame.inputRms * micGainAuto;
+  // frame.inputRms är ingångens nivå per hopp. Sedan 12-20 ligger gainen på samplen (autogain.ts), så nivån är redan skalad:
+  // här delas den bara med nivåns tak, så att 1,0 = låtens högsta nivå som före 12-20 (tystnadsgrinden, TV-läget och nivåstapeln läser den).
+  autoGainFrame(frame.inputRms / micGainAuto, _junkSince > 0 || frysFoljd > 0);
+  let amp = frame.inputRms / AG_NIVA;
   if (amp > 1) amp = 1;
 
   // SPEKTRUMETS ANDELAR UR ANALYSATORN (frame.subShare = sub 20-60 Hz, frame.midHiShare = 250 Hz-16 kHz, av alla åtta band) - förr

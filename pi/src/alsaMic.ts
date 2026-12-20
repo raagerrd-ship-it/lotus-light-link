@@ -180,8 +180,9 @@ export { onFluxReady, getLatestBands, getFFTFrameCount, getMicHealth, type BandR
 // ANALYSATORN ligger i micAnalys.ts; ringen här dräneras därifrån en gång per ljudperiod (analysPeriod).
 export { FRAME_MS } from './micTakt.js';
 export { setAudioClockEnabled, getLatestFrame, getAnalyserBeatErr, hintAnalyserTrackChange, setAnalyserBoundSure, getAnalyserBoundSure, getRecentKicks, getAnalyserCost } from './micAnalys.js';
-// AUTOGAIN ligger i autogain.ts; den matas per bandram i micBand.ts.
+// INGÅNGENS GAIN ligger i autogain.ts: den läggs på samplen i ljudperioden här och lärs per bandram i micBand.ts.
 export { getEffectiveGain, getAutoGainTable, setGainLearnGate, setAutoGainFromVolume } from './autogain.js';
+import { micGainAuto } from './autogain.js';
 
 /** Uppvärmningen av analysatorns kod i tomgång (micAnalys.ts); avbryts om micen är öppen. */
 export function warmUpAnalyserInBackground(path: string, done: (r: { hops: number; ms: number; secs: number } | null) => void): void {
@@ -259,9 +260,10 @@ function onAudioData(buf: Buffer): void {
   }
   // Stereo, vartannat sampel: bara vänster kanal används. INMP441 har ett mic-element; höger är tyst (exakt 0)
   // och läses av skräpkanalvakten. Hi-shelven (en pol) räknas i loopen, utan funktionsanrop per sampel.
-  // RINGEN ÄR UTAN GAIN (2026-08-24): analysatorns väg skalas ENBART av analysatorns AGC, ljusets nivå av micGain
-  // (micBand.ts). En delad gain på råsamplen fick analysatorn att klippa (nivån låst på 100 %).
-  
+  // EN GAIN I INGÅNGEN (12-20, autogain.ts): ringen bär samplen EFTER hi-shelven × ingångens gain, så analysatorn (AGC låst 1×)
+  // och ljusvägens nivå får samma signal. Linjärt, ingen klippning. Hi-shelvens tillstånd går på samplen före gain, så ett
+  // gainbyte ger inget insvängningsförlopp. Inspelaren, frysvakten och skräpkanalvakten läser samplen före gain.
+  const gain = micGainAuto;
   const alfa = HS_ALPHA;
   let hs = hylla[0];
 
@@ -296,7 +298,7 @@ function onAudioData(buf: Buffer): void {
     if (vansterAbs > periodTopp) periodTopp = vansterAbs;
     const d = vanster - hs;
     hs += alfa * d;
-    ring[pos] = hs + d * HS_D_COEFF;
+    ring[pos] = (hs + d * HS_D_COEFF) * gain;
     pos = (pos + 1) & mask;
   }
 

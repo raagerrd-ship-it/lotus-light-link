@@ -16,7 +16,7 @@ export interface LotusInfo {
   // ── ur mikrofonen/analysatorn (INPUT) ──
   frame: Frame | null;
   bands: BandResult;
-  /** Ingångsnivån (frame.inputRms × tvåpunktsgainen), klampad 0..1. */
+  /** Ingångsnivån (frame.inputRms efter ingångens gain, delad med ingångens tak), klampad 0..1. */
   level: number;
   /** ms sedan förra ticken med information (högst 250; första ticken = tickMs). */
   dtMs: number;

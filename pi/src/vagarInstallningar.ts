@@ -111,7 +111,7 @@ export function installningVagar(app: Express): void {
 
 
    // --- Auto-gain toggle ---
-   // Autogain (12-13): ingen ratt — gainen sänks vid klipp och kryper upp mycket sakta, per Sonos-volym.
+   // Ingångens gain (12-20): ingen ratt — gainen sänks när sampeltoppen når taket och kryper upp mycket sakta, per Sonos-volym.
    app.get('/api/auto-gain', (_req, res) => {
      const mic = getMic();
      res.json({
