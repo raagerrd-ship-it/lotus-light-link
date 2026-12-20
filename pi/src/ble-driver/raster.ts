@@ -2,7 +2,7 @@
  * BLE-rastret (2026-09-21): radions anslutningshändelser som motorns klocka.
  *
  * Kedjan har tre klockor som aldrig bundits ihop: mikrofonens 48 kHz (hop 2,67 ms,
- * band-ram var BAND_EVERY_HOPS:e hop), radions anslutningsintervall (LOTUS_BLE_INTERVAL_UNITS
+ * band-ram var BAND_EVERY_HOPS:e hop), radions anslutningsintervall (14 enheter
  * × 1,25 ms, ankare satt av kärnan vid uppkoppling) och lampan. En ram som räknas på
  * ljudklockan ligger sedan och väntar 0–intervall på nästa radiohändelse — i snitt ett
  * halvt intervall gammal när den lämnar Pi:n, och eftersom 24 och 17,5 ms inte går jämnt
@@ -78,7 +78,7 @@ function noteEvent(t: number): void {
   }
 }
 
-/** Anropas av protokollet direkt efter writeAsync (ljus-skrivningar, inte keep-alive). */
+/** Anropas av protokollet direkt efter write() (ljus-skrivningar, inte keep-alive). */
 export function rasterNoteWrite(t: number): void {
   _pendingWriteAt = t;
 }

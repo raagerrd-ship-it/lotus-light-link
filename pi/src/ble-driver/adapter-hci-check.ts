@@ -8,9 +8,8 @@
  * process and never recovers — even after PCC's ExecStartPre hooks bring
  * the adapter up.
  *
- * Keep this module dependency-free (just node:child_process). The richer
- * adapter helpers in ./adapter.ts pull in noble via ./state.ts and must
- * NOT be imported until the adapter is confirmed up.
+ * Keep this module dependency-free (just node:child_process, via ./shHelper.ts). Modules that pull in noble
+ * (./state.ts and everything that imports it) must NOT be imported until the adapter is confirmed up.
  */
 
 import { shRun } from './shHelper.js';

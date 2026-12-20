@@ -30,7 +30,7 @@ export const bleStats = {
   skipLeaseLockedCount: 0,    // busy pga tick-lease ej utgången
   skipControllerBusyCount: 0, // busy pga outstanding paket i HCI
   writeFailCount: 0,
-  writeStallReleaseCount: 0,  // writeAsync hängde >150ms → sloten släpptes (icke-blockerande recovery)
+  writeStallReleaseCount: 0,  // skrivningens kvitto (callback) uteblev >150ms → sloten släpptes (icke-blockerande recovery)
   connIntervalReassertCount: 0, // antal gånger conn-interval tvingats om (hcitool lecup)
   controllerCompleteCount: 0, // antal gånger drain gått från >0 → 0
   controllerStuckCount: 0,    // drain-diagnostik fastnat längre än threshold
@@ -47,7 +47,7 @@ export const bleStats = {
   tickAbortNoDeviceCount: 0,
   deadbandBlockedCount: 0,        // anti-flicker deadband held last value (no write generated)
 
-  writeSyncMaxMs: 0,          // längsta SYNKRONA tid i native writeAsync (event-loop-blockering)
+  writeSyncMaxMs: 0,          // längsta SYNKRONA tid i native write() (event-loop-blockering)
   writeSyncSlowCount: 0,      // antal writes där den synkrona delen tog >50ms
 
   writeLatMs: 0,

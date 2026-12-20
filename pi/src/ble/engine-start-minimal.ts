@@ -1,5 +1,5 @@
 /**
- * Minimal BLE-motor-start som speglar pi/scripts/noble-scan-isolated.mjs 1:1.
+ * Minimal BLE-motor-start. Stegen kom 1:1 från skriptet noble-scan-isolated.mjs (finns inte kvar i repot).
  *
  * Loggformat (matchar isolated-scriptet exakt):
  *   "1. Importing @stoprocent/noble..."

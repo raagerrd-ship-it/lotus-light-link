@@ -33,7 +33,7 @@ export interface LampDriverConfig {
   logger?: (...args: unknown[]) => void;
   /** Tick-lease i ms. Default 25. */
   slotLeaseMs?: number;
-  /** Dimming-gamma 1.0–3.0. Default 1.8. */
+  /** Dimming-gamma 1.0–3.0. Default 1.6. */
   dimmingGamma?: number;
   /** Körs precis innan process.exit(0) vid N consecutive connect-failures. */
   onConsecutiveFailures?: (info: { count: number; error: string }) => void;

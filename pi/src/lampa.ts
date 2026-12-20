@@ -32,7 +32,7 @@ export class Lampa {
   owner: 'idle' | 'active' | 'none' = 'none';
   private ownerTimer: NodeJS.Timeout | null = null;
 
-  // ── Idle-disconnect (2 min utan musik → koppla från lampan + stoppa ALSA) ──
+  // ── Idle-disconnect (lifecycle anropar shutdownToIgnition efter paus → koppla från lampan + stoppa ALSA) ──
   // Sparar ~20-25% CPU på Pi Zero 2 W under långa pauser. Reconnect triggas
   // enbart av Sonos PLAYING-event (audio-wake medvetet uteslutet pga rumssamtal).
   // Se mem://pi/runtime/idle-disconnect-policy.
@@ -149,9 +149,8 @@ export class Lampa {
   }
 
   /** Anropas av connect-hardcoded EFTER lyckad anchor write.
-   *  Keep-alive kör BARA i idle-mode. Under playing räcker tick-write-kedjan
-   *  (med min 5 pkt/s garanti via stale-write-force i protocol.ts) för att
-   *  hålla länken vid liv. Det hindrar att keep-alive bygger kö parallellt
+   *  Keep-alive kör BARA i idle-mode. Under playing skriver ticken ett paket per tick (kedjan/output.ts), vilket
+   *  håller länken vid liv. Det hindrar att keep-alive bygger kö parallellt
    *  med active path. */
   onBleConnected(): void {
     if (this.owner !== 'none') return;

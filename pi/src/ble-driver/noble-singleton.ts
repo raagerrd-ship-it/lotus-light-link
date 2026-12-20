@@ -1,7 +1,7 @@
 /**
  * Lazy noble singleton — minimal variant.
  *
- * Speglar pi/scripts/noble-scan-isolated.mjs EXAKT:
+ * Samma import som skriptet noble-scan-isolated.mjs gjorde (skriptet finns inte kvar i repot):
  *   const noble = (await import('@stoprocent/noble')).default;
  *
  * Ingen extra `noble.on(...)`, ingen läsning av `.state`/`._state` efter
@@ -24,9 +24,8 @@ export function getNoble(): any {
 }
 
 /**
- * Ladda noble via dynamic ESM-import — IDENTISKT med
+ * Ladda noble via dynamic ESM-import:
  *   const noble = (await import('@stoprocent/noble')).default;
- * i pi/scripts/noble-scan-isolated.mjs.
  */
 export async function getNobleAsync(): Promise<any> {
   if (_nobleInstance) return _nobleInstance;

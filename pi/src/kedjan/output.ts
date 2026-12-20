@@ -73,7 +73,7 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
     if (pct > 100) pct = 100;
     if (pct < floor) pct = floor;
     // Anti-flicker perceptuell deadband (Weber-Fechner): ~0.5×base vid pct=0, ~1.5×base vid pct=100. Under tröskeln behålls
-    // lastSentPct (stale-write i protocol.ts håller länken vid liv).
+    // lastSentPct (paketet skickas ändå varje tick, så länken hålls vid liv).
     if (this.lastSentPct >= 0 && cal.flickerDeadband > 0) {
       const deadbandPct = cal.flickerDeadband * 100 * (1.6 - 1.4 * (pct / 100));
       if (Math.abs(pct - this.lastSentPct) < deadbandPct) {

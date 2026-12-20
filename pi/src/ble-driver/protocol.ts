@@ -10,7 +10,7 @@
  * Stuck-detektion: >1000 ms outstanding → räkna + warn, INGEN force-disconnect.
  * (Force-disconnect provades 2026-09-02 och återtogs — se leaseAndDrainState.)
  *
- * Conn-interval: 12 units = 15 ms (se forceConnInterval.ts — 7.5 ms hängde Pi:n).
+ * Conn-interval: 14 units = 17,5 ms (se forceConnInterval.ts — 7.5 ms hängde Pi:n, 13 gav styrenhetsstopp).
  */
 
 import { getDevice, bleStats } from './state.js';
@@ -92,8 +92,7 @@ const WRITE_PENDING_TIMEOUT_MS = 150;
 // HCI på BCM43438 (Pi Zero 2W / Pi3) rapporterar acl_max_pkt=7. Om host
 // skickar fler ACL-paket än så utan att vänta på Number_Of_Completed_Packets
 // börjar kärnan tappa paket och logga warnings ("hci_send_acl ... no slot").
-// Vi låser oss en marginal under taket (6) för att alltid lämna headroom.
-// (Forr 6 med env-override; se konstanten.)
+// Taket här är 2 (förr 6 med env-override; se konstanten).
 const ACL_MAX_OUTSTANDING = 2;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan BLE_ACL_MAX_OUTSTANDING ar borta). Tak 2 = kon ar 0 efter varje kvitto (btmon 09-21: tak 6 gav 8 % paket 45-133 ms gamla, tak 3 ett kvitto sent for varje paket).
 
 type QueuedFrame = { r: number; g: number; b: number; brightness: number };
@@ -505,7 +504,7 @@ export function stopKeepAlive(): void {
 
 /**
   * SYNKRON BLE-submit — lägger senaste frame i 1-slot och returnerar direkt.
-  * Den separata writern gör faktisk writeAsync när BLE-gaten är fri.
+  * Den separata writern (drainQueuedWrite) skriver när BLE-gaten är fri.
  */
 export function sendToBLE(r: number, g: number, b: number, brightness: number): WriteResult {
   const device = getDevice();

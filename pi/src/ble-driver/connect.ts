@@ -1,10 +1,11 @@
 /**
- * Scan-then-connect mot HARDCODED_DEVICE — speglar pi/scripts/noble-scan-isolated.mjs
- * exakt: vänta på poweredOn → startScanningAsync([], true) → matcha discover-event
- * → stopScanningAsync → peripheral.connectAsync.
+ * Scan-then-connect mot HARDCODED_DEVICE: vänta på poweredOn → startScanningAsync([], true) → matcha discover-event
+ * → stopScanningAsync → peripheral.connectAsync → GATT → anchor write. (Ordningen kom från skriptet noble-scan-isolated.mjs,
+ * som inte finns kvar i repot.)
  *
- * Inga watchdogs, ingen reconnect-loop, ingen force-mutate av noble._state.
- * Se mem://pi/ble/never-force-mutate-noble-state.
+ * Här finns också: auto-reconnect-loopen (backoff, lugn retry), in-flight-vakthunden (45 s), räknarna som begär ACL-rivning
+ * och prime av rot-hjälparna (begäran-filer) och process.exit vid wedgad socket. Ingen force-mutate av noble._state:
+ * se mem://pi/ble/never-force-mutate-noble-state.
  */
 
 import { getNoble } from './noble-singleton.js';
@@ -110,9 +111,8 @@ const MIN_CONNECT_GAP_MS = 2000;
 // Aktiveras när en lyckad connect följs av disconnect (alltså: lampan VAR
 // ansluten och tappade länken). Inaktiveras vid manuell disconnectHardcoded()
 // eller när reconnect lyckas. Backoff: 2s → 4s → 8s → 16s → max 30s.
-// MAX_ATTEMPTS hindrar oändlig boot-loop om lampan är permanent borta —
-// efter 20 försök (~10 min total backoff) pausas loopen och kräver manuell
-// trigger via /api/ble/connect. Räknaren nollställs vid lyckad reconnect.
+// Efter MAX_ATTEMPTS (20 försök, ~10 min total backoff) ger loopen INTE upp: den går över till lugn retry var 60:e sekund
+// (se scheduleAutoReconnect). Räknaren nollställs vid lyckad reconnect.
 const AUTO_RECONNECT_MAX_ATTEMPTS = 20;
 let _autoReconnectEnabled = false;
 // Spärr satt av AVSIKTLIGA nedkopplingar (idle/manuell/cancel). Släpps BARA
@@ -574,7 +574,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
               return;
             }
 
-            // CRITICAL: samma anchor write som i vanliga connect.ts.
+            // CRITICAL: anchor write.
             // Utan den kan länken se "connected" ut men första riktiga
             // färgskrivningen hänga/tyst droppas, vilket ger 0 pkt/s.
             dlog(`${ts()} 7. anchor write (3s timeout)…`);
@@ -726,7 +726,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
       // ambient caps rapporterar CapAmb=0). Path-aktivering gör jobbet: en begärandefil
       // triggar lotus-ble-drop.path → lotus-ble-drop.service (root) som river bara
       // länkar mot vår MAC. Villkoret får INTE vara smartare än "vid varje
-      // misslyckande" — errorsträngen är lika ofta "connect in-flight watchdog (30s)"
+      // misslyckande" — errorsträngen är lika ofta "connect in-flight watchdog (45s)"
       // som "already connected". Finns ingen länk är skriptet en no-op.
       try {
         const fsp = await import('node:fs/promises');

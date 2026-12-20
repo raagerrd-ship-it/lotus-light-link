@@ -81,7 +81,7 @@ export async function applyConnInterval(
   bleStats: { requestedIntervalMs: string; intervalSource: string; connIntervalReassertCount: number; outstandingAgeMs: number },
   log: (msg: string) => void,
 ): Promise<void> {
-  const targetUnits = getConnIntervalUnits();   // env vid start, runtime via setConnIntervalUnits
+  const targetUnits = getConnIntervalUnits();   // 14 vid start, runtime via setConnIntervalUnits
   const targetMs = (targetUnits * 1.25).toFixed(2);
   await new Promise((r) => setTimeout(r, SETTLE_MS));
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -113,22 +113,14 @@ export async function applyConnInterval(
 // (outstandingAgeMs): >60ms betyder att intervallet tappats → forcera direkt igen.
 const REASSERT_MS = 25_000;
 /**
- * LANKPARAMETRAR SOM MILJOVARIABLER — for att kunna A/B-testa utan ombygge.
+ * LANKPARAMETRARNA ar konstanter sedan 12-14 (forr miljovariablerna LOTUS_BLE_INTERVAL_UNITS och LOTUS_BLE_LATENCY):
+ * anslutningsintervall 14 x 1,25 ms = 17,5 ms, slave latency 0 (periferin svarar pa varje handelse), supervision 5 s.
  *
- *   LOTUS_BLE_INTERVAL_UNITS  anslutningsintervall i 1,25 ms-enheter (12 = 15 ms)
- *   (LOTUS_BLE_LATENCY, borttagen 12-14: alltid 0) slave latency: hur manga tomma handelser periferin
- *                             far hoppa over (0 = svara pa varje)
+ * Intervallet ar MATT, inte antaget: 15 ms med latency 0 ar det mest radiohungriga som gar pa ett chip som delar antenn med
+ * WiFi, 7,5 ms hangde Pi:n, 13 enheter gav styrenhetsstopp (09-18) och default ~200 ms gav hackigt ljus (intervallet var
+ * den dolda ljuslatensen).
  *
- * VARFOR DETTA AR EN A/B OCH INTE EN ANDRING: 15 ms med latency 0 ar den mest
- * radiohungriga installning som gar pa ett chip som delar antenn med WiFi —
- * ~67 handelser/s med coex-skyddstid runt varje. Men projektminnet sager att
- * intervallet var den dolda ljuslatensen (7,5 ms hangde Pi:n, default ~200 ms gav
- * hackigt ljus). Ratt varde ar alltsa MATT, inte antaget. Standardvardena har ar
- * exakt de som gallde fore — ingen beteendeandring utan att nagon satt variabeln.
- *
- * OBS om slave latency: den later PERIFERIN sova, inte centralen. Pi:n som
- * central oppnar anda varje handelse. Den frigor darfor lite pa Pi:ns radio;
- * det ar INTERVALLET som gor det. Latency finns med for att kunna utesluta den.
+ * OBS om slave latency: den later PERIFERIN sova, inte centralen. Pi:n som central oppnar anda varje handelse.
  */
 let _connIntervalUnits = 14;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan LOTUS_BLE_INTERVAL_UNITS ar borta). 14 = 17,5 ms; 13 gav styrenhetsstopp (09-18).
 /** Startvarde (14 = 17,5 ms). Runtime: setConnIntervalUnits(). */

@@ -155,11 +155,6 @@ export function bleVagar(app: Express): void {
     res.json({ ok: true, minWriteIntervalMs: getSlotLeaseMs(), slotLeaseMs: getSlotLeaseMs(), maxHz: +(1000 / v).toFixed(1) });
   });
 
-  // --- BLE connection params (live från noble) ---
-  // Visar faktisk negotiated connection interval / latency / supervision timeout.
-  // Om intervalMs är null = vi kunde inte introspekta noble's HCI-conn.
-  // Om intervalMs ≥ 30ms = controllern föll tillbaka till default → BLE-länken
-  // är långsam oavsett vad vi skickar i HCI-tweaks.
   // Kedje-svepet (2026-09-18): byt conn interval pa levande lank, noll omstart.
   app.put('/api/ble/interval', async (req, res) => {
     const units = Number(req.body?.units);
@@ -176,6 +171,11 @@ export function bleVagar(app: Express): void {
     res.json(getSentGapStats());
   });
 
+  // --- BLE connection params (live från noble) ---
+  // Visar faktisk negotiated connection interval / latency / supervision timeout.
+  // Om intervalMs är null = vi kunde inte introspekta noble's HCI-conn.
+  // Om intervalMs ≥ 30ms = controllern föll tillbaka till default → BLE-länken
+  // är långsam oavsett vad vi skickar i HCI-tweaks.
   app.get('/api/ble/conn-params', async (_req, res) => {
     try {
       const { getNoble } = await import('./ble-driver/noble-singleton.js');
