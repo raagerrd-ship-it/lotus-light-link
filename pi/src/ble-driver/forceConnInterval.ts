@@ -87,7 +87,7 @@ export async function applyConnInterval(
   bleStats: { requestedIntervalMs: string; intervalSource: string; connIntervalReassertCount: number; outstandingAgeMs: number },
   log: (msg: string) => void,
 ): Promise<void> {
-  const targetUnits = getConnIntervalUnits();   // 14 vid start, runtime via setConnIntervalUnits
+  const targetUnits = CONN_INTERVAL_UNITS;
   const targetMs = (targetUnits * 1.25).toFixed(2);
   if (lank !== _lank) return;
   await new Promise((r) => setTimeout(r, SETTLE_MS));
@@ -132,33 +132,10 @@ const REASSERT_MS = 25_000;
  *
  * OBS om slave latency: den later PERIFERIN sova, inte centralen. Pi:n som central oppnar anda varje handelse.
  */
-/** Intervallets startvarde i 1,25 ms-enheter: EN kalla (raster.ts laser samma tal for sin nominella period). 2026-12-14: konstant,
- *  vardet Pi:n korde med (flaggan LOTUS_BLE_INTERVAL_UNITS ar borta). 14 = 17,5 ms; 13 gav styrenhetsstopp (09-18). */
-export const CONN_INTERVAL_START_UNITS = 14;
-let _connIntervalUnits = CONN_INTERVAL_START_UNITS;
-/** Startvarde 14 = 17,5 ms. Runtime: setConnIntervalUnits(). */
-function getConnIntervalUnits(): number { return _connIntervalUnits; }
-/**
- * Byt intervall pa den LEVANDE lanken utan omstart (for kedje-svepet 2026-09-18: writern ar
- * busy-gatad pa ACL-kvittot, sa intervallet maste MATAS mot paketperioden, inte simuleras).
- * Kor lecup direkt och startar om re-assert med det nya vardet.
- */
-export async function setConnIntervalUnits(
-  units: number,
-  getHandle: () => number | null,
-  bleStats: { requestedIntervalMs: string; intervalSource: string; connIntervalReassertCount: number; outstandingAgeMs: number },
-  log: (msg: string) => void,
-): Promise<{ ok: boolean; units: number; ms: string; handle: number | null; error?: string }> {
-  const u = Math.max(6, Math.min(3200, Math.round(units)));
-  _connIntervalUnits = u;
-  const ms = (u * 1.25).toFixed(2);
-  const handle = getHandle();
-  if (handle == null) return { ok: false, units: u, ms, handle: null, error: 'no handle' };
-  const r = await forceConnInterval(handle, { min: u, max: u, latency: CONN_LATENCY, timeoutUnits: SUPERVISION_UNITS });
-  if (r.ok) { bleStats.requestedIntervalMs = ms; bleStats.intervalSource = 'hcitool (runtime)'; startConnIntervalReassert(getHandle, bleStats, log); }
-  log(`[forceConnInterval] runtime -> ${ms}ms (${u} enh) ${r.ok ? 'OK' : 'FAIL exit=' + r.exitCode}`);
-  return { ok: r.ok, units: u, ms, handle, error: r.ok ? undefined : r.stderr };
-}
+/** Intervallet i 1,25 ms-enheter: EN kalla, en konstant (raster.ts laser samma tal for sin nominella period). 14 = 17,5 ms;
+ *  13 gav styrenhetsstopp (09-18). 12-14: flaggan LOTUS_BLE_INTERVAL_UNITS borta. 12-20: bytet under drift (PUT /api/ble/interval,
+ *  kedje-svepet 09-18) borta, ingen anropade det. */
+export const CONN_INTERVAL_UNITS = 14;
 const CONN_LATENCY = 0;
 /** 500 × 10 ms = 5 s supervision timeout — måste skickas med i BÅDA anropen. */
 const SUPERVISION_UNITS = 500;
@@ -174,7 +151,7 @@ function startConnIntervalReassert(
     const handle = getHandle();
     if (handle == null) { stopConnIntervalReassert(); return; }
     const ageBefore = bleStats.outstandingAgeMs;
-    const _u = getConnIntervalUnits();
+    const _u = CONN_INTERVAL_UNITS;
     void forceConnInterval(handle, { min: _u, max: _u, latency: CONN_LATENCY, timeoutUnits: SUPERVISION_UNITS }).then((r) => {
       bleStats.connIntervalReassertCount++;
       if (!r.ok) {

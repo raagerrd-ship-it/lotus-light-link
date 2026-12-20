@@ -19,13 +19,13 @@
 
 import { getNoble } from './noble-singleton.js';
 import { getAttachedHandle } from './controllerDrain.js';
-import { CONN_INTERVAL_START_UNITS } from './forceConnInterval.js';
+import { CONN_INTERVAL_UNITS } from './forceConnInterval.js';
 
 const HCI_EVENT_PKT = 0x04;
 const EVT_NUMBER_OF_COMPLETED_PACKETS = 0x13;
 
-/** Nominell period ur intervallets startvärde (en källa: forceConnInterval.ts) — startvärde och reserv när inga kvitton kommit. */
-export const NOMINAL_PERIOD_MS = CONN_INTERVAL_START_UNITS * 1.25;
+/** Nominell period ur intervallet (en källa: forceConnInterval.ts) — startvärde och reserv när inga kvitton kommit. */
+export const NOMINAL_PERIOD_MS = CONN_INTERVAL_UNITS * 1.25;
 
 let _socket: any = null;
 let _listener: ((data: Buffer) => void) | null = null;
