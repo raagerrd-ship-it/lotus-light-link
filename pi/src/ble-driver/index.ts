@@ -10,7 +10,7 @@ export type { LampDevice } from './device-config.js';
 export { setLogger } from './log.js';
 
 export type { PiCharacteristic, ConnectedDevice } from './types.js';
-export { bleStats, BLE_BUILD_TAG, SERVICE_UUID, CHAR_UUID, getDevice, setDevice, noble, hasNobleLoaded } from './state.js';
+export { bleStats, SERVICE_UUID, CHAR_UUID, getDevice, setDevice, noble, hasNobleLoaded } from './state.js';
 export {
   sendToBLE, clearQueuedWrite, flushQueuedWriteNow, hasQueuedWrite, setIdleColor, resetLastSent, setDimmingGamma, getDimmingGamma,
   getSlotLeaseMs, setSlotLeaseMs, startKeepAlive, stopKeepAlive, sendPower,

@@ -3,7 +3,7 @@
  * Flyttat ordagrant ur configServer.ts 12-15.
  */
 import type { Express } from 'express';
-import { bleStats, BLE_BUILD_TAG, getDimmingGamma, getAllSubsystemStates, getSubsystemState, getSubsystemTransitions, type SubsystemId } from './ble/index.js';
+import { bleStats, getDimmingGamma, getAllSubsystemStates, getSubsystemState, getSubsystemTransitions, type SubsystemId } from './ble/index.js';
 import { FRAME_MS } from './alsaMic.js';
 import { getRuntimeHealth, getBleDownForMs } from './runtimeHealth.js';
 import { getPerf } from './perfStats.js';
@@ -331,8 +331,6 @@ export function statusVagar(app: Express): void {
         effective: mic ? mic.getEffectiveGain() : null,
         health: mic ? mic.getMicHealth() : null,
       },
-
-      build: { bleTag: BLE_BUILD_TAG },
     });
   });
 }

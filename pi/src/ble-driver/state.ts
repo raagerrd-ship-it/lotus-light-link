@@ -7,14 +7,10 @@
 
 import { noble, hasNobleLoaded } from './noble-singleton.js';
 import type { ConnectedDevice } from './types.js';
-import { dlog } from './log.js';
 export { hasNobleLoaded, noble };
 
 export const SERVICE_UUID = 'fff0';
 export const CHAR_UUID = 'fff3';
-
-export const BLE_BUILD_TAG = '2026-05-03/process-exit-on-consecutive-failures';
-dlog(`[BLE] build tag: ${BLE_BUILD_TAG}`);
 
 // ── Connected device ──
 let _device: ConnectedDevice | null = null;

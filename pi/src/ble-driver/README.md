@@ -10,46 +10,39 @@ rätt capabilities, t.ex. `setcap cap_net_admin,cap_net_raw+eip` på node-binär
 ## Snabbstart
 
 ```ts
-import { createLampDriver } from './ble-driver/index.js';
+import { setDeviceConfig, connectHardcoded, startKeepAlive, sendToBLE } from './ble-driver/index.js';
 
-const lamp = createLampDriver({
-  device: { name: 'ELK-BLEDOM01', mac: 'BE:67:00:15:09:41' },
-  // logger: console.log,        // valfritt; annars tyst om inte LOTUS_DEBUG=1
-  // slotLeaseMs: 25,            // 1:1 med 25ms engine-tick (~40Hz)
-  // dimmingGamma: 1.6,          // perceptuell dimring (standard 1,6)
-});
+setDeviceConfig({ name: 'ELK-BLEDOM01', mac: 'BE:67:00:15:09:41' });
 
-await lamp.connect();
-lamp.startKeepAlive();           // håll länken vid liv när inga färgwrites sker
+await connectHardcoded();
+startKeepAlive();                // håll länken vid liv när inga färgwrites sker
 
 // Skicka färger i en loop — senaste frame vinner om BLE är upptagen.
 setInterval(() => {
-  lamp.setColor(255, 80, 0, 100); // r,g,b,brightness(0–100)
+  sendToBLE(255, 80, 0, 100);    // r,g,b,brightness(0–100)
 }, 25);
 ```
 
 ## API
 
-| Metod | Beskrivning |
+| Funktion | Beskrivning |
 | --- | --- |
-| `connect()` / `disconnect()` | Anslut/koppla från mål-lampan (scan → connect → anchor write). |
-| `isConnected()` | `true` om GATT-länken är uppe. |
-| `setColor(r,g,b,brightness=100)` | Queua senaste färg + ljusstyrka. Returnerar `WriteResult` (`sent`/`no-device`). |
+| `connectHardcoded()` / `disconnectHardcoded()` | Anslut/koppla från mål-lampan (scan → connect → anchor write). |
+| `getHardcodedConnected().connected` | `true` om GATT-länken är uppe. |
+| `sendToBLE(r,g,b,brightness)` | Queua senaste färg + ljusstyrka. Returnerar `'sent'` eller `'no-device'`. |
 | `setIdleColor(r,g,b)` | Uppdatera idle-färg (keep-alive bär den). |
-| `setPower(on)` | Väck/släck LED-drivern (BLEDOM intern off-state). |
+| `sendPower(on)` | Väck/släck LED-drivern (BLEDOM intern off-state). |
 | `startKeepAlive()` / `stopKeepAlive()` | 200ms keep-alive mot supervision-timeout. |
-| `setDimmingGamma()` / `getDimmingGamma()` | Justera dimring-gamma. |
+| `setDimmingGamma()` / `getDimmingGamma()` | Justera dimring-gamma (standard 1,6). |
 | `setSlotLeaseMs(ms)` | Minsta avstånd mellan faktiska writes. |
-| `getStats()` | Ögonblicksbild av write/latency/reconnect-statistik. |
+| `bleStats` | Write/latency/reconnect-statistik. |
 
 ## Konfiguration
 
-`createLampDriver(config)`:
-
-- `device` — mål-lampans `{ name, mac }` (default = projektets BLEDOM).
-- `logger` — valfri loggfunktion (default: env-gated `LOTUS_DEBUG`).
-- `slotLeaseMs` / `dimmingGamma` — runtime-tuning.
-- `onConsecutiveFailures({count,error})` — körs precis innan `process.exit(0)`
+- `setDeviceConfig({ name, mac })` — mål-lampan (default = projektets BLEDOM).
+- `setLogger(fn)` — valfri loggfunktion (default: env-gated `LOTUS_DEBUG`).
+- `setSlotLeaseMs(ms)` / `setDimmingGamma(v)` — runtime-tuning.
+- `setRestartHook(({count,error}) => …)` — körs precis innan `process.exit(0)`
   vid N connect-fel i rad (noble HCI-stuck → enda recovery är process-restart).
 
 ## Begränsningar

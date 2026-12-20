@@ -23,7 +23,7 @@ Filer i mappen:
 
 | Fil | Ansvar |
 | --- | --- |
-| `index.ts` | Publikt API: `createLampDriver()` + låg-nivå-exports |
+| `index.ts` | Publikt API: samlar mappens funktioner |
 | `connect.ts` | scan → connect → anchor write, auto-reconnect, idle-disconnect |
 | `protocol.ts` | Paketformat, write-gate (lease + ACL-outstanding), keep-alive, gamma |
 | `state.ts` | BLE-core-state: connected device, `bleStats`, UUID:er |
@@ -112,7 +112,11 @@ async function bootBle(): Promise<void> {
 ## 5. Steg-för-steg-exempel
 
 ```ts
-import { createLampDriver, getNobleAsync, isHci0Up } from './ble-driver/index.js';
+import {
+  getNobleAsync, isHci0Up, setDeviceConfig, setRestartHook,
+  connectHardcoded, disconnectHardcoded, getHardcodedConnected,
+  startKeepAlive, stopKeepAlive, sendPower, sendToBLE, setIdleColor,
+} from './ble-driver/index.js';
 
 // ── 1. Bootstrap BLE (gör EN gång vid uppstart) ──
 async function bootBle(): Promise<void> {
@@ -130,31 +134,29 @@ async function bootBle(): Promise<void> {
 
 await bootBle();
 
-// ── 2. Skapa drivern ──
-const lamp = createLampDriver({
-  device: { name: 'ELK-BLEDOM01', mac: 'BE:67:00:15:09:41' }, // ← DIN lampa
-  // logger: console.log,   // valfritt; annars tyst om inte LOTUS_DEBUG=1
-  // slotLeaseMs: 25,        // write-cadence (default 25ms ≈ 40Hz)
-  // dimmingGamma: 1.6,      // perceptuell dimring (standard 1,6)
-  onConsecutiveFailures: ({ count, error }) => {
-    console.error(`BLE gav upp efter ${count} fel (${error}) — processen startar om`);
-    // (drivern kör process.exit(0); låt en supervisor, t.ex. systemd
-    //  Restart=always, starta om processen med en fräsch HCI-socket)
-  },
+// ── 2. Ställ in drivern ──
+setDeviceConfig({ name: 'ELK-BLEDOM01', mac: 'BE:67:00:15:09:41' }); // ← DIN lampa
+// setLogger(console.log);   // valfritt; annars tyst om inte LOTUS_DEBUG=1
+// setSlotLeaseMs(25);        // write-cadence
+// setDimmingGamma(1.6);      // perceptuell dimring (standard 1,6)
+setRestartHook(({ count, error }) => {
+  console.error(`BLE gav upp efter ${count} fel (${error}) — processen startar om`);
+  // (drivern kör process.exit(0); låt en supervisor, t.ex. systemd
+  //  Restart=always, starta om processen med en fräsch HCI-socket)
 });
 
 // ── 3. Anslut ──
-const r = await lamp.connect();   // scan → connect → anchor write
-if (!lamp.isConnected()) throw new Error('kunde inte ansluta');
+const r = await connectHardcoded();   // scan → connect → anchor write
+if (!getHardcodedConnected().connected) throw new Error('kunde inte ansluta');
 
 // ── 4. Starta keep-alive (krävs för att hålla länken vid liv) ──
-lamp.startKeepAlive();
+startKeepAlive();
 
 // ── 5. Tänd lampan ──
-await lamp.powerOn();
+await sendPower(true);
 
 // ── 6. Skicka färger (respektera ALLTID backpressure) ──
-  lamp.setColor(255, 80, 0, 100);    // r, g, b, brightness(0–100)
+  sendToBLE(255, 80, 0, 100);    // r, g, b, brightness(0–100)
 }
 
 // Exempel: loop med färgbyte var 25 ms
@@ -162,7 +164,7 @@ let hue = 0;
 const colorInterval = setInterval(() => {
     hue = (hue + 15) % 360;
     const [r, g, b] = hsvToRgb(hue, 1, 1);   // din egen hsvToRgb()
-    lamp.setColor(r, g, b, 80);
+    sendToBLE(r, g, b, 80);
   }
 }, 25);
 
@@ -170,51 +172,51 @@ const colorInterval = setInterval(() => {
 clearInterval(colorInterval);
 
 // ── 7. Sätt idle-färg (visas när inget annat skickas) ──
-lamp.setIdleColor(10, 10, 30);
+setIdleColor(10, 10, 30);
 
 // ── 8. Släck lampan ──
-await lamp.powerOff();
+await sendPower(false);
 
 // ── 9. Avsluta snyggt ──
-lamp.stopKeepAlive();
-await lamp.disconnect();
+stopKeepAlive();
+await disconnectHardcoded();
 ```
 
 ---
 
 ## 6. API-referens
 
-`createLampDriver(config)` returnerar ett objekt med:
+Funktionerna i `index.ts`:
 
-| Metod | Beskrivning |
+| Funktion | Beskrivning |
 | --- | --- |
-| `connect(): Promise<{connected,error?,durationMs}>` | Anslut till mål-lampan |
-| `disconnect(): Promise<{disconnected}>` | Manuell frånkoppling (stoppar auto-reconnect) |
-| `isConnected(): boolean` | `true` om GATT-länken är uppe |
-| `setColor(r,g,b,brightness=100): WriteResult` | Queua senaste färg + ljusstyrka |
+| `connectHardcoded(): Promise<{connected,error?,durationMs}>` | Anslut till mål-lampan |
+| `disconnectHardcoded(): Promise<{disconnected}>` | Manuell frånkoppling (stoppar auto-reconnect) |
+| `getHardcodedConnected().connected: boolean` | `true` om GATT-länken är uppe |
+| `sendToBLE(r,g,b,brightness): WriteResult` | Queua senaste färg + ljusstyrka |
 | `setIdleColor(r,g,b): void` | Sätt idle-färg (bärs av keep-alive, ingen write) |
-| `setPower(on): Promise<'sent'\|'no-device'\|'error'>` | Väck/släck LED-drivern |
+| `sendPower(on): Promise<'sent'\|'no-device'\|'error'>` | Väck/släck LED-drivern |
 | `startKeepAlive() / stopKeepAlive(): void` | 200ms keep-alive mot supervision-timeout |
 | `setDimmingGamma(v) / getDimmingGamma()` | Dimring-gamma 1.0–3.0 |
 | `setSlotLeaseMs(ms): void` | Minsta avstånd mellan faktiska writes (5–500ms) |
-| `getStats(): object` | Ögonblicksbild: sent/lat/reconnect/outstanding m.m. |
+| `bleStats` | Statistik: sent/lat/reconnect/outstanding m.m. |
 
-**`config`-fält:** `device?: {name,mac}`, `logger?`, `slotLeaseMs?`,
-`dimmingGamma?`, `onConsecutiveFailures?`.
+**Inställning:** `setDeviceConfig({name,mac})`, `setLogger(fn)`, `setSlotLeaseMs(ms)`,
+`setDimmingGamma(v)`, `setRestartHook(fn)`.
 
-**`WriteResult`** (retur från `setColor`): `'sent'` (frame accepterad till
+**`WriteResult`** (retur från `sendToBLE`): `'sent'` (frame accepterad till
 1-slot-writer) | `'no-device'`.
 
 ---
 
 ## 7. Viktiga kontrakt (läs detta — annars hackar ljuset)
 
-1. **Skriv senaste frame till 1-slot-writern.** `setColor()` ersätter ev. väntande
+1. **Skriv senaste frame till 1-slot-writern.** `sendToBLE()` ersätter ev. väntande
    frame; senaste vinner. BLEDOM ger ingen ACK; den interna writern skyddar HCI-lagret
    med tick-lease
    (`slotLeaseMs`) med en ACL-outstanding-gräns (max 6 paket ute samtidigt).
 
-2. **`setColor` är synkron och fire-and-forget.** Den `await`:ar aldrig
+2. **`sendToBLE` är synkron och fire-and-forget.** Den `await`:ar aldrig
    radio-bekräftelse — den returnerar direkt efter att senaste frame lagts i
    1-slot-writern. Backpressure sköts av den interna writern, inte av promise-resolve.
 
@@ -227,7 +229,7 @@ await lamp.disconnect();
 
 5. **HCI-stuck → process.exit.** Efter 4 connect-fel i rad är noble:s HCI-state
    fast; enda återställning är process-omstart. Drivern sätter en
-   `/tmp`-flagga, kör din `onConsecutiveFailures`-hook och därefter
+   `/tmp`-flagga, kör din `setRestartHook`-hook och därefter
    `process.exit(0)`. Kör processen under en supervisor (systemd
    `Restart=always`) som ger den en fräsch HCI-socket. **Lägg aldrig till
    same-process-retry** — det fixar inte stuck-state.
@@ -240,13 +242,9 @@ await lamp.disconnect();
 
 ## 8. Egen mål-lampa
 
-Default är projektets BLEDOM. Sätt din egen på två sätt:
+Default är projektets BLEDOM. Sätt din egen:
 
 ```ts
-// A) via config
-createLampDriver({ device: { name: 'MIN-LAMPA', mac: 'AA:BB:CC:DD:EE:FF' } });
-
-// B) i efterhand
 import { setDeviceConfig } from './ble-driver/index.js';
 setDeviceConfig({ name: 'MIN-LAMPA', mac: 'AA:BB:CC:DD:EE:FF' });
 ```
