@@ -16,6 +16,7 @@
 import { getDevice, bleStats } from './state.js';
 import { getOutstandingPackets, isControllerDrainAttached } from './controllerDrain.js';
 import { rasterNoteWrite } from './raster.js';
+import { skrivBegaran } from './begaran.js';
 import { dlog } from "./log.js";
 
 // Pre-allocated write buffers (zero alloc per tick)
@@ -136,12 +137,13 @@ export function setSlotLeaseMs(ms: number): void {
 
 let lastR = -1, lastG = -1, lastB = -1, lastBr = -1, lastPct = -1;
 let lastWriteTime = 0;
-let writeFailCount = 0;
+let writeFailStreak = 0;   // misslyckade skrivningar I FÖLJD (bara för loggen, nollas vid lyckad skrivning); summan är bleStats.writeFailCount
 let _writeLatAvgPrecise = 0;
 const WRITE_FAIL_THRESHOLD = 5;
 // Rate-limit för stuck-warn-loggen — annars kan en hängande drain-diagnostik
 // spamma journald i timmar och äta diskutrymme på Pi:n.
 let lastStuckWarnAt = 0;
+let lastStallWarnAt = 0;   // egen spärrtid (12-20; förr delade varningarna en, så den ena kunde tysta den andra i 10 s)
 const STUCK_WARN_INTERVAL_MS = 10_000;
 
 export function resetLastSent(): void {
@@ -227,12 +229,8 @@ function leaseAndDrainState(now: number): 'ready' | 'busy' {
     if (ageMs >= STUCK_DROP_MS && !stuckDropRequested) {
       stuckDropRequested = true;
       console.warn(`[BLE] controller hangde ${ageMs}ms — begar ACL-rivning via karnan (ble-drop.req)`);
-      import('node:fs/promises').then(async (fsp) => {
-        const dir = process.env.PCC_DATA_DIR || '/var/lib/pi-control-center/apps/lotus-light';
-        const mac = (getDevice() as any)?.peripheral?.address ?? '';
-        await fsp.writeFile(`${dir}/ble-drop.req`, `${String(mac).toUpperCase()}
-`, 'utf8');
-      }).catch((e: any) => console.warn(`[BLE] kunde inte begara rivning: ${e?.message ?? e}`));
+      const mac = (getDevice() as any)?.peripheral?.address ?? '';
+      skrivBegaran('ble-drop', String(mac).toUpperCase()).catch((e: any) => console.warn(`[BLE] kunde inte begara rivning: ${e?.message ?? e}`));
     }
     // INGEN FORCE-DISCONNECT FRAN NOBLES SIDA. Provat 2026-09-02 och ATERTAGET.
     //
@@ -260,9 +258,9 @@ function leaseAndDrainState(now: number): 'ready' | 'busy' {
       // Stall: släpp sloten så motorn kan fortsätta ticka (write:en får landa senare).
       writePending = false;
       bleStats.writeStallReleaseCount = (bleStats.writeStallReleaseCount ?? 0) + 1;
-      if (now - lastStuckWarnAt >= STUCK_WARN_INTERVAL_MS) {
+      if (now - lastStallWarnAt >= STUCK_WARN_INTERVAL_MS) {
         console.warn(`[BLE] writeAsync stall >${WRITE_PENDING_TIMEOUT_MS}ms — släpper sloten (icke-blockerande recovery)`);
-        lastStuckWarnAt = now;
+        lastStallWarnAt = now;
       }
     } else {
       return 'busy';
@@ -274,6 +272,16 @@ function leaseAndDrainState(now: number): 'ready' | 'busy' {
   // (säkrare än att aldrig skriva när noble-internalen flyttats i en framtida build).
   if (drainAttached && outstanding >= ACL_MAX_OUTSTANDING) return 'busy';
   return 'ready';
+}
+
+/** Ta sloten för en skrivning (ljus eller keep-alive): markera skrivningen som väntande, lås sloten en lease framåt. Ger skrivningens löpnummer. */
+function taSloten(now: number): number {
+  writePending = true;
+  writePendingSince = now;
+  lastSendStartedAt = now;
+  slotLockedUntil = now + slotLeaseMs;
+  lastWriteTime = now;
+  return ++writeSeq;
 }
 
 function recordQueuedDrop(now: number): void {
@@ -362,12 +370,7 @@ function drainQueuedWrite(): void {
     lastR = cr; lastG = cg; lastB = cb; lastBr = cbr;
     lastPct = frame.brightness < 0 ? 0 : frame.brightness > 100 ? 100 : frame.brightness;
     const writeStartedAt = now;
-    writePending = true;
-    writePendingSince = now;
-    const seq = ++writeSeq;
-    lastSendStartedAt = now;
-    slotLockedUntil = now + slotLeaseMs;
-    lastWriteTime = now;
+    const seq = taSloten(now);
 
     const _syncT0 = performance.now();
     drainWriteStartedAt = writeStartedAt; drainWriteSeq = seq;   // läses av onDrainWriteDone (se SKRIVNINGEN UTAN SKRÄP)
@@ -376,9 +379,9 @@ function drainQueuedWrite(): void {
       rasterNoteWrite(_syncT0);   // write→kvitto-latens mäts mot radions raster (raster.ts)
     } catch (e: any) {
       writePending = false;
-      writeFailCount++;
+      writeFailStreak++;
       bleStats.writeFailCount++;
-      console.warn(`[BLE] Write failed (${writeFailCount}x): ${e?.message ?? e}`);
+      console.warn(`[BLE] Write failed (${writeFailStreak}x): ${e?.message ?? e}`);
       if (queuedFull) armDrain(0);
       return;
     }
@@ -415,13 +418,13 @@ function drainWriteSettled(): void {
         _writeLatAvgPrecise = _writeLatAvgPrecise * 0.9 + elapsed * 0.1;
         bleStats.writeLatAvgMs = Math.round(_writeLatAvgPrecise * 10) / 10;
         if (elapsed > bleStats.writeLatMaxMs) bleStats.writeLatMaxMs = Math.round(elapsed * 10) / 10;
-        if (writeFailCount > 0) dlog(`[BLE] Write recovered after ${writeFailCount} failures`);
-        writeFailCount = 0;
+        if (writeFailStreak > 0) dlog(`[BLE] Write recovered after ${writeFailStreak} failures`);
+        writeFailStreak = 0;
   } else {
-        writeFailCount++;
+        writeFailStreak++;
         bleStats.writeFailCount++;
-        if (writeFailCount === 1 || writeFailCount === WRITE_FAIL_THRESHOLD) {
-          console.warn(`[BLE] Write failed (${writeFailCount}x): ${e?.message ?? e}`);
+        if (writeFailStreak === 1 || writeFailStreak === WRITE_FAIL_THRESHOLD) {
+          console.warn(`[BLE] Write failed (${writeFailStreak}x): ${e?.message ?? e}`);
         }
   }
   // (förr .finally)
@@ -430,6 +433,10 @@ function drainWriteSettled(): void {
 }
 
 // ── Keepalive (idle-vägen) ──
+/** Keep-alive har gett upp länken: anslutningssidan (connect.ts) städar och schemalägger återanslutning. Kroken sätts av connect.ts
+ *  (12-20; förr importerade protocol.ts connect.js dynamiskt = cirkelberoende). */
+let lankTappad: (() => void) | null = null;
+export function setLankTappad(fn: (() => void) | null): void { lankTappad = fn; }
 const KEEPALIVE_MS = 200;
 const KEEPALIVE_FAIL_THRESHOLD = 5;
 let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
@@ -452,12 +459,7 @@ export function startKeepAlive(): void {
     if (leaseAndDrainState(now) === 'busy') return;
 
     const buf = writeBuf;
-    writePending = true;
-    writePendingSince = now;
-    const seq = ++writeSeq;
-    lastSendStartedAt = now;
-    slotLockedUntil = now + slotLeaseMs;
-    lastWriteTime = now;
+    const seq = taSloten(now);
 
     device.characteristic.writeAsync(buf, true)
       .then(() => {
@@ -475,11 +477,7 @@ export function startKeepAlive(): void {
         if (keepAliveFailCount >= KEEPALIVE_FAIL_THRESHOLD && getDevice()) {
           console.warn(`[BLE] keep-alive failed ${keepAliveFailCount}x — link lost, marking disconnected + scheduling auto-reconnect`);
           stopKeepAlive();
-          import('./connect.js').then(({ forceCleanupStalePeripheral, scheduleAutoReconnect }) => {
-            forceCleanupStalePeripheral('keep-alive-fail')
-              .catch(() => {})
-              .finally(() => { scheduleAutoReconnect(); });
-          }).catch(() => {});
+          lankTappad?.();
         }
       })
       .finally(() => {

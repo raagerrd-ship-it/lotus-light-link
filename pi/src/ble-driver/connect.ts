@@ -11,11 +11,12 @@
 import { getNoble } from './noble-singleton.js';
 import { HARDCODED_DEVICE, matchesHardcoded } from './device-config.js';
 import { SERVICE_UUID, CHAR_UUID, setDevice, bleStats } from './state.js';
-import { brightMaxBuf, resetLastSent } from './protocol.js';
+import { brightMaxBuf, resetLastSent, sendPower, setLankTappad } from './protocol.js';
 import { attachControllerDrain, detachControllerDrain, getAttachedHandle } from './controllerDrain.js';
 import { attachRaster, detachRaster } from './raster.js';
 import { applyConnInterval, stopConnIntervalReassert } from './forceConnInterval.js';
 import { noteConnectAttempt, sleep } from './connect-throttle.js';
+import { skrivBegaran } from './begaran.js';
 
 
 import { dlog } from "./log.js";
@@ -258,6 +259,13 @@ export function scheduleAutoReconnect(): void {
   }, delay);
 }
 
+// Keep-alive (protocol.ts) har gett upp länken: städa den döda periferin och schemalägg återanslutning.
+setLankTappad(() => {
+  forceCleanupStalePeripheral('keep-alive-fail')
+    .catch(() => {})
+    .finally(() => { scheduleAutoReconnect(); });
+});
+
 export function getHardcodedConnected(): { connected: boolean; name: string; mac: string } {
   return { connected: !!_connected && _connected.state === 'connected', name: HARDCODED_DEVICE.name, mac: HARDCODED_DEVICE.mac };
 }
@@ -491,6 +499,11 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
         return Promise.race([p, timeout]).finally(() => clearTimeout(t));
       };
 
+      // Städa en halvfärdig länk efter ett fel. MATT: obegransad har hangde 27-62 s pa halvoppen perifer tills 30 s-vakthunden slappte.
+      const stadaLank = async (peripheral: any): Promise<void> => {
+        try { await withTimeout(peripheral.disconnectAsync(), 'cleanup disconnect', 2500); } catch {}
+      };
+
       const onDiscover = async (peripheral: any) => {
         // B1: yttre timeouten kan ha resolvat redan (finish() stoppar scanningen
         // men avbryter inte ett pågående discover-handler-anrop). Utan denna grind
@@ -578,7 +591,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
             } catch (e: any) {
 
               console.warn(`${ts()}    anchor write FEL: ${e?.message ?? e} — disconnectar`);
-              try { await withTimeout(peripheral.disconnectAsync(), 'cleanup disconnect', 2500); } catch {}  // MATT: obegransad har hangde 27-62 s pa halvoppen perifer tills 30 s-vakthunden slappte
+              await stadaLank(peripheral);
               if (_connected === peripheral) _connected = null;
               finish({ connected: false, error: `Anchor write failed: ${e?.message ?? e}` });
               return;
@@ -617,7 +630,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
           } catch (e: any) {
 
             console.warn(`${ts()}    GATT discovery FEL: ${e?.message ?? e} — försöker disconnecta`);
-            try { await withTimeout(peripheral.disconnectAsync(), 'cleanup disconnect', 2500); } catch {}  // MATT: obegransad har hangde 27-62 s pa halvoppen perifer tills 30 s-vakthunden slappte
+            await stadaLank(peripheral);
             // MÅSTE nollställas här: annars står _connected kvar medan länken är
             // död → nästa cleanup hoppar över noble-cachen.
             if (_connected === peripheral) _connected = null;
@@ -625,7 +638,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
           }
         } catch (e: any) {
           dlog(`${ts()}    connectAsync FEL: ${e?.message ?? e} — disconnectar och ger upp`);
-          try { await withTimeout(peripheral.disconnectAsync(), 'cleanup disconnect', 2500); } catch {}  // MATT: obegransad har hangde 27-62 s pa halvoppen perifer tills 30 s-vakthunden slappte
+          await stadaLank(peripheral);
           finish({ connected: false, error: `connectAsync failed: ${e?.message ?? e}` });
         }
 
@@ -704,12 +717,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
       // Auto-wake the lamp's LED driver. Idempotent — sending power-on to
       // an already-on lamp is a no-op. Fire-and-forget; even if det failar
       // är connection uppe och färgwrites följer.
-      try {
-        const { sendPower } = await import('./protocol.js');
-        void sendPower(true);
-      } catch (e: any) {
-        dlog(`[connect-hardcoded] auto power-on send error: ${e?.message ?? e}`);
-      }
+      void sendPower(true);
     } else {
       _consecutiveFailures++;
       const errStr = r.error ?? 'okänt fel';
@@ -722,9 +730,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
       // misslyckande" — errorsträngen är lika ofta "connect in-flight watchdog (45s)"
       // som "already connected". Finns ingen länk är skriptet en no-op.
       try {
-        const fsp = await import('node:fs/promises');
-        const dir = process.env.PCC_DATA_DIR || '/var/lib/pi-control-center/apps/lotus-light';
-        await fsp.writeFile(`${dir}/ble-drop.req`, `${HARDCODED_DEVICE.mac || ''}\n`, 'utf8');
+        await skrivBegaran('ble-drop', HARDCODED_DEVICE.mac || '');
         dlog('[connect-hardcoded] begärde ACL-rivning (ble-drop.req)');
       } catch (e: any) {
         dlog(`[connect-hardcoded] kunde inte skriva ble-drop.req: ${e?.message ?? e}`);
@@ -742,9 +748,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
       if (_consecutiveConnTimeouts === CONN_TIMEOUT_PRIME_LIMIT) {
         console.warn(`[connect-hardcoded] ${_consecutiveConnTimeouts} connectAsync-timeouts i rad — begar prime via rot (ble-prime.req)`);
         try {
-          const fsp = await import('node:fs/promises');
-          const dir = process.env.PCC_DATA_DIR || '/var/lib/pi-control-center/apps/lotus-light';
-          await fsp.writeFile(`${dir}/ble-prime.req`, `${HARDCODED_DEVICE.mac || ''}\n`, 'utf8');
+          await skrivBegaran('ble-prime', HARDCODED_DEVICE.mac || '');
         } catch (e: any) {
           console.warn(`[connect-hardcoded] kunde inte skriva ble-prime.req: ${e?.message ?? e}`);
         }
