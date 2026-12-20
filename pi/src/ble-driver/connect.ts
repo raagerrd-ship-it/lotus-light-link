@@ -99,8 +99,17 @@ export function setRestartHook(fn: ((info: { count: number; error: string }) => 
 // disconnect-pathen. scheduleAutoReconnect har interna guards som respekterar
 // manuell disconnect-policyn.
 
+/** Felets SORT (12-20; förr lästes sorten tillbaka ur feltexten med regex, vilket en gång missade vakthundens text):
+ *    'ingen-annons'     scanningen tog slut utan en enda annons från någon enhet (adaptern misstänkt wedgad)
+ *    'vakthund'         in-flight-vakthunden släppte låsningen (något i försöket hängde)
+ *    'connect-timeout'  remsan hittades men connectAsync svarade inte i tid
+ *    'annat'            allt annat (remsan syntes inte bland andras annonser, GATT-fel, anchor-fel ...) */
+type Felsort = 'ingen-annons' | 'vakthund' | 'connect-timeout' | 'annat';
+/** Ett anslutningsförsöks utfall inne i drivrutinen. Utåt lämnas bara connected, error och durationMs. */
+type Utfall = { connected: boolean; error?: string; fel?: Felsort };
+
 let _connected: any = null;
-let _connectInFlight: Promise<{ connected: boolean; error?: string }> | null = null;
+let _connectInFlight: Promise<Utfall> | null = null;
 let _lastConnectCallAt = 0;
 let _connectCallCount = 0;
 
@@ -433,7 +442,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
   if (_connectInFlight) {
     dlog(`[connect-hardcoded]   → in-flight, väntar på pågående connect`);
     const r = await _connectInFlight;
-    return { ...r, durationMs: 0 };
+    return { connected: r.connected, error: r.error, durationMs: 0 };
   }
 
   if (_connected && _connected.state === 'connected') {
@@ -454,7 +463,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
   const ts = () => `+${(Date.now() - t0).toString().padStart(5, ' ')}ms`;
 
 
-  const inflight = (async (): Promise<{ connected: boolean; error?: string }> => {
+  const inflight = (async (): Promise<Utfall> => {
     const n = getNoble();
 
     // Defensiv: noble emittar `disconnect:<uuid>` på SIG-objektet — sätt
@@ -476,11 +485,11 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
       return { connected: false, error: `waitForPoweredOnAsync failed: ${e?.message ?? e}` };
     }
 
-    return await new Promise<{ connected: boolean; error?: string }>((resolve) => {
+    return await new Promise<Utfall>((resolve) => {
       let resolved = false;
       let discoverCount = 0;
       let matched = false; // sätts när vi hittat target — påverkar timeout-meddelandet
-      const finish = (r: { connected: boolean; error?: string }) => {
+      const finish = (r: Utfall) => {
         if (resolved) return;
         resolved = true;
         try { n.removeListener('discover', onDiscover); } catch {}
@@ -494,7 +503,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
       const withTimeout = <T,>(p: Promise<T>, label: string, ms: number): Promise<T> => {
         let t: ReturnType<typeof setTimeout>;
         const timeout = new Promise<T>((_, rej) => {
-          t = setTimeout(() => rej(new Error(`${label} timed out after ${ms}ms`)), ms);
+          t = setTimeout(() => rej(Object.assign(new Error(`${label} timed out after ${ms}ms`), { timedOut: true })), ms);
         });
         return Promise.race([p, timeout]).finally(() => clearTimeout(t));
       };
@@ -639,7 +648,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
         } catch (e: any) {
           dlog(`${ts()}    connectAsync FEL: ${e?.message ?? e} — disconnectar och ger upp`);
           await stadaLank(peripheral);
-          finish({ connected: false, error: `connectAsync failed: ${e?.message ?? e}` });
+          finish({ connected: false, error: `connectAsync failed: ${e?.message ?? e}`, fel: e?.timedOut === true ? 'connect-timeout' : 'annat' });
         }
 
       };
@@ -656,6 +665,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
         finish({
           connected: false,
           error: `Hittade inte ${HARDCODED_DEVICE.mac} efter ${timeoutMs}ms (${discoverCount} discover-events)`,
+          fel: discoverCount === 0 ? 'ingen-annons' : 'annat',
         });
       }, timeoutMs);
 
@@ -691,12 +701,12 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
   // Det har ar alltsa en statisk marginal, inte en uppmatt hangning.
   const INFLIGHT_WATCHDOG_MS = 45_000;
   let _wdTimer: ReturnType<typeof setTimeout> | null = null;
-  const guarded: Promise<{ connected: boolean; error?: string }> = Promise.race([
+  const guarded: Promise<Utfall> = Promise.race([
     inflight,
-    new Promise<{ connected: boolean; error?: string }>((res) => { _wdTimer = setTimeout(() => {
+    new Promise<Utfall>((res) => { _wdTimer = setTimeout(() => {
       _wdTimer = null;
       console.error(`[connect-hardcoded] in-flight watchdog ${INFLIGHT_WATCHDOG_MS / 1000}s — släpper låsningen`);
-      res({ connected: false, error: `connect in-flight watchdog (${INFLIGHT_WATCHDOG_MS / 1000}s)` });
+      res({ connected: false, error: `connect in-flight watchdog (${INFLIGHT_WATCHDOG_MS / 1000}s)`, fel: 'vakthund' });
     }, INFLIGHT_WATCHDOG_MS); }),
   ]);
   void inflight.finally(() => { if (_wdTimer) { clearTimeout(_wdTimer); _wdTimer = null; } }).catch(() => {});
@@ -739,11 +749,11 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
       // ESKALERA BARA PÅ RÄTT SIGNAL: nobles discover-räknare är den enda
       // pålitliga. N > 0 → radion skannar, lampan är frånvarande (en omstart
       // botar inte en urkopplad lampa). N = 0 → adaptern misstänkt wedgad.
-      const _sawNothing = /\(0 discover-events\)/.test(String(errStr));
-      const _hung = /in-flight watchdog/.test(String(errStr));
+      const _sawNothing = r.fel === 'ingen-annons';
+      const _hung = r.fel === 'vakthund';
       _consecutiveInflightHangs = _hung ? _consecutiveInflightHangs + 1 : 0;
       const _hungOut = _consecutiveInflightHangs >= INFLIGHT_HANG_LIMIT;
-      const _timedOut = /connectAsync timed out/.test(String(errStr));
+      const _timedOut = r.fel === 'connect-timeout';
       _consecutiveConnTimeouts = _timedOut ? _consecutiveConnTimeouts + 1 : 0;
       if (_consecutiveConnTimeouts === CONN_TIMEOUT_PRIME_LIMIT) {
         console.warn(`[connect-hardcoded] ${_consecutiveConnTimeouts} connectAsync-timeouts i rad — begar prime via rot (ble-prime.req)`);
@@ -767,7 +777,7 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
         setTimeout(() => process.exit(0), 500);
       }
     }
-    return { ...r, durationMs: Date.now() - t0 };
+    return { connected: r.connected, error: r.error, durationMs: Date.now() - t0 };
   } finally {
     _connectInFlight = null;
   }
