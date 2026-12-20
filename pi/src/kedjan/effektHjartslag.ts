@@ -144,7 +144,7 @@ export class HjartslagEffekt {
     // EN FADE, TVÅ STARTER (ägaren 12-19: "den enda direkta skillnaden skall vara latensen"). Med takt startar KLOCKAN fadern en lead
     // före slaget (analysatorns klocka, KLOCKFAS_MS), så toppen landar på slaget. Utan takt startar KICKEN samma fade när den hörs
     // (nedan), så toppen kommer en lead efter. Klockan gäller först när taktens vikt nått hälften.
-    const klocka = takt && w >= 0.5 && _f !== null && !tyst;
+    const klocka = takt && _f !== null && !tyst;
     // SLAGETS LÄNGD UTAN TAKT: basenergins kickar (ett språng över PULS.kickSteg från dalen sedan förra kicken, högst en per
     // kickAvstand × slaget) ger intervallet. Uteblir kicken räknas tiden vidare efter kickVakt × slaget.
     let kick = false;
