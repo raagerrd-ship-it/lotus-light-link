@@ -467,7 +467,7 @@ function lankKlar(peripheral: any, ch: any, ts: () => string): void {
   // har outstanding paket (verklig drain-signal, inte promise).
   attachControllerDrain(peripheral);
   attachRaster();   // radions kvitton som klocka/mätare (raster.ts)
-  // FORCE 15ms conn-interval connection interval via hcitool lecup.
+  // FORCE conn-interval (17,5 ms, se forceConnInterval.ts) via hcitool lecup.
   // Noble's egen HCI-request slår inte alltid igenom (bevisat:
   // bench körde på ~20pps tak tills `hcitool lecup --min 6 --max 6`
   // kördes manuellt — då gick det till 50 pps utan kö).

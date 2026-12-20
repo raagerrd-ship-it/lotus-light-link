@@ -77,19 +77,23 @@ export function detachControllerDrain(): void {
  * vilket är säkrare än att aldrig släppa fram en write).
  */
 
+/** Paket som väntar i noble's _aclQueue för vår handle (en räkning, läses av båda måtten nedan). */
+function raknaKoade(): number {
+  let queued = 0;
+  if (_aclQueue) {
+    for (let i = 0; i < _aclQueue.length; i++) {
+      if (_aclQueue[i]?.handle === _attachedHandle) queued++;
+    }
+  }
+  return queued;
+}
+
 export function getOutstandingPackets(): number {
   if (_attachedHandle == null || !_hci) return 0;
   try {
     const conn = _aclConnections?.get(_attachedHandle);
     const pending = conn?.pending ?? 0;
-    let queued = 0;
-    if (_aclQueue) {
-      for (let i = 0; i < _aclQueue.length; i++) {
-        if (_aclQueue[i]?.handle === _attachedHandle) queued++;
-      }
-    }
-
-    return pending + queued;
+    return pending + raknaKoade();
   } catch {
     return 0;
   }
@@ -103,11 +107,7 @@ export function getOutstandingPackets(): number {
 export function getQueuedPackets(): number {
   if (_attachedHandle == null || !_aclQueue) return 0;
   try {
-    let queued = 0;
-    for (let i = 0; i < _aclQueue.length; i++) {
-      if (_aclQueue[i]?.handle === _attachedHandle) queued++;
-    }
-    return queued;
+    return raknaKoade();
   } catch {
     return 0;
   }

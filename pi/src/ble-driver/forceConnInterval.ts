@@ -27,15 +27,16 @@ interface ForceConnIntervalResult {
   durationMs: number;
 }
 
-export function forceConnInterval(
+function forceConnInterval(
   handle: number,
-  opts: { min?: number; max?: number; latency?: number; timeoutUnits?: number; cmdTimeoutMs?: number } = {}
+  opts: { min: number; max: number; latency: number; timeoutUnits: number },
 ): Promise<ForceConnIntervalResult> {
-  const min = opts.min ?? 12;            // 15 ms (12 × 1.25ms) — verifierat manuellt på Pi:n
-  const max = opts.max ?? 12;            // 15 ms
-  const latency = opts.latency ?? 0;
-  const supTo = opts.timeoutUnits ?? 500; // 5 s supervision timeout (se SUPERVISION nedan)
-  const cmdTimeoutMs = opts.cmdTimeoutMs ?? 3000;
+  // Alla anropare ger alla fyra talen (12-20; förr fanns standardvärden här, 12 enheter = 15 ms, som ingen använde).
+  const min = opts.min;
+  const max = opts.max;
+  const latency = opts.latency;
+  const supTo = opts.timeoutUnits;        // supervision timeout (se SUPERVISION_UNITS nedan)
+  const cmdTimeoutMs = 3000;
 
   return new Promise((resolve) => {
     const t0 = Date.now();
@@ -122,7 +123,10 @@ const REASSERT_MS = 25_000;
  *
  * OBS om slave latency: den later PERIFERIN sova, inte centralen. Pi:n som central oppnar anda varje handelse.
  */
-let _connIntervalUnits = 14;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan LOTUS_BLE_INTERVAL_UNITS ar borta). 14 = 17,5 ms; 13 gav styrenhetsstopp (09-18).
+/** Intervallets startvarde i 1,25 ms-enheter: EN kalla (raster.ts laser samma tal for sin nominella period). 2026-12-14: konstant,
+ *  vardet Pi:n korde med (flaggan LOTUS_BLE_INTERVAL_UNITS ar borta). 14 = 17,5 ms; 13 gav styrenhetsstopp (09-18). */
+export const CONN_INTERVAL_START_UNITS = 14;
+let _connIntervalUnits = CONN_INTERVAL_START_UNITS;
 /** Startvarde 14 = 17,5 ms. Runtime: setConnIntervalUnits(). */
 function getConnIntervalUnits(): number { return _connIntervalUnits; }
 /**

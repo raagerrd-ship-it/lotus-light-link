@@ -144,8 +144,6 @@ export class PiLightEngine {
   isMicPausedForIdle(): boolean { return this._lampa.isMicPausedForIdle(); }
   setMicSafeMode(on: boolean): void { this._lampa.setMicSafeMode(on); }
   isMicSafeMode(): boolean { return this._lampa.micSafeMode; }
-  suspend(): void { this._lampa.suspend(); }
-  resume(): void { this._lampa.resume(); }
 
   // ── Drift (GC) ──
   gcIfNearLimit(why: string): void { this._drift.gcIfNearLimit(why); }

@@ -14,7 +14,7 @@ import './v8Tiering.js';   // FORST: V8 optimerar om efter 100 anrop i st f 3000
 import { installLocalStorageShim } from './storage.js';
 installLocalStorageShim();
 
-import { logDebugBanner, isDebugEnabled } from './debugLog.js';
+import { logDebugBanner, isDebugEnabled, dlog } from './debugLog.js';
 logDebugBanner();
 
 // B2: minimal crash-handler REDAN här. main() installerar de fullständiga
@@ -423,6 +423,15 @@ async function main() {
 
   // Wire ble-driverns restart-hook → restart-loggning (drivern är annars
   // fristående och loggar inget). Speglar tidigare inline-logik i connect.ts.
+  // EN felsökningsbrytare (12-20): drivrutinens dlog går genom motorns dlog och följer PUT /api/debug/verbose.
+  // Förr läste drivrutinen bara LOTUS_DEBUG vid start, så brytaren under drift gav inga rader från BLE.
+  try {
+    const { setLogger } = await import('./ble-driver/log.js');
+    setLogger(dlog);
+  } catch (e: any) {
+    console.warn('[Boot] kunde inte koppla BLE-loggen:', e?.message ?? e);
+  }
+
   try {
     const { setRestartHook } = await import('./ble-driver/connect.js');
     setRestartHook(({ count, error }) => {

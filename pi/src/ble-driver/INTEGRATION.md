@@ -135,7 +135,7 @@ const lamp = createLampDriver({
   device: { name: 'ELK-BLEDOM01', mac: 'BE:67:00:15:09:41' }, // ← DIN lampa
   // logger: console.log,   // valfritt; annars tyst om inte LOTUS_DEBUG=1
   // slotLeaseMs: 25,        // write-cadence (default 25ms ≈ 40Hz)
-  // dimmingGamma: 1.8,      // perceptuell dimring
+  // dimmingGamma: 1.6,      // perceptuell dimring (standard 1,6)
   onConsecutiveFailures: ({ count, error }) => {
     console.error(`BLE gav upp efter ${count} fel (${error}) — processen startar om`);
     // (drivern kör process.exit(0); låt en supervisor, t.ex. systemd

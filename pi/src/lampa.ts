@@ -248,25 +248,6 @@ export class Lampa {
     }
   }
 
-  /** Suspend engine output (for BLE tests etc.) — stops loop + keep-alive */
-  suspend(): void {
-    this.k.loopStopp();
-    clearQueuedWrite();
-    stopKeepAlive();
-    dlog('[Engine] Suspended (BLE test mode)');
-  }
-
-  /** Resume engine output after suspend */
-  resume(): void {
-    this.k.loopStart();
-    if (!this.playing && this.owner !== 'none') {
-      this.owner = 'idle';
-      this.forceIdleNow();
-      startKeepAlive();
-    }
-    dlog(`[Engine] Resumed (${this.playing ? 'active' : 'idle'})`);
-  }
-
   setMicSafeMode(on: boolean): void {
     if (this.micSafeMode === on) return;
     this.micSafeMode = on;

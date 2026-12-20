@@ -1,6 +1,6 @@
 # ble-driver
 
-Fristående BLE-lampdriver för **Node.js + [@abandonware/noble]** som styr en
+Fristående BLE-lampdriver för **Node.js + [@stoprocent/noble]** som styr en
 BLEDOM/ELK-klass-lampa (9-byte `0x7e…0xef`-protokoll) över GATT.
 
 Mappen har **inga imports utanför sig själv** — kopiera hela `ble-driver/` rakt
@@ -16,7 +16,7 @@ const lamp = createLampDriver({
   device: { name: 'ELK-BLEDOM01', mac: 'BE:67:00:15:09:41' },
   // logger: console.log,        // valfritt; annars tyst om inte LOTUS_DEBUG=1
   // slotLeaseMs: 25,            // 1:1 med 25ms engine-tick (~40Hz)
-  // dimmingGamma: 1.8,          // perceptuell dimring
+  // dimmingGamma: 1.6,          // perceptuell dimring (standard 1,6)
 });
 
 await lamp.connect();
