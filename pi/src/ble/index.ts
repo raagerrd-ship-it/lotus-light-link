@@ -4,7 +4,7 @@
  * som tidigare via './ble'.
  */
 
-export type { DeviceMode, PiCharacteristic, DiscoveredDevice } from '../ble-driver/types.js';
+export type { PiCharacteristic } from '../ble-driver/types.js';
 
 export { bleStats, BLE_BUILD_TAG, SERVICE_UUID, CHAR_UUID } from '../ble-driver/state.js';
 export { getDevice, setDevice } from '../ble-driver/state.js';

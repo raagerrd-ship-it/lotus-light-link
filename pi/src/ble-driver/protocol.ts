@@ -19,16 +19,15 @@ import { rasterNoteWrite } from './raster.js';
 import { dlog } from "./log.js";
 
 // Pre-allocated write buffers (zero alloc per tick)
-export const writeBuf = Buffer.from([0x7e, 0x07, 0x05, 0x03, 0, 0, 0, 0x00, 0xef]);
-export const brightBuf = Buffer.from([0x7e, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xef]);
+const writeBuf = Buffer.from([0x7e, 0x07, 0x05, 0x03, 0, 0, 0, 0x00, 0xef]);
 export const brightMaxBuf = Buffer.from([0x7e, 0x04, 0x01, 0xff, 0x00, 0x00, 0x00, 0x00, 0xef]);
 
 // ── BLEDOM power on/off ──
 // Lampan har intern off-state (fjärr-OFF, intern timer, power-glitch)
 // där LED-driver är släckt men BLE-radio fortfarande ACK:ar paket.
 // Power-byten väcker LED-drivern. Verifierat live på BLEDOM01 2026-05-01.
-export const powerOnBuf  = Buffer.from([0x7e, 0x04, 0x04, 0x01, 0xff, 0x00, 0x00, 0x00, 0xef]);
-export const powerOffBuf = Buffer.from([0x7e, 0x04, 0x04, 0x00, 0xff, 0x00, 0x00, 0x00, 0xef]);
+const powerOnBuf  = Buffer.from([0x7e, 0x04, 0x04, 0x01, 0xff, 0x00, 0x00, 0x00, 0xef]);
+const powerOffBuf = Buffer.from([0x7e, 0x04, 0x04, 0x00, 0xff, 0x00, 0x00, 0x00, 0xef]);
 
 /** Skicka power on/off till lampan. Returnerar 'sent' | 'no-device' | 'error'. */
 export async function sendPower(on: boolean): Promise<'sent' | 'no-device' | 'error'> {
@@ -355,15 +354,8 @@ function drainQueuedWrite(): void {
     const cb = (frame.b * scale + 0.5) | 0;
     const cbr = (scale * 0xff + 0.5) | 0;
 
-    const mode = device.mode ?? 'rgb';
-    let buf: Buffer;
-    if (mode === 'brightness') {
-      brightBuf[3] = cbr;
-      buf = brightBuf;
-    } else {
-      writeBuf[4] = cr; writeBuf[5] = cg; writeBuf[6] = cb;
-      buf = writeBuf;
-    }
+    writeBuf[4] = cr; writeBuf[5] = cg; writeBuf[6] = cb;
+    const buf = writeBuf;
 
     lastR = cr; lastG = cg; lastB = cb; lastBr = cbr;
     lastPct = frame.brightness < 0 ? 0 : frame.brightness > 100 ? 100 : frame.brightness;
@@ -440,14 +432,12 @@ const KEEPALIVE_MS = 200;
 const KEEPALIVE_FAIL_THRESHOLD = 5;
 let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
 let keepAliveFailCount = 0;
-let keepAliveSentCount = 0;
 
 
 
 export function startKeepAlive(): void {
   stopKeepAlive();
   keepAliveFailCount = 0;
-  keepAliveSentCount = 0;
   lastWriteTime = performance.now();
   keepAliveTimer = setInterval(() => {
     const device = getDevice();
@@ -459,7 +449,7 @@ export function startKeepAlive(): void {
     // Keep-alive följer samma lease-gate som sendToBLE.
     if (leaseAndDrainState(now) === 'busy') return;
 
-    const buf = device.mode === 'brightness' ? brightBuf : writeBuf;
+    const buf = writeBuf;
     writePending = true;
     writePendingSince = now;
     const seq = ++writeSeq;
@@ -469,7 +459,6 @@ export function startKeepAlive(): void {
 
     device.characteristic.writeAsync(buf, true)
       .then(() => {
-        keepAliveSentCount++;
         bleStats.sentCount++;
         if (keepAliveFailCount > 0) {
           dlog(`[BLE] Keep-alive recovered after ${keepAliveFailCount} failures`);
@@ -519,7 +508,7 @@ export function sendToBLE(r: number, g: number, b: number, brightness: number): 
 }
 
 /**
- * Synkron idle-färg-uppdate — uppdaterar bara writeBuf + dedup-state.
+ * Synkron idle-färg-uppdate — uppdaterar bara writeBuf + senast-skickat (getLastSent).
  * INGEN write triggas här. Keep-alive-loopen (200ms) bär färgen vid nästa tick.
  */
 export function setIdleColor(r: number, g: number, b: number): void {
@@ -527,7 +516,6 @@ export function setIdleColor(r: number, g: number, b: number): void {
   const cg = Math.max(0, Math.min(255, g | 0));
   const cb = Math.max(0, Math.min(255, b | 0));
   writeBuf[4] = cr; writeBuf[5] = cg; writeBuf[6] = cb;
-  brightBuf[3] = 0xff;
   lastR = cr; lastG = cg; lastB = cb; lastBr = 0xff; lastPct = 100;
 }
 

@@ -36,7 +36,6 @@ export class Lampa {
   // Sparar ~20-25% CPU på Pi Zero 2 W under långa pauser. Reconnect triggas
   // enbart av Sonos PLAYING-event (audio-wake medvetet uteslutet pga rumssamtal).
   // Se mem://pi/runtime/idle-disconnect-policy.
-  private _idleDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private _idleEnteredAt: number | null = null;
   private _idleColorPending = false;
   private _micPausedForIdle = false;
@@ -68,10 +67,6 @@ export class Lampa {
   isMicPausedForIdle(): boolean { return this._micPausedForIdle; }
 
   private clearIdleDisconnectTimer(): void {
-    if (this._idleDisconnectTimer) {
-      clearTimeout(this._idleDisconnectTimer);
-      this._idleDisconnectTimer = null;
-    }
     this._idleEnteredAt = null;
   }
 
@@ -81,7 +76,6 @@ export class Lampa {
   async shutdownToIgnition(): Promise<void> { return this.handleIdleDisconnect(); }
 
   private async handleIdleDisconnect(): Promise<void> {
-    this._idleDisconnectTimer = null;
     if (this.owner === 'none') {
       this._idleColorPending = true;
       this._idleEnteredAt = null;

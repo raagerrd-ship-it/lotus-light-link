@@ -103,11 +103,9 @@ export function detachRaster(): void {
   _socket = null; _listener = null; _lastEventAt = 0; _pendingWriteAt = 0;
 }
 
-export function isRasterLocked(now = performance.now()): boolean {
+function isRasterLocked(now = performance.now()): boolean {
   return _lastEventAt > 0 && now - _lastEventAt < 500 && _residN >= 8;
 }
-
-export function getRasterPeriodMs(): number { return _period; }
 
 /**
  * Nästa förutsagda radiohändelse ≥ now + guardMs. Utan lås: fritt löpande nominell

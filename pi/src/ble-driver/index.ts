@@ -73,7 +73,7 @@ export type LampDriver = ReturnType<typeof createLampDriver>;
 export type { LampDevice };
 
 // ── Låg-nivå re-exports (för motor-lagret och app-glue) ──
-export type { DeviceMode, PiCharacteristic, DiscoveredDevice, ConnectedDevice } from './types.js';
+export type { PiCharacteristic, ConnectedDevice } from './types.js';
 export { bleStats, BLE_BUILD_TAG, SERVICE_UUID, CHAR_UUID, getDevice, setDevice, noble, hasNobleLoaded } from './state.js';
 export {
   sendToBLE, clearQueuedWrite, flushQueuedWriteNow, hasQueuedWrite, setIdleColor, resetLastSent, setDimmingGamma, getDimmingGamma,
@@ -87,7 +87,7 @@ export {
   setEngineBleCallbacks, setRestartHook,
 } from './connect.js';
 export { HARDCODED_DEVICE, matchesHardcoded, setDeviceConfig } from './device-config.js';
-export { waitForConnectCooldown, getLastConnectAttemptAt, setChurnHook } from './connect-throttle.js';
+export { waitForConnectCooldown, setChurnHook } from './connect-throttle.js';
 
 export { isHci0Up } from './adapter-hci-check.js';
 export { getOutstandingPackets, isControllerDrainAttached, getAttachedHandle, attachControllerDrain, detachControllerDrain } from './controllerDrain.js';

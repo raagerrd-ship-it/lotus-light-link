@@ -52,17 +52,11 @@ export function noteConnectAttempt(): void {
   writeRing(ring);
 }
 
-/** Tidsstämpel för senaste connect-försök (även från en tidigare process). */
-export function getLastConnectAttemptAt(): number {
-  const ring = readRing();
-  return ring.length ? ring[ring.length - 1] : 0;
-}
-
 /**
  * Hur länge vi bör vänta innan nästa connect-försök: cooldown sedan förra
  * försöket + eventuell churn-paus. 0 = kör direkt.
  */
-export function getConnectWaitMs(cooldownMs: number): number {
+function getConnectWaitMs(cooldownMs: number): number {
   const ring = readRing();
   if (!ring.length) return 0;
   const now = Date.now();

@@ -19,7 +19,7 @@
 
 import { shRun } from './shHelper.js';
 
-export interface ForceConnIntervalResult {
+interface ForceConnIntervalResult {
   ok: boolean;
   handle: number;
   exitCode: number | null;
@@ -123,9 +123,8 @@ const REASSERT_MS = 25_000;
  * OBS om slave latency: den later PERIFERIN sova, inte centralen. Pi:n som central oppnar anda varje handelse.
  */
 let _connIntervalUnits = 14;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan LOTUS_BLE_INTERVAL_UNITS ar borta). 14 = 17,5 ms; 13 gav styrenhetsstopp (09-18).
-/** Startvarde (14 = 17,5 ms). Runtime: setConnIntervalUnits(). */
-export const CONN_INTERVAL_UNITS = _connIntervalUnits;
-export function getConnIntervalUnits(): number { return _connIntervalUnits; }
+/** Startvarde 14 = 17,5 ms. Runtime: setConnIntervalUnits(). */
+function getConnIntervalUnits(): number { return _connIntervalUnits; }
 /**
  * Byt intervall pa den LEVANDE lanken utan omstart (for kedje-svepet 2026-09-18: writern ar
  * busy-gatad pa ACL-kvittot, sa intervallet maste MATAS mot paketperioden, inte simuleras).
@@ -147,9 +146,9 @@ export async function setConnIntervalUnits(
   log(`[forceConnInterval] runtime -> ${ms}ms (${u} enh) ${r.ok ? 'OK' : 'FAIL exit=' + r.exitCode}`);
   return { ok: r.ok, units: u, ms, handle, error: r.ok ? undefined : r.stderr };
 }
-export const CONN_LATENCY = Math.max(0, Math.min(50, 0));
+const CONN_LATENCY = 0;
 /** 500 × 10 ms = 5 s supervision timeout — måste skickas med i BÅDA anropen. */
-export const SUPERVISION_UNITS = 500;
+const SUPERVISION_UNITS = 500;
 const AGE_ALARM_MS = 60;
 
 function startConnIntervalReassert(

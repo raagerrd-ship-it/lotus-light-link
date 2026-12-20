@@ -42,8 +42,6 @@ export const bleStats = {
   lastStuckReason: null as string | null,
   tickOkCount: 0,
   tickAbortNoMicCount: 0,
-  tickAbortBleBusyCount: 0,
-  tickAbortNoChangeCount: 0,
   tickAbortNoDeviceCount: 0,
   deadbandBlockedCount: 0,        // anti-flicker deadband held last value (no write generated)
 

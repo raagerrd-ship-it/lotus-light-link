@@ -122,7 +122,6 @@ let _autoReconnectEnabled = false;
 let _reconnectSuppressed = false;
 let _autoReconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let _autoReconnectAttempt = 0;
-let _autoReconnectGivenUp = false;
 
 // Debounce-skydd: keep-alive-fail OCH peripheral.disconnect kan båda
 // schemalägga reconnect inom samma race-fönster. 1s debounce kollapsar
@@ -131,7 +130,7 @@ let _lastReconnectRequestAt = 0;
 const RECONNECT_DEBOUNCE_MS = 1000;
 
 // ── Tracking av senaste disconnect-orsak ──
-let _lastDisconnectReason: 'manual' | 'idle-timeout' | 'supervision-timeout' | 'unknown' = 'unknown';
+let _lastDisconnectReason: 'manual' | 'idle-timeout' | 'unknown' = 'unknown';
 
 export function getLastDisconnectReason(): string { return _lastDisconnectReason; }
 
@@ -155,19 +154,17 @@ function teardownDeviceState(): void {
 function clearAutoReconnect(): void {
   if (_autoReconnectTimer) { clearTimeout(_autoReconnectTimer); _autoReconnectTimer = null; }
   _autoReconnectAttempt = 0;
-  _autoReconnectGivenUp = false;
 }
 
 /**
  * Aktivera + trigga auto-reconnect-loopen utifrån. Används av lifecycle vid
  * INITIAL connect-fail i MOTOR_ON (Sonos PLAYING men lampan nere) — samma
- * backoff-loop som täcker tappad länk. Återställer give-up-läget.
+ * backoff-loop som täcker tappad länk.
  *
  * Manual-only-policyn: anropas ALDRIG i IGNITION_OFF — lifecycle early-returnar
  * där, och userStopAll()/PAUSED-shutdown kallar cancelAutoReconnect().
  */
 export function requestAutoReconnect(): void {
-  _autoReconnectGivenUp = false;
   _reconnectSuppressed = false;
   _autoReconnectEnabled = true;
   scheduleAutoReconnect();
@@ -199,9 +196,6 @@ export function scheduleAutoReconnect(): void {
     return;
   }
 
-  if (_autoReconnectGivenUp) {
-    return; // pausad efter MAX_ATTEMPTS — kräv manuell /api/ble/connect
-  }
   if (_reconnectSuppressed) {
     return; // avsiktligt av — självpåslaget nedan får inte åsidosätta det
   }
@@ -593,7 +587,6 @@ export async function connectHardcoded(timeoutMs = 6000): Promise<{ connected: b
             setDevice({
               peripheral,
               characteristic: ch,
-              mode: 'rgb',
               name: HARDCODED_DEVICE.name,
               id: peripheral.id,
             });
