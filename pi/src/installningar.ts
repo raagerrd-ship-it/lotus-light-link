@@ -87,7 +87,7 @@ export interface LightCalibration {
 }
 
 /** TV-LÄGETS FORM: rattarna som bara TV-läget läser (tvNiva och mjuka i heartbeat-blocket). Musiken bär dem inte sedan 12-15:
- *  där följer taket basenergin i ett steg (TAKET). Standardvärdena står i TV_CAL_DEFAULTS, sparade värden i 'tv-calibration'. */
+ *  där formar energin ljuset (kedjan/energi.ts, som i ladan sedan 12-20). Standardvärdena står i TV_CAL_DEFAULTS, sparade värden i 'tv-calibration'. */
 export interface TvForm {
   /** Vikt på mellan/diskant och på basen i den viktade nivån. */
   lightHiWeight: number; lightBassWeight: number;
