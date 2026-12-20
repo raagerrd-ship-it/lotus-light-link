@@ -4,7 +4,7 @@
  *
  * Boot startar BARA configServer. Inga native-bindningar, inga subsystem
  * laddas förrän användaren explicit triggar dem:
- *   - BLE-motor:  POST /api/ble/engine/start (engine-start-minimal.ts)
+ *   - BLE-motor:  startas av tändningen (engine-start-minimal.ts)
  *   - Lampa:      POST /api/ble/connect      (connect-hardcoded.ts)
  *   - Mic:        POST /api/subsystem/mic/start
  *   - Sonos:      POST /api/subsystem/sonos/start
@@ -121,7 +121,6 @@ async function main() {
   console.log('');
   console.log('  Tändning aktiv vid boot — Sonos PLAYING startar motorn automatiskt.');
   console.log('  Manuella override-endpoints (UI):');
-  console.log('    BLE-motor:  POST /api/ble/engine/start');
   console.log('    Lampa:      POST /api/ble/connect / disconnect');
   console.log('    Mic/Sonos:  POST /api/subsystem/<mic|sonos>/start');
   console.log('    Lifecycle:  POST /api/lifecycle/override { off: true|false }');

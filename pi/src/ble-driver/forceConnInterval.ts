@@ -13,8 +13,7 @@
  * Den här modulen kör samma kommando automatiskt 500ms efter lyckad GATT-
  * connect + drain-attach. Failure är icke-fatal: om hcitool saknas, om
  * controllern säger nej, eller om handle är ogiltig → vi loggar och fortsätter.
- * `/api/ble/conn-params` visar då att fallback inte slog igenom (spårbarhet
- * via systemctl status).
+ * `bleStats.intervalSource` (i /api/status) visar då att fallback inte slog igenom.
  */
 
 import { shRun } from './shHelper.js';
