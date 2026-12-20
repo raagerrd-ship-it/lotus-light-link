@@ -14,7 +14,7 @@ import { SERVICE_UUID, CHAR_UUID, setDevice, bleStats } from './state.js';
 import { brightMaxBuf, resetLastSent, sendPower, setLankTappad } from './protocol.js';
 import { attachControllerDrain, detachControllerDrain, getAttachedHandle } from './controllerDrain.js';
 import { attachRaster, detachRaster } from './raster.js';
-import { applyConnInterval, stopConnIntervalReassert } from './forceConnInterval.js';
+import { applyConnInterval, connIntervalLank, stopConnIntervalReassert } from './forceConnInterval.js';
 import { noteConnectAttempt, sleep } from './connect-throttle.js';
 import { skrivBegaran } from './begaran.js';
 
@@ -473,8 +473,9 @@ function lankKlar(peripheral: any, ch: any, ts: () => string): void {
   // kördes manuellt — då gick det till 50 pps utan kö).
   // Vi kör async, 500ms efter attach, så GATT-sessionen hinner sätta sig.
   stopConnIntervalReassert();
+  const lank = connIntervalLank();   // slingan nedan gäller bara den här länken (avbryts vid tapp)
   setTimeout(() => {
-    void applyConnInterval(getAttachedHandle, bleStats, (m) => console.log(`${ts()}    ${m}`));
+    void applyConnInterval(lank, getAttachedHandle, bleStats, (m) => console.log(`${ts()}    ${m}`));
   }, 500);
   // Aktivera auto-reconnect-loopen — från och med nu räknas varje
   // disconnect som "tappad länk vi vill ha tillbaka".

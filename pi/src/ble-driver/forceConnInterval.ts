@@ -73,25 +73,34 @@ function forceConnInterval(
 //      bleStats — loggas så vi ser om det slog igenom, inte bara exitkoden.
 
 let reassertTimer: ReturnType<typeof setInterval> | null = null;
+/** Länkens löpnummer (12-20). stopConnIntervalReassert (varje nedrivning och varje ny länk) räknar upp det, och en slinga i
+ *  applyConnInterval som startades för en äldre länk slutar. Förr levde slingan vidare efter ett tapp och kunde skicka lecup på
+ *  NÄSTA länks handle mitt i dess SETTLE_MS (kollisionen i punkt 0 ovan). */
+let _lank = 0;
+export function connIntervalLank(): number { return _lank; }
 /** Lat remsans param-begaran + karnans auto-beviljande landa forst (matt ~1,3 s efter GATT). */
 const SETTLE_MS = 1200;
 const MAX_ATTEMPTS = 5;
 
 export async function applyConnInterval(
+  lank: number,
   getHandle: () => number | null,
   bleStats: { requestedIntervalMs: string; intervalSource: string; connIntervalReassertCount: number; outstandingAgeMs: number },
   log: (msg: string) => void,
 ): Promise<void> {
   const targetUnits = getConnIntervalUnits();   // 14 vid start, runtime via setConnIntervalUnits
   const targetMs = (targetUnits * 1.25).toFixed(2);
+  if (lank !== _lank) return;
   await new Promise((r) => setTimeout(r, SETTLE_MS));
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    if (lank !== _lank) return;   // länken som slingan startades för är borta
     const handle = getHandle();
     if (handle == null) {
       await new Promise((r) => setTimeout(r, 500 * attempt));
       continue;
     }
     const r = await forceConnInterval(handle, { min: targetUnits, max: targetUnits, latency: CONN_LATENCY, timeoutUnits: SUPERVISION_UNITS });
+    if (lank !== _lank) return;
     if (r.ok) {
       bleStats.requestedIntervalMs = targetMs;
       bleStats.intervalSource = 'hcitool';
@@ -102,6 +111,7 @@ export async function applyConnInterval(
     log(`[forceConnInterval] FAIL handle=${handle} exit=${r.exitCode} stderr="${r.stderr}" (försök ${attempt})`);
     await new Promise((res) => setTimeout(res, 800 * attempt));
   }
+  if (lank !== _lank) return;
   bleStats.intervalSource = 'default (lecup misslyckades)';
   log(`[forceConnInterval] gav upp efter ${MAX_ATTEMPTS} försök — länken kör på default interval tills re-assert lyckas (var ${REASSERT_MS / 1000}:e s)`);
   // Forut startades re-assert BARA vid r.ok -> efter give-up raddade ingen intervallet
@@ -160,7 +170,7 @@ function startConnIntervalReassert(
   bleStats: { connIntervalReassertCount: number; outstandingAgeMs: number; intervalSource: string },
   log: (msg: string) => void,
 ): void {
-  stopConnIntervalReassert();
+  if (reassertTimer) { clearInterval(reassertTimer); reassertTimer = null; }
   reassertTimer = setInterval(() => {
     const handle = getHandle();
     if (handle == null) { stopConnIntervalReassert(); return; }
@@ -182,5 +192,6 @@ function startConnIntervalReassert(
 
 
 export function stopConnIntervalReassert(): void {
+  _lank++;
   if (reassertTimer) { clearInterval(reassertTimer); reassertTimer = null; }
 }
