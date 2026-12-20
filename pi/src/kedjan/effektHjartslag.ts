@@ -10,7 +10,6 @@
  */
 import type { LotusInfo } from './input.js';
 import type { DirigentVal } from './dirigent.js';
-import { glid } from './effektram.js';   // glidningen per tick (samma fil som DMX, ritningen steg 14)
 import { Hjartslag, HJARTSLAG } from './hjartslag.js';
 import { Slagstart } from './slagstart.js';   // när slaget startar: klockan eller kicken, glidningen emellan (delad med DMX)
 
@@ -106,9 +105,6 @@ export class HjartslagEffekt {
   readonly hjartslag = new Hjartslag({ ...HJARTSLAG, anslag: Infinity });
   /** Slagtiderna (stigtid, lead, fas, slagstarter), räknade här varje tick ur analysatorns klocka. */
   readonly tider = new Slagtider();
-  /** TAKTENS VIKT (0..1): in över cal.dirigentInMs när takten låser, ut över cal.dirigentUtMs när den tappas. Oklippt (diagnostiken). */
-  private _taktW = 0;
-  get effW(): number { return this._taktW; }
   /** Slagets start: klockans med takt, kickens utan, glidningen emellan (kedjan/slagstart.ts). */
   readonly slag = new Slagstart();
   private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469; private _kVakt = NaN;   // kickarna: dalen sedan förra kicken, dess tid, intervallet, senaste räknade slaget
@@ -122,13 +118,8 @@ export class HjartslagEffekt {
     // ── SLAGTIDERNA ur analysatorns klocka (börjar om i tystnad) ──
     this.tider.steg(info, tyst);
     const tickMs = info.tickMs || 18;
-    // TAKTENS VIKT w (0..1): in över cal.dirigentInMs (0,3 s) när takten låser, ut över cal.dirigentUtMs (1,5 s) när den tappas.
-    // Klockans slag gäller först när w nått hälften, så en takt som bara blinkar till tänder inga slag.
     // TAKTEN SÄKER: dirigentens nyckel takt (kedjan/effekt.ts TAKT_SAKER: låst 2 s i följd med stabilt tempo, släpper direkt).
     const takt = _val.nycklar.takt === true;   // nyckeln släpper direkt när info.takt faller (ingen hålltid), så info.takt läses inte här
-    { const _mal = takt ? 1 : 0, _ms = takt ? cal.dirigentInMs : cal.dirigentUtMs;
-      this._taktW = +_ms > 0 ? this._taktW + (_mal - this._taktW) * glid(tickMs, _ms) : _mal; }
-    const w = this._taktW < 0.001 ? 0 : this._taktW;
     // VREDET (cal.mjukhet 0..1): upp till 0,5 bryggkväll (fallets form), över 0,5 mot lugn kväll (lugn = 0..1).
     const mj = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5))), mh = Math.min(mj, 0.5), lugn = Math.max(0, 2 * mj - 1);
     // HÖRS PULSEN (ägaren: "hörs ingen puls vill jag inte se en puls men den skall ju fortfarande 'räkna' i bakgrunden"): basenergins
@@ -143,7 +134,7 @@ export class HjartslagEffekt {
     const H = stigMs(cal, per) * (cal.onsetRiseHoldK ?? 2.0);
     // EN FADE, TVÅ STARTER (ägaren 12-19: "den enda direkta skillnaden skall vara latensen"). Med takt startar KLOCKAN fadern en lead
     // före slaget (analysatorns klocka, KLOCKFAS_MS), så toppen landar på slaget. Utan takt startar KICKEN samma fade när den hörs
-    // (nedan), så toppen kommer en lead efter. Klockan gäller först när taktens vikt nått hälften.
+    // (nedan), så toppen kommer en lead efter. Klockan gäller så fort nyckeln håller (12-20; förr väntade den på taktens vikt).
     const klocka = takt && _f !== null && !tyst;
     // SLAGETS LÄNGD UTAN TAKT: basenergins kickar (ett språng över PULS.kickSteg från dalen sedan förra kicken, högst en per
     // kickAvstand × slaget) ger intervallet. Uteblir kicken räknas tiden vidare efter kickVakt × slaget.

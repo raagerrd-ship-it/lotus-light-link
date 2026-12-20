@@ -73,8 +73,6 @@ export interface LightCalibration {
   recordFrames: number;
 
 
-  /** TAKTENS VIKT i ms (fade-planen 11-12): in över dirigentInMs när takten låser, ut över dirigentUtMs när den tappas. Live via PUT /api/calibration. */
-  dirigentInMs: number; dirigentUtMs: number;
   /** FÄRG-TILT: hur mycket spektralbalansen får värma/kyla palett-färgen.
    *  0 = ren palett, 0.25 = default mild. Påverkar ALDRIG brightness. */
   colorSpectralTilt: number;
@@ -121,7 +119,6 @@ const DEFAULT_CAL: LightCalibration = {
   recordFrames: 0,
 
 
-  dirigentInMs: 300, dirigentUtMs: 1500,   // dirigentens overgangar (forr konstanten DIRIGENT)
   colorSpectralTilt: 0.25,
   mjukhet: 1,                // mjukhetsvredet (11-30): 0 hård puls, 0,5 bryggkväll, 1 lugn kväll = det lotus-Pi:n kör (12-15)
   utGolv: 30, utTak: 100,    // golv och tak i output (12-02), procent av lampans ljus (0 och 100 = hela lampan); 30 = det lotus-Pi:n kör

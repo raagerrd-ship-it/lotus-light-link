@@ -106,7 +106,7 @@ export interface BeatInfo {
   locked: boolean; bpm: number; confidence: number; phase: number;
   nextBeatMs: number; beatErr: number; slagstarter: number; leadMs: number; chainMs: number;
   trust: number;
-  coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; effektW: number; nycklar: Record<string, boolean>;
+  coasting: boolean; reacquiring: boolean; effekt: LotusEffektNamn; nycklar: Record<string, boolean>;
 }
 
 /** Taktklockans tillstånd — för /api/status och UI. Takten är analysatorns klocka. */
@@ -130,7 +130,7 @@ export function beatInfo(eff: HjartslagEffekt, dirVal: DirigentVal, cal: LightCa
     beatErr: getAnalyserBeatErr(),
     slagstarter: pu.antal,
     trust: getLatestFrame()?.beatTrust ?? 0,   // analysatorns tillit (frame.beatTrust), samma tal som DMX-dirigenten laser
-    effekt: dirVal.effekt as LotusEffektNamn, effektW: eff.effW, nycklar: dirVal.nycklar,
+    effekt: dirVal.effekt as LotusEffektNamn, nycklar: dirVal.nycklar,
     leadMs: lead,
     chainMs: cal.chainLatencyMs ?? 30,
     coasting: false,   // klockan rullar sjalv (analysatorn); motorn har ingen egen utrullning langre
