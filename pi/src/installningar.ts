@@ -71,9 +71,6 @@ export interface LightCalibration {
   /** MÄTVERKTYG: spela in N faktiskt skickade BLE-ramar till frames.csv.
    *  Triggas genom att sätta fältet till ett NYTT värde. 0 = av. */
   recordFrames: number;
-  /** FACIT, inte styrning (09-18): katalogtempot (Deezer via Sonos artist+titel) doms alltid mot analysatorn och
-   *  loggas per lat i tempo-cache.json; bara med true far det DRIVA gridet (testlage). Lampan ska ga pa var analysator. */
-  useMetaTempo: boolean;
 
 
   /** TAKTENS VIKT i ms (fade-planen 11-12): in över dirigentInMs när takten låser, ut över dirigentUtMs när den tappas. Live via PUT /api/calibration. */
@@ -124,7 +121,6 @@ const DEFAULT_CAL: LightCalibration = {
   onsetRiseMs: 48,           // 0 gav uppsteg median 26 enheter = strobe; 40 → median 2; 48 = det lotus-Pi:n kör (12-15)
   onsetRiseHoldK: 2.0,       // håll målet stilla medan boosten klättrar (bunden hålltid)
   recordFrames: 0,
-  useMetaTempo: false,       // 09-18: FACIT-lage. Katalogen (Deezer) doms mot analysatorn och loggas; true = lat den driva (test)
 
 
   dirigentInMs: 300, dirigentUtMs: 1500,   // dirigentens overgangar (forr konstanten DIRIGENT)

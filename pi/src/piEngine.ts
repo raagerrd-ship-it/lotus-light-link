@@ -3,7 +3,7 @@
  *
  *   MOTOR (kedjan/motor.ts) kör blocken INPUT → (analysatorn) → DIRIGENT → EFFEKT → HEARTBEAT → OUTPUT i kedjan/.
  *   Delarna runt kedjan, en fil per roll:
- *     installningar.ts  kalibreringen, TV-överlägget, rå-läget, idle-färgen, tick-konstanterna
+ *     installningar.ts  kalibreringen, TV-överlägget, idle-färgen, tick-konstanterna
  *     latbyte.ts        låtbytet, tempofacit/inlärningen
  *     tickSynk.ts       ticken i fas med radions anslutningshändelser, guard-svepet, rastermätaren
  *     lampa.ts          BLE-ägarskapet, play/paus, viloläget och frånkopplingen, ägarvakten, mic-safe-mode

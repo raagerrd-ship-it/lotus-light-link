@@ -210,7 +210,7 @@ export async function ensureEngineInstance(): Promise<void> {
       tc.upsert(key, a, t, { learn: summary, learnAt: Date.now(), ...(verdictEnd ? { verdictEnd } : {}) });
       console.log(`[tempo] inlärning: "${a} - ${t}"${verdictEnd ? ` facit ${e!.bpm} -> ${verdictEnd} |` : ''} analysator ${summary.bpmMedian} (${summary.bpmMin}-${summary.bpmMax}, conf ${summary.confMedian}) ring ${summary.ringIntervalMs} ms x${summary.ringPerBeat}/slag reg ${summary.ringRegular} n=${summary.ringN} ${summary.durationS}s`);
     });
-    console.log(`[tempo] katalogcache: ${tc.size} låtar, journal ${(tc.bakedBytes / 1024).toFixed(0)} KB inbakad (facit-läge: katalogen driver ${JSON.parse(getItem('light-calibration') || '{}').useMetaTempo === true ? 'PÅ' : 'av'})`);
+    console.log(`[tempo] katalogcache: ${tc.size} låtar, journal ${(tc.bakedBytes / 1024).toFixed(0)} KB inbakad`);
   } catch (e) { console.log('[tempo] katalogcache kunde inte laddas:', (e as Error).message); }
 
   
