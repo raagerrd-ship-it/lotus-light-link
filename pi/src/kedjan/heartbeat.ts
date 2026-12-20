@@ -4,7 +4,8 @@
  * Ordningen varje tick:
  *   1. NIVÅN    frame.bassEnergy rakt av (låtens energi ur analysatorn).
  *   2. TYSTNAD  effektens tystnad (ljus.tyst, räknas i kedjan/effekt.ts) -> nivån 0.
- *   3. TAKET    följer nivån i ETT steg (TAKET): upp över uppMs, ner över nerMs.
+ *   3. TAKET    följer nivån i ETT steg (TAKET): upp över uppMs, ner över nerMs. Takets höjd ur ladans spann, topp, kurva och
+ *               partidämpning (kedjan/energi.ts, 12-20).
  *   4. LÄGG PÅ  taket × pulsen, och den jämna kurvan.
  * TV-läget är en egen effekt (kedjan/effektTv.ts) som säger nej till heartbeat: då räknar blocket vidare men släpper ljuset orört.
  */
@@ -12,21 +13,26 @@ import type { HeartbeatBlock } from './motor.js';
 import type { LotusInfo } from './input.js';
 import type { DirigentVal } from './dirigent.js';
 import type { LotusLjus } from './effekt.js';
+import { B_SPAN_DB, E_TOP, B_CURVE, B_PART_DIM } from './energi.js';
+import { BASS_SPAN_DB } from '../audio-analyser/analyser.js';
 
 /** TAKET (musik): följer frame.bassEnergy i ETT steg (12-15; förr fyra steg i rad: basens utjämning, formens utjämning,
- *  attack/släpp och takets fall). golv = basenergin där taket är släckt. uppMs = hur fort taket följer uppåt: 400 ms gör att
- *  taket lägger sig på basens medelnivå och inte på varje kicks topp (kortare = ljusare tak, 120 gav +6 procentenheter i bänken).
- *  nerMs = takets fall. */
-export const TAKET = { golv: 0.45, uppMs: 400, nerMs: 2500 };
-/** TAKETS LJUS: ljus = takets skala; ljusLugn = lugn kväll lyser så här mycket svagare (ljuset × (1 − ljusLugn), så att det inte blir
+ *  attack/släpp och takets fall). uppMs = hur fort taket följer uppåt: 400 ms gör att taket lägger sig på basens medelnivå och inte
+ *  på varje kicks topp. nerMs = takets fall. TIDERNA är lotus egna (fallet efter ett slag och nedtoningen står kvar).
+ *  TAKETS HÖJD SOM I LADAN (12-20, ägaren: "takten ser jag men inte om låten tex ökar i energi", "så lik dmx det går", valet
+ *  "B: ladans kurva, lotus fall"): medlet går genom ladans spann (de översta B_SPAN_DB), topp (E_TOP) och kurva (B_CURVE), och
+ *  partiets nivå (frame.bassLevel, samma tider) dämpar med B_PART_DIM. Talen ligger i den delade kedjan/energi.ts. Ladans dal och
+ *  100 ms-uttoning per bastryck är inte med: de tredubblade fallets fart i bänken (halvfall 170 -> 55 ms). Före 12-20: golv 0,45
+ *  och ljus × 1,2 (backup-tagg backup/fore-energi-b-20261220). */
+export const TAKET = { uppMs: 400, nerMs: 2500 };
+/** TAKETS LJUS: ljusLugn = lugn kväll lyser så här mycket svagare (ljuset × (1 − ljusLugn), så att det inte blir
  *  ljusare av att falla mindre). JÄMN KURVA: hystPct = minsta vändning uppåt i lampans procent (2,5 %, syns aldrig som trappsteg). */
-export const LJUS = { ljus: 1.2, ljusLugn: 0.15, hystPct: 2.5 };
+export const LJUS = { ljusLugn: 0.15, hystPct: 2.5 };
 
-/** INGEN SKILLNAD MELLAN LÅTENS DELAR (ägaren 11-30 i källaren: "i källaren behöver effekten inte köra refräng" och "i refräng kom
- *  dynamik, så kör bara den i effekten"): effekten beter sig alltid som i refrängen, och lotus
- *  bryr sig bara om takt och energi ("vi skulle ju inte bry oss om vers eller inte i lotus"). Energin = frame.bassEnergy och bärs av
- *  heartbeat. Borta: basens partinivå (bassLevel), sektionsdynamiken mot refrängen (sectionLevelVsHighDb), förvarningen före refrängen (expectHighInMs) och sektionstabellen
- *  ur låtminnet (tak och pulsdjup per del). */
+/** LÅTENS DELAR: effekten beter sig lika i alla delar (ägaren 11-30 i källaren: "i källaren behöver effekten inte köra refräng").
+ *  Basens partinivå (frame.bassLevel) togs bort 11-30 ("vi skulle ju inte bry oss om vers eller inte i lotus. bara takt och energi")
+ *  och är tillbaka 12-20 som dämpning av taket, eftersom det är den som visar när låten växer. Borta som förut: sektionsdynamiken
+ *  mot refrängen (sectionLevelVsHighDb), förvarningen före refrängen (expectHighInMs) och sektionstabellen ur låtminnet. */
 
 export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, LotusLjus> {
   /** Nivån ut denna tick (diagnostiken energyForm). */
@@ -36,6 +42,8 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   /** Effektens tystnad denna tick. */
   tyst = false;
   private _ceilMedel = 0;
+  /** Partiets nivå (frame.bassLevel) i takets tider. */
+  private _partMedel = 1;
   /** Taket som ljusvågen har nått (v5): vågen tonar upp till taket över slagets halva stigtid, ner följer den taket direkt. */
   private _takV = 0;
   private _visT = NaN; private _formUt = -1; private _hDir = 0;   // jämna kurvan (j1): senaste visning, ljuset ut, riktningen
@@ -57,14 +65,17 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     const mj = Math.max(0, Math.min(1, +(cal.mjukhet ?? 0.5))), lugn = Math.max(0, 2 * mj - 1);
     // ── 4. TAKET FÖLJER LÅTENS ENERGI (ägaren 11-30: "jag vill ju att taket skall följa låtens energi"; 12-01: taket "sjunker sedan
     // sakta över flera sekunder. Nästa är hur lampan lyser och formar vågen"). ETT steg (12-15): upp över TAKET.uppMs,
-    // ner över TAKET.nerMs, räknat från golvet (TAKET.golv = släckt tak). Ingen sektionsdynamik (11-30), ingen ettans accent och
-    // inget lyft av uppbyggnaden (12-15): lotus bryr sig bara om takt och energi.
+    // ner över TAKET.nerMs. Ingen sektionsdynamik (11-30), ingen ettans accent och inget lyft av uppbyggnaden (12-15).
     { const c = this._ceilMedel;
       if (c <= 0) this._ceilMedel = ceil;
       else this._ceilMedel = c + (ceil - c) * (ceil >= c ? 1 - Math.exp(-tickMs / TAKET.uppMs) : Math.min(1, tickMs / TAKET.nerMs)); }
+    // PARTIET i takets tider, sedan TAKETS HÖJD ur ladans tal (kedjan/energi.ts): spannet, toppen, kurvan och partiets dämpning.
+    { const bl = _f && !tyst ? _f.bassLevel ?? 1 : 1, c = this._partMedel;
+      this._partMedel = c + (bl - c) * (bl >= c ? 1 - Math.exp(-tickMs / TAKET.uppMs) : Math.min(1, tickMs / TAKET.nerMs)); }
     let tak: number;
-    { const _g = TAKET.golv, _m = this._ceilMedel > _g ? (this._ceilMedel - _g) / (1 - _g) : 0;
-      tak = Math.max(0.001, _m * LJUS.ljus * (1 - LJUS.ljusLugn * lugn)); }
+    { let eb = 1 - (1 - this._ceilMedel) * (BASS_SPAN_DB / B_SPAN_DB); if (!(eb > 0)) eb = 0;
+      eb = eb >= E_TOP ? 1 : eb / E_TOP;
+      tak = Math.max(0.001, (1 - B_PART_DIM * (1 - this._partMedel)) * Math.pow(eb, B_CURVE) * (1 - LJUS.ljusLugn * lugn)); }
     if (tak > 1) tak = 1; else if (tak < 0) tak = 0;
     const t = info.visasMs, H = ljus.H;
     // LJUS = TAKET × PULSEN i varje tick. Fade-in har vågen, inte taket (ägaren 12-01: "taket skall inte ha det. utan ljusvågen"):
