@@ -125,7 +125,7 @@ export class HjartslagEffekt {
     // TAKTENS VIKT w (0..1): in över cal.dirigentInMs (0,3 s) när takten låser, ut över cal.dirigentUtMs (1,5 s) när den tappas.
     // Klockans slag gäller först när w nått hälften, så en takt som bara blinkar till tänder inga slag.
     // TAKTEN SÄKER: dirigentens nyckel takt (kedjan/effekt.ts TAKT_SAKER: låst 2 s i följd med stabilt tempo, släpper direkt).
-    const takt = info.takt && _val.nycklar.takt === true;
+    const takt = _val.nycklar.takt === true;   // nyckeln släpper direkt när info.takt faller (ingen hålltid), så info.takt läses inte här
     { const _mal = takt ? 1 : 0, _ms = takt ? cal.dirigentInMs : cal.dirigentUtMs;
       this._taktW = +_ms > 0 ? this._taktW + (_mal - this._taktW) * glid(tickMs, _ms) : _mal; }
     const w = this._taktW < 0.001 ? 0 : this._taktW;
