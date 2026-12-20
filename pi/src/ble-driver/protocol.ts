@@ -94,8 +94,10 @@ const WRITE_PENDING_TIMEOUT_MS = 150;
 // Taket här är 2 (förr 6 med env-override; se konstanten).
 const ACL_MAX_OUTSTANDING = 2;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan BLE_ACL_MAX_OUTSTANDING ar borta). Tak 2 = kon ar 0 efter varje kvitto (btmon 09-21: tak 6 gav 8 % paket 45-133 ms gamla, tak 3 ett kvitto sent for varje paket).
 
-type QueuedFrame = { r: number; g: number; b: number; brightness: number };
-let queuedFrame: QueuedFrame | null = null;
+// 1-PLATS-SLOTEN: EN återanvänd plats (12-20; förr ett nytt objekt per tick, ~55/s). queuedFull = platsen bär en oskriven ram.
+// Ingen utanför filen får ramen: sendToBLE fyller platsen, drainQueuedWrite läser den synkront.
+const queuedFrame = { r: 0, g: 0, b: 0, brightness: 0 };
+let queuedFull = false;
 let drainTimer: ReturnType<typeof setTimeout> | null = null;
 let drainImmediate: ReturnType<typeof setImmediate> | null = null;
 
@@ -171,11 +173,11 @@ function cancelDrain(): void {
 
 /** Drop any not-yet-written active frame without touching an in-flight native write. */
 export function clearQueuedWrite(): void {
-  queuedFrame = null;
+  queuedFull = false;
   cancelDrain();
 }
 
-export function hasQueuedWrite(): boolean { return queuedFrame != null; }
+export function hasQueuedWrite(): boolean { return queuedFull; }
 
 export function flushQueuedWriteNow(): void {
   cancelDrain();
@@ -333,7 +335,7 @@ export function getSentGapStats(): { n: number; medianMs: number; p90Ms: number;
 function drainQueuedWrite(): void {
   if (drainRunning) return;
   const device = getDevice();
-  if (!device || !queuedFrame) return;
+  if (!device || !queuedFull) return;
 
   drainRunning = true;
   try {
@@ -344,7 +346,7 @@ function drainQueuedWrite(): void {
     }
 
     const frame = queuedFrame;
-    queuedFrame = null;
+    queuedFull = false;
 
     // BLEDOM RGB-mode: brightness-byten har ingen effekt i 0x03-packet — bara
     // RGB-värdena styr ljusstyrkan. Därför MÅSTE vi pre-skala RGB med brightness.
@@ -377,7 +379,7 @@ function drainQueuedWrite(): void {
       writeFailCount++;
       bleStats.writeFailCount++;
       console.warn(`[BLE] Write failed (${writeFailCount}x): ${e?.message ?? e}`);
-      if (queuedFrame) armDrain(0);
+      if (queuedFull) armDrain(0);
       return;
     }
     const _syncMs = performance.now() - _syncT0;
@@ -424,7 +426,7 @@ function drainWriteSettled(): void {
   }
   // (förr .finally)
   if (drainWriteSeq === writeSeq) writePending = false;
-  if (queuedFrame) armDrain(nextDrainDelay(performance.now()));
+  if (queuedFull) armDrain(nextDrainDelay(performance.now()));
 }
 
 // ── Keepalive (idle-vägen) ──
@@ -500,8 +502,9 @@ export function sendToBLE(r: number, g: number, b: number, brightness: number): 
   if (!device) return 'no-device';
 
   const now = performance.now();
-  if (queuedFrame) recordQueuedDrop(now);
-  queuedFrame = { r, g, b, brightness };
+  if (queuedFull) recordQueuedDrop(now);
+  const q = queuedFrame; q.r = r; q.g = g; q.b = b; q.brightness = brightness;
+  queuedFull = true;
   armDrain(0);
 
   return 'sent';
