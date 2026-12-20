@@ -25,19 +25,11 @@ let _eventsBound = false;
 function bindEvents(noble: any): void {
   if (_eventsBound) return;
   _eventsBound = true;
-  const events = ['stateChange', 'scanStart', 'scanStop', 'discover', 'warning', 'error'] as const;
+  // 'discover' lyssnas inte längre här (12-20): lyssnaren loggade bara, och byggde loggargument för varje annons från varje enhet
+  // i närheten så länge processen levde. Anslutningen (connect.ts) och skanningen har egna discover-lyssnare.
+  const events = ['stateChange', 'scanStart', 'scanStop', 'warning', 'error'] as const;
   for (const ev of events) {
     noble.on(ev, (...args: unknown[]) => {
-      const arg0: any = args[0];
-      if (ev === 'discover') {
-        dlog(
-          `[event:${ev}]`,
-          arg0?.address,
-          arg0?.advertisement?.localName ?? '(no name)',
-          `rssi=${arg0?.rssi}`,
-        );
-        return;
-      }
       const parts = args.map(a => {
         if (a == null) return String(a);
         if (typeof a === 'object') {
