@@ -8,7 +8,6 @@
  *   SLÄCKGRÄNSEN  toNormalized: lampans släckgräns..100 -> pct (ägaren 11-30: "output skall enbart ha lampans släckgräns inget annat
  *               golv. så den mappas om rätt"). Släckgränsen = lägsta procent där en full färgkanal ger steg 1 av 255 genom drivrutinens
  *               dimkurva (gamma 1,6 -> 4 %).
- *   STROBESKYDD slutnivån faller aldrig snabbare än cal.fallMinMs och stiger aldrig snabbare än cal.riseMinMs (0 = av).
  *   LAMPFYSIK   avrundning, släckgränsen, anti-fladder-dödband (cal.flickerDeadband, perceptuellt skalat), färgkalibreringen
  *               (gamma/offset-LUT på ljusets r/g/b).
  *   SÄNDNING    sendToBLE (1-plats-slot) + frame-tap.
@@ -33,7 +32,6 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
   /** Färgen efter kalibreringen (samma array varje tick). */
   readonly finalColor: [number, number, number] = [0, 0, 0];
   // ── nivån ──
-  private _fallPct = 0;
   /** Senast skickad pct (dödbandets referens); -1 = inget. */
   lastSentPct = -1;
   // ── ut denna tick (för diagnostik, inspelning och emit i lotus-ramen) ──
@@ -70,12 +68,6 @@ export class LotusOutput implements OutputBlock<LotusInfo, LotusLjus> {
     if (!(tk < 1)) tk = 1; else if (tk < g) tk = g;
     const outN = toNormalized(g + (tk - g) * ljus.form, floor / 100);
     let pct = outN * 100;
-    // ── STROBESKYDD (ägaren 11-12: 'output golvet är ju bara så det inte blir strobe om effekten inte kör mjukt'): rena gränser,
-    // inga filter - en effekt som rör sig långsammare går igenom orörd. ──
-    { const _p = this._fallPct, _t = info.tickMs || 18, _f = +cal.fallMinMs || 0, _r = +cal.riseMinMs || 0;
-      if (pct < _p) { if (_f > 0) { const _g = _p * Math.exp(-_t / _f); if (pct < _g) pct = _g; } }
-      else if (_r > 0) { const _c = 100 - (100 - _p) * Math.exp(-_t / _r); if (pct > _c) pct = _c; }
-      this._fallPct = pct; }
     // ── LAMPFYSIK: avrundning + släckgränsen ──
     pct = (pct + 0.5) | 0;
     if (pct > 100) pct = 100;
