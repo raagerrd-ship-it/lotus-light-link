@@ -55,7 +55,7 @@ const AG_DB_PER_VOL = 0.6;        // olärd volym utanför de lärda: närmaste 
 const AG_CLIP_FRAMES = 3;         // 3 bandramar (~24 ms) — ett ensamt knäpp sänker inte
 const AG_UP_DB_PER_MIN = 0.1;     // 1 dB per 10 min musik utan att nå taket
 const AG_SILENCE_RMS = 0.003;     // under detta (−50 dBFS före gain) är det inte musik → ingen uppkrypning
-const AG_SETTLE_MS = 3000;        // efter volymbyte: vänta in Sonos-rampen
+const AG_SETTLE_MS = 3000;        // efter volymbyte (Sonos-rampen) och efter micens första ljud (micens insvängning): ingen inlärning
 
 const agTable = new Map<number, number>();   // Sonos-volym → gain (persisteras)
 export let micGainAuto = AG_DEFAULT;
@@ -137,6 +137,13 @@ export function autoGainFrame(rms: number, micSjuk: boolean): void {
     setAutoGain(micGainAuto * Math.pow(10, (AG_UP_DB_PER_MIN * dt / 60000) / 20));
   }
 }
+
+/** MICENS FÖRSTA LJUD (12-22): när ljudkortet öppnas ger INMP441 en topp i full skala och svänger in på ett par sekunder (rått ur
+ *  kortet 12-22 07:38: fönstrets nivå 0,44 vid start, över nivåns tak fram till 1,5 s vid gain 12, i vila efter cirka 3 s). Utan
+ *  väntan satte den toppen gainen till 0,16 / 0,44 = 0,36 vid varje öppning (på Pi:n: 0,33 vid volym 9, 0,62 vid volym 14), och
+ *  uppkrypningen på 1 dB per 10 min hann aldrig tillbaka: analysatorn fick 30 dB för svag signal och takten låste inte. Samma
+ *  väntan som efter ett volymbyte. */
+export function autoGainMicStart(): void { agVolChangedAt = performance.now(); }
 
 export function setAutoGainFromVolume(sonosVolume: number): void {
   // Volym 0 = mutad / falsk 0:a från pollning → behåll gainen (tystnadsgolvet tar ljuset till idle ändå).

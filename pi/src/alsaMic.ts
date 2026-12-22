@@ -182,7 +182,7 @@ export { FRAME_MS } from './micTakt.js';
 export { setAudioClockEnabled, getLatestFrame, getAnalyserBeatErr, hintAnalyserTrackChange, setAnalyserBoundSure, getAnalyserBoundSure, getRecentKicks, getAnalyserCost } from './micAnalys.js';
 // INGÅNGENS GAIN ligger i autogain.ts: den läggs på samplen i ljudperioden här och lärs per bandram i micBand.ts.
 export { getEffectiveGain, getAutoGainTable, setGainLearnGate, setAutoGainFromVolume } from './autogain.js';
-import { micGainAuto } from './autogain.js';
+import { micGainAuto, autoGainMicStart } from './autogain.js';
 
 /** Uppvärmningen av analysatorns kod i tomgång (micAnalys.ts); avbryts om micen är öppen. */
 export function warmUpAnalyserInBackground(path: string, done: (r: { hops: number; ms: number; secs: number } | null) => void): void {
@@ -252,6 +252,7 @@ function onAudioData(buf: Buffer): void {
   periodTal.byte += buf.byteLength;
   if (forstaPeriodVid === 0) {
     forstaPeriodVid = performance.now();
+    autoGainMicStart();   // gainen lär inte under micens insvängning (autogain.ts)
     dlog(`[ALSA] FIRST audio callback fired at t=${forstaPeriodVid.toFixed(1)}ms, ${buf.byteLength} bytes`);
     losVantare();
   }
