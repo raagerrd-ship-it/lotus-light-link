@@ -49,7 +49,6 @@ export class SectionTracker {
   private secBlkHighH: number[] = [];
 
 
- private bndRef = new Float32Array(9);   // levelVsHighDb-referens
   private secBlkRms2 = 0; private secBlkDb: number[] = []; private secBlkDens: number[] = [];
   private secHiStartMs = 0;   // frasgittrets ankare
   private secLog: Array<{ label: string; startMs: number; endMs: number; db: number; dens: number }> = [];
@@ -63,7 +62,7 @@ export class SectionTracker {
   private secFp = new Float32Array(SectionTracker.FP_MAX * SectionTracker.FP_DIM); private secFpT = new Float64Array(SectionTracker.FP_MAX);
   private secFpN = 0; private secFpPos = 0; private secFpAcc = new Float32Array(SectionTracker.FP_DIM); private secFpAccN = 0;
 
-  private secBlkFeat: Float32Array[] = []; private secBlkHi: number[] = []; private secPct = 0;   // KLANGMALL
+  private secPct = 0;   // rangens andel, bara for dbgSecBlock
   private shIn = { hops: 0.5, intSum: 0.5, kicks: 0.5, breaking: false, nowMs: 0.5, dtMs: 0.5, rms2Sum: 0.5, centSum: 0.5, specOff: 0.5 };   // sectionHop:s summor
   private specSeen = -1;   // senast sedda bigN; -1 = smutsigt från start
   private readonly agg = { n: 0, int: 0, kicks: 0, breaking: 0, rms2: 0, cent: 0, dt: 0, wall: 0, spec: new Float64Array(8) };   // insamlarens summor (förr Analyser.secAgg)
@@ -85,9 +84,8 @@ export class SectionTracker {
 
     this.secHiStartMs = 0; this.secPct = 0;
     this.o.repeatTier = -1; this.o.repeatHighAtMs = 0; this.o.repeatHighEndAtMs = 0;
-    this.secBlkFeat.length = 0; this.secBlkHi.length = 0; this.secPct = 0;
 
-    this.secBlkHighH.length = 0; this.bndRef.fill(0); this.o.boundaryNov = 0;
+    this.secBlkHighH.length = 0; this.o.boundaryNov = 0;
   }
 
   /** Tar BLOCKSUMMOR. */
@@ -224,7 +222,7 @@ export class SectionTracker {
     let m = 0; for (let i = 0; i < nb; i++) m += X[i]; m /= nb; let s = 0; for (let i = 0; i < nb; i++) s += (X[i] - m) ** 2; s = Math.max(floor, Math.sqrt(s / nb));
     const T = this.secTerms[nt]; T.X = X; T.w = w; T.m = m; T.s = s; return nt + 1;
   }
-  private secTerms = [0, 1, 2, 3, 4, 5].map(() => ({ X: [] as number[], w: 0.5, m: 0.5, s: 0.5 }));
+  private secTerms = [0].map(() => ({ X: [] as number[], w: 0.5, m: 0.5, s: 0.5 }));
 
   /** FORUTSAGELSE av nasta 'high'. */
   private predictHigh(nowMs: number): void {
@@ -304,11 +302,11 @@ export class SectionTracker {
       const N = SECTION_CARRY, del = this.o.section;   // en del som inte är high behåller etiketten över låtgränsen
       if (N > 0) {
         const keep = <T>(x: T[]) => x.slice(Math.max(0, x.length - N));
-        const c = [keep(this.secBlkDb), keep(this.secBlkDens), keep(this.secBlkCentH), keep(this.secBlkHighH), keep(this.secBlkFeat), keep(this.secBlkHi)];
+        const c = [keep(this.secBlkDb), keep(this.secBlkDens), keep(this.secBlkCentH), keep(this.secBlkHighH)];
         const hd = this.lastHighDb === this.lastHighDb ? this.lastHighDb : this.secCarryHighDb;
         this.sectionReset(); this.secCarryHighDb = hd;
         const put = <T>(x: T[], v: T[]) => { x.length = 0; for (const e of v) x.push(e); };
-        put(this.secBlkDb, c[0] as number[]); put(this.secBlkDens, c[1] as number[]); put(this.secBlkCentH, c[2] as number[]); put(this.secBlkHighH, c[3] as number[]); put(this.secBlkFeat, c[4] as Float32Array[]); put(this.secBlkHi, c[5] as number[]);
+        put(this.secBlkDb, c[0]); put(this.secBlkDens, c[1]); put(this.secBlkCentH, c[2]); put(this.secBlkHighH, c[3]);
       } else this.sectionReset();
       if (del !== 'high') this.o.section = del;
   }

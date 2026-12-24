@@ -31,8 +31,8 @@ export function stabilise(o: object): void {
 // TYPER
 export interface BeatGrid { bpm: number; anchorMs: number; confidence?: number; }
 /** Detektionsparametrar. */
-export interface AnalyserDetection { autoGainTarget: number; tauUp: number; tauDown: number; noiseFloor: number; maxGain?: number }
-export interface Cfg { audio: { rate: number }; fft: { size: number; hop: number }; detection: AnalyserDetection; onset: { enhancements: boolean } }
+export interface AnalyserDetection { autoGainTarget: number; tauUp: number; tauDown: number; noiseFloor: number }
+export interface Cfg { audio: { rate: number }; fft: { size: number; hop: number }; detection: AnalyserDetection }
 export type Role = 'all' | 'fast' | 'slow';
 
 // TRÅDARNA (steg 18): en tagg per fält = var fältet skrivs när analysatorn är delad. Anteckningar: docs/analysator/analyserFack.md

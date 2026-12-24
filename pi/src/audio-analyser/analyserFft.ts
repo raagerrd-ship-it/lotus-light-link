@@ -20,12 +20,10 @@ export class SmallFft {
     this.h = r.hop; this.lv = r.level;
     stabilise(this);
   }
-  private static readonly ONSET_PEAK_FLOOR = 0.05;
   private fft!: FFT;
   private window!: Float32Array;
   private buffer!: Float32Array;   // glidande fönster
   private onsetPrev!: Float32Array;
-  private onsetPeakReady = false;
   private windowed512!: Float32Array;   // scratch
   private spectrum512!: number[];
   private sumSq = 0;   // löpande kvadratsumma över fönstret
@@ -76,24 +74,18 @@ export class SmallFft {
     let powSum = 0, powW = 0;
     const bassBins = Math.min(16, half);
     const kickBins = Math.min(1, half);
-    const enhancedOnset = this.h.cfg.onset.enhancements;
 
     { const t = o.fbPrevMag; o.fbPrevMag = o.fbMag; o.fbMag = t; }   // spektrumets snabba band läser fbMag (nu) och fbPrevMag (förra hoppet)
     const fbMax = this.fbMax, fbMag = o.fbMag;
-    const onsetPrev = this.onsetPrev, peakReady = this.onsetPeakReady, PFLOOR = SmallFft.ONSET_PEAK_FLOOR;
+    const onsetPrev = this.onsetPrev;
     for (let i = 0; i < bassBins; i++) {
       const re = spectrum[2 * i];
       const im = spectrum[2 * i + 1];
       const p = re * re + im * im;
       const m = Math.sqrt(p);
       bassEnergy += m;
-      let onsetMag = m;
-      if (enhancedOnset) {
-        const compressed = Math.log1p(m);
-        onsetMag = peakReady ? compressed / Math.max(PFLOOR, compressed) : 0;   // toppen = hoppets eget värde
-      }
-      const dd = onsetMag - onsetPrev[i];
-      onsetPrev[i] = onsetMag;
+      const dd = m - onsetPrev[i];
+      onsetPrev[i] = m;
       if (dd > 0) { flux += dd; if (i < kickBins) kickFlux += dd; }
       powSum += p; powW += i * p;
       if (i < fbMax) fbMag[i] = m;
@@ -108,10 +100,9 @@ export class SmallFft {
       const re = spectrum[2 * i], im = spectrum[2 * i + 1], p = re * re + im * im;
       powSum += p; powW += i * p;
     }
-    this.onsetPeakReady = true;
     const energy = Math.min(1, (bassEnergy / bassBins) * 0.02 * this.lv.gain);
     const centroid = powSum > 1e-12 ? Math.min(1, Math.sqrt(1.47 * (powW / powSum) / half)) : 0;
-    o.flux = Math.min(1, flux * (enhancedOnset ? 0.08 : 0.005));
+    o.flux = Math.min(1, flux * 0.005);
     o.kickFlux = kickFlux; o.energy = energy;
     const e = o.engSmooth, c = o.centSmooth;   // asymmetrisk utjämning (stiger 15 ms, faller 400 ms)
     o.engSmooth = e + (energy - e) * (energy > e ? this.aAtt : this.aRel);

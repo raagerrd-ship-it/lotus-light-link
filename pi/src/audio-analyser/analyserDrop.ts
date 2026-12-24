@@ -21,7 +21,6 @@ const DROP_CALM_DB = 6;   // STRIKT INTRO
 const DROP_CALM_BUILD = 0.25;
 const DROP_CALM_Q = 1.5;
 const DROP_CALM_RISE_DB = 8;
-const DROP_CALM_LAND_MS = 0;
 const MINI_RISE_DB = 10;
 const MINI_PEAK_DB = 10;
 const MINI_GAP_DB = 8;   // LUCKA_MINI: minidropens kick-lucka = flankens topp >= 8 dB under taket i >= MINI_TOPGONE_MS (dropens LUCKA: FLANK_GONE_DB)
@@ -99,7 +98,6 @@ export class DropDetector {
   private lastBodyGoneMs = -1e9;
   private lastMiniMs = -1e9; private miniGoneMs = 0; private lastMiniGoneMs = -1e9; private miniGapMs = 0;
   private dropArmUntil = 0; private dropArmAt = 0; private dropArmGoneMs = -1.5;   // armerat drop-fonster
-  private calmHoldStart = -0; private calmHoldRise = -0;   // DROP_CALM_LAND_MS
 
   private goneEpisodeMs = -1.5;
   private fdGone = -0; private fdSpan = -0; private fdQuietAt = -1e12; private lastShowDropMs = -1e12; private fdLow = -0;
@@ -145,7 +143,7 @@ export class DropDetector {
       for (let j = pos - n1; j < pos; j++) { const v = hist[j]; if (v < mn) mn = v; }
       for (let j = HL - (len - n1); j < HL; j++) { const v = hist[j]; if (v < mn) mn = v; }
       riseRef = mn; }
-    let bodyRise = bodyPeek - riseRef;
+    const bodyRise = bodyPeek - riseRef;
     hist[this.bodyHistPos] = this.bodyFast;
     this.bodyHistPos = (this.bodyHistPos + 1) % HL;
     const want = Math.min(HL - 1, Math.max(1, Math.round(0.5 / dtHop)));
@@ -172,7 +170,6 @@ export class DropDetector {
     if (DROP_TRACE && bodyOnsetEdge && !(dropSpacingOk && fullSlam)) console.log(`[dropedge] rise ${bodyRise.toFixed(1)} underPeak ${(this.bodyPeak - this.bodyFast).toFixed(1)} fast ${this.bodyFast.toFixed(1)} peak ${this.bodyPeak.toFixed(1)} goneAgo ${((nowWallA - this.lastBodyGoneMs)/1000).toFixed(1)}s spacingOk ${dropSpacingOk} sinceDrop ${(sinceDrop/1000).toFixed(1)}s`);
     const notAtCeil = DROP_UNDERPEAK_MIN <= 0 || this.bodyPeak - this.bodyFast >= DROP_UNDERPEAK_MIN;
     let fireNow = dropSpacingOk && armed && this.lv.activeMs > 2000 && fullSlam && notAtCeil;
-    let fireTag = '';
     const underNow = this.bodyPeak - bodyPeek;
     if (fireNow) {
       const calm = (this.sc.section === 'low' || this.sc.section === 'intro') || this.sc.levelVsHighDb <= -DROP_CALM_DB;
@@ -180,19 +177,13 @@ export class DropDetector {
       if (this.sc.section === 'intro') strong = this.ri.buildUp >= DROP_CALM_BUILD;
       if (calm && !strong) {
         fireNow = false;
-        if (DROP_CALM_LAND_MS > 0 && this.calmHoldStart === 0) { this.calmHoldStart = nowWallA; this.calmHoldRise = bodyRise; }
-        if (DROP_TRACE && bodyOnsetEdge) console.log(`[dropcalm] wall ${this.h.wallNow()} ${DROP_CALM_LAND_MS > 0 ? 'HALLS' : 'NEKAD'} sect ${this.sc.section} lvh ${this.sc.levelVsHighDb.toFixed(1)} build ${this.ri.buildUp.toFixed(2)} underPeak ${underNow.toFixed(1)} rise ${bodyRise.toFixed(1)}`);
+        if (DROP_TRACE && bodyOnsetEdge) console.log(`[dropcalm] wall ${this.h.wallNow()} NEKAD sect ${this.sc.section} lvh ${this.sc.levelVsHighDb.toFixed(1)} build ${this.ri.buildUp.toFixed(2)} underPeak ${underNow.toFixed(1)} rise ${bodyRise.toFixed(1)}`);
       }
     }
-    if (this.calmHoldStart > 0) {
-      if (!fullSlam) { if (DROP_TRACE) console.log(`[dropcalm] wall ${this.h.wallNow()} SLAPPT efter ${(nowWallA - this.calmHoldStart).toFixed(0)} ms (underPeak ${underNow.toFixed(1)})`); this.calmHoldStart = 0; }
-      else if (fireNow) this.calmHoldStart = 0;
-      else if (nowWallA - this.calmHoldStart >= DROP_CALM_LAND_MS && dropSpacingOk) { fireNow = true; fireTag = ` CALMLAND +${(nowWallA - this.calmHoldStart).toFixed(0)}ms`; bodyRise = Math.max(bodyRise, this.calmHoldRise); this.calmHoldStart = 0; }
-    }
     if (fireNow) {   // slam-kandidaten: sektionens drop-evidens (dropCand), ingen egen dörr
-      this.dropArmUntil = 0; this.calmHoldStart = 0;
+      this.dropArmUntil = 0;
       this.o.dropCand++; this.o.lastDropMs = nowWallA; this.lastDropRise = bodyRise;
-      console.log(`[dropfire] wall ${this.h.wallNow()}${fireTag} rise ${bodyRise.toFixed(1)} fast ${this.bodyFast.toFixed(1)} peak ${this.bodyPeak.toFixed(1)} ceil ${this.bodyCeil.toFixed(1)} underPeak ${(this.bodyPeak - this.bodyFast).toFixed(1)} sinceDrop ${(sinceDrop/1000).toFixed(1)}s goneAgo ${((nowWallA - this.lastBodyGoneMs)/1000).toFixed(1)}s goneSpan ${(this.lastGoneSpanMs/1000).toFixed(1)}s edgeAgo ${(nowWallA - this.dropArmAt).toFixed(0)}ms`);
+      console.log(`[dropfire] wall ${this.h.wallNow()} rise ${bodyRise.toFixed(1)} fast ${this.bodyFast.toFixed(1)} peak ${this.bodyPeak.toFixed(1)} ceil ${this.bodyCeil.toFixed(1)} underPeak ${(this.bodyPeak - this.bodyFast).toFixed(1)} sinceDrop ${(sinceDrop/1000).toFixed(1)}s goneAgo ${((nowWallA - this.lastBodyGoneMs)/1000).toFixed(1)}s goneSpan ${(this.lastGoneSpanMs/1000).toFixed(1)}s edgeAgo ${(nowWallA - this.dropArmAt).toFixed(0)}ms`);
     }
     this.miniBackStep(nowWallA, dtHop, bodyNow);
   }

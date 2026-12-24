@@ -23,9 +23,6 @@ const ANALYSER_CFG = {
   // 0,025 av nivåns tak). Analysatorns standard 0,05 är ladans, på linjenivå; här ligger hela låten under 0,16 efter gainen, och
   // 0,05 släckte basenergin i 5-45 % av musiken (mätt 12-20).
   silenceLevel: 0.025 * AG_NIVA,
-  // Onset-förbättringarna (log-kompression, vitning per bin, normaliserad novelty) är AV (2026-09-19): första gången de
-  // slog till skarpt föll tempoträffen 30/64 -> 12/64 på samma korpus (bench.mjs), live 50 % -> 16 % ok.
-  onsetEnhancements: false,
 };
 const analyser = createAnalyser(ANALYSER_CFG);
 analyser.setGainLock(true, 1);   // nivåregleringen låst 1× som i ladan: ingångens gain (autogain.ts) gör hela jobbet

@@ -42,8 +42,6 @@ export interface AnalyserConfig {
   tauDown?: number;
   noiseFloor?: number;
   silenceLevel?: number;   // Släckgränsen på frame.level
-  maxGain?: number;   // Upper clamp for analyser gain
-  onsetEnhancements?: boolean;   // Enable log-compressed, adaptively whitened and normalized onset features
   audio?: { rate: number };   // Nastlad form
   fft?: { size: number; hop: number };
   detection?: AnalyserDetection;
@@ -464,9 +462,7 @@ export class Analyser {
         tauUp: cfgIn.tauUp ?? 3,
         tauDown: cfgIn.tauDown ?? 8,
         noiseFloor: cfgIn.noiseFloor ?? 0.002,
-        maxGain: cfgIn.maxGain ?? 20,
       },
-      onset: { enhancements: cfgIn.onsetEnhancements ?? false },
     };
     this.f.clock.src = cfgIn.detection ? cfgIn : { beat: null };
     this.setSilenceLevel(cfgIn.silenceLevel);
