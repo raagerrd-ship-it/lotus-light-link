@@ -13,7 +13,7 @@
  * Pipeline: Mic PCM → analysatorn (alsaMic, band-ramen) ... tick i fas med radion → kedjan → BLE write.
  * Ljuset, takten och pulsen räknas i blocken (takten = analysatorns klocka), inte här.
  */
-import { getLatestBands, onFluxReady } from './alsaMic.js';
+import { onFluxReady } from './alsaMic.js';
 import { clearQueuedWrite, setSlotLeaseMs, stopKeepAlive } from './ble-driver/protocol.js';
 import { Motor } from './kedjan/motor.js';
 import { LotusInput, type LotusInfo } from './kedjan/input.js';
@@ -38,8 +38,6 @@ export { TICK_PERIOD_MS } from './tickSynk.js';
 export class PiLightEngine {
   private _running = false;
   private saveTimer: NodeJS.Timeout | null = null;
-  /** Analys-tap: anropas per band-ram (~75Hz) med RÅ band/flux FÖRE ljus-estetik. (Frame-tapen ligger i OUTPUT.) */
-  private _analysisTap: ((bassRms: number, midHiRms: number, totalRms: number, flux: number) => void) | null = null;
 
   // ── Delarna ──
   private readonly _inst: Installningar;
@@ -121,10 +119,6 @@ export class PiLightEngine {
   setFrameTap(cb: ((pct: number, r: number, g: number, b: number) => void) | null) {
     this._out.frameTap = cb;
   }
-  /** Sätt analys-tap (rå band/flux per FFT-frame), eller null för att koppla bort. */
-  setAnalysisTap(cb: ((bassRms: number, midHiRms: number, totalRms: number, flux: number) => void) | null) {
-    this._analysisTap = cb;
-  }
 
   // ── Låtbytet och tempofacit ──
   setMetaVerdictSaver(fn: ((artist: string, title: string, verdict: string, analyserBpm: number, ratio: number) => void) | null): void { this._latbyte.setMetaVerdictSaver(fn); }
@@ -158,17 +152,11 @@ export class PiLightEngine {
     if (this._running) return;
     this._running = true;
 
-    // Band-ramen: tempofacit och analys-tapen. Ticken går på radiorastret (tick-synken).
+    // Band-ramen: tempofacit. Ticken går på radiorastret (tick-synken).
     onFluxReady(() => {
-      const flux = getLatestBands().flux;   // samma tal som alsaMic forr skickade som argument (satt strax fore anropet)
       if (this._synk.aktiv && this._lampa.playing && this._lampa.owner === 'active') {
-        const bands = getLatestBands();
         // Tempofacit och inlärning (statistik, styr inget ljus). Takten och pulsen räknas i blocken ur analysatorns klocka.
         this._latbyte.tempoFacit();
-        // Analys-tap: rapportera RÅ band/flux (oförvrängd källa) @75Hz till recorder.
-        if (this._analysisTap && bands) {
-          this._analysisTap(bands.bassRms, bands.midHiRms, bands.totalRms, flux);
-        }
       }
     });
     // Always start the loop — CPU is negligible

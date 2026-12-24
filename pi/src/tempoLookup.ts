@@ -153,11 +153,6 @@ export class TempoCache {
     this.log({ o: 'upd', k: key, p: patch });
     Object.assign(e, this.core(patch)); this.noteHeavy(key, patch, true);
   }
-  /** PC:ns dropdom: laggs till latens dropEvents (de 20 senaste) utan att listan finns i minnet. */
-  appendDropEvent(key: string, artist: string, title: string, ev: Record<string, unknown>): void {
-    this.log({ o: 'drop', k: key, a: artist, t: title, ev });
-    if (!this.map[key]) this.map[key] = { bpm: 0, source: 'ej-uppslagen', at: 0, artist, title };
-  }
   /** Oktavregelns traffsakerhet: latar med facit (bpm>0) dar regeln presenterade 2x och facitkvoten finns. */
   octaveStat(): { hit: number; n: number } {
     let hit = 0, n = 0;
