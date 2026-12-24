@@ -25,8 +25,7 @@ function readWav(path) {
 }
 const HOP = 128;
 function run(y, rate, mode) {
-  process.env.LOTUS_ANALYSER_SPLIT = mode;
-  const an = createAnalyser({ sampleRate: rate, hopSize: HOP, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015 });
+  const an = createAnalyser({ sampleRate: rate, hopSize: HOP, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015 }, mode || 'odelad');
   an.setGainLock(false);
   const buf = new Float32Array(HOP); const out = []; let h = 0;
   for (let i = 0; i + HOP <= y.length; i += HOP) {
@@ -59,8 +58,7 @@ console.log(`\nSUMMA ${files.length} filer, ${totHops} hop: tempo/konf olika ${t
 if (WORKER) {
   // Rokning av riktiga workern: mata i realtidstakt 15 s, se att tempot kommer och att workern haller jamna steg.
   const { y, rate } = readWav(join(CORPUS, files[0]));
-  process.env.LOTUS_ANALYSER_SPLIT = 'worker';
-  const an = createAnalyser({ sampleRate: rate, hopSize: HOP, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015 }); an.setGainLock(false);
+  const an = createAnalyser({ sampleRate: rate, hopSize: HOP, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015 }, 'worker'); an.setGainLock(false);
   const buf = new Float32Array(HOP); let h = 0; const t0 = performance.now(); let lastBpm = 0;
   await new Promise((res) => {
     const iv = setInterval(() => {

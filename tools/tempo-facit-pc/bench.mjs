@@ -41,7 +41,7 @@ function classify(facit, an) {
 const BENCH_EPOCH = 1700000000000; const BENCH_WALL = process.env.BENCH_WALLCLOCK === '1';   // BENCH_WALLCLOCK=1 = gamla beteendet (Date.now = väggtid)
 function runOne(y, rate) {
   const HOP = 128;
-  const an = createAnalyser({ sampleRate: rate, hopSize: HOP, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015, onsetEnhancements: process.env.BENCH_ENH === '1' });   // standard AV = som Pi:n; BENCH_ENH=1 = 09-07-mergens onset-DSP (12/64 mot 30/64)
+  const an = createAnalyser({ sampleRate: rate, hopSize: HOP, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015, onsetEnhancements: process.env.BENCH_ENH === '1' }, 'odelad');   // standard AV = som Pi:n; BENCH_ENH=1 = 09-07-mergens onset-DSP (12/64 mot 30/64)
   an.setGainLock?.(false);
   const blocks = process.env.BENCH_DUMP_DIR ? [] : null; if (blocks) an.dbgSecBlock = (b) => { delete b.spec; delete b.secLogLast; blocks.push({ ...b, rHiAt: an.repeatHighAtMs, rHiEnd: an.repeatHighEndAtMs, rTier: an.repeatTier, rHiRun: an.repeatHighRun, hiRunMs: an.secHighRunMs }); };   // BENCH_DUMP_DIR (09-22): per-block sektionsdump for offline-simulering
   const buf = new Float32Array(HOP); const bpms = []; const confs = []; const raws = []; const kicks = []; const grids = []; const sections = []; const preds = []; let lastSec = ''; let repeats = 0; let lastPhaseMs = 0; let lastKick = 0; let hopCount = 0; const warm = Math.floor(10 * rate / HOP);

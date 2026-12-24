@@ -30,7 +30,6 @@ export const PROFILE: AnalyserProfile = {
     KICK_COOLDOWN: '0',
     KICK_EFLOOR: '0.006',
     SECTION_SCORE_F32: '1',
-    ANALYSER_SPLIT: 'worker',
     SECTION_RUN: '5',
     SECTION_RUN_IN: '3',
     SECTION_CARRY: '40',

@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import inspector from 'node:inspector';
 register('./hooksManual.mjs', import.meta.url);
 const DIST = process.argv[2]; const N = Number(process.argv[3] || 60000);
-process.env.LOTUS_ANALYSER_SPLIT = process.env.LOTUS_ANALYSER_SPLIT ?? 'inline';
 const mic = await import(pathToFileURL(DIST + '/alsaMic.js').href);
 console.log = () => {};
 mic.startMic();

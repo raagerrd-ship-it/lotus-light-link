@@ -13,7 +13,7 @@
  * --grid:        taktrastret matas tillbaka fran ramen (lotus: setBeatGrid; dmx: cfg.beat som index.ts).
  * --hint-every N: hintTrackChange() var N:e sekund (latbyten). (resetTempo finns inte sedan DMX-kedjan steg 2.)
  * Date.now/performance.now = 1,7e12 + ljudtiden per hop (klockan laser vaggen; utan detta ar tempot i delat lage inte reproducerbart).
- * --split inline: bada skapas via createAnalyser med <prefix>ANALYSER_SPLIT=inline (delad analysator i samma trad).
+ * --split inline: bada skapas via createAnalyser med laget inline (delad analysator i samma trad).
  * Utskrift: per fil antal hop, avvikande hop/falt, forsta avvikelser; sist en summering. Exit 1 vid avvikelse.
  */
 import { readFileSync } from 'node:fs';
@@ -31,7 +31,6 @@ const valued = new Set(['--old', '--new', '--style', '--cfg', '--secs', '--from'
 const wavs = argv.filter((a, i) => a.endsWith('.wav') && !valued.has(argv[i - 1]));
 if (!OLD || !NEW || !wavs.length) { console.error('ange --old, --new och minst en wav'); process.exit(2); }
 
-if (SPLIT) { process.env.LOTUS_ANALYSER_SPLIT = SPLIT; process.env.DMX_ANALYSER_SPLIT = SPLIT; }
 const modOld = await import(pathToFileURL(OLD).href);
 const modNew = await import(pathToFileURL(NEW).href);
 const defaultConfig = CFG ? (await import(pathToFileURL(CFG).href)).defaultConfig : null;
@@ -60,12 +59,12 @@ function readWav(path) {
 function make(mod) {
   if (STYLE === 'dmx') {
     const cfg = JSON.parse(JSON.stringify(defaultConfig));
-    const an = SPLIT ? mod.createAnalyser(cfg) : new mod.Analyser(cfg);
+    const an = SPLIT ? mod.createAnalyser(cfg, SPLIT) : new mod.Analyser(cfg);
     an.setGainLock(true, 1);
     return { an, cfg };
   }
   const c = { sampleRate: 48000, hopSize: 128, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015, onsetEnhancements: false };
-  const an = SPLIT ? mod.createAnalyser(c) : new mod.Analyser(c);
+  const an = SPLIT ? mod.createAnalyser(c, SPLIT) : new mod.Analyser(c);
   an.setGainLock(false);
   return { an, cfg: null };
 }

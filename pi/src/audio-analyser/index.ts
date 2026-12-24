@@ -9,8 +9,8 @@
  *   // frame.level, frame.kick, frame.bpm, frame.dropCount, frame.spec.*, frame.onset.*, ...
  *
  * Analysatorn (analyser.ts, split.ts, slowWorker.ts) ar GEMENSAM med pi-dmx - samma byte i
- * bada repona. Systemets egna standardvarden ligger i analyserProfile.ts. createAnalyser (med
- * LOTUS_ANALYSER_SPLIT = worker | inline) bor i analyser.ts. See README.md and INTEGRATION.md for details.
+ * bada repona. Systemets egna standardvarden ligger i analyserProfile.ts. createAnalyser (motorn:
+ * alltid worker) bor i analyser.ts. See README.md and INTEGRATION.md for details.
  */
 
 export { Analyser, createAnalyser, WORKER_RESTART_BACKOFF_MS, WORKER_RESTART_MAX, WORKER_RESTART_WINDOW_MS } from './analyser.js';

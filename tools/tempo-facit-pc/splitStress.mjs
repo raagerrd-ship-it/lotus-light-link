@@ -41,8 +41,7 @@ function feedHop(an, h, vclock) { const i = (h * HOP) % (y.length - HOP); hopBuf
 
 // ── A) realtid, GC-press, krasch ────────────────────────────────────────────────────────────────
 async function testRealtime() {
-  process.env.LOTUS_ANALYSER_SPLIT = 'worker';
-  const an = createAnalyser(CFG); an.setGainLock(false);
+  const an = createAnalyser(CFG, 'worker'); an.setGainLock(false);
   await sleep(300);   // workern startar via dynamisk import
   const t0 = performance.now(); let h = 0, crashed = false, crashAtMs = 0, backAtMs = 0, restartsSeen = 0, sawZeroAfterCrash = false;
   let gapFramesWithBpm = 0, gapFrames = 0, maxTick = 0, lastTick = t0, gcRounds = 0, skippedBefore = 0, lagMaxBefore = 0, statsBefore = null;
@@ -118,8 +117,7 @@ function testSeqlockParity() {
 
 // ── D) stop-meddelandet nar fram ────────────────────────────────────────────────────────────────
 async function testStop() {
-  process.env.LOTUS_ANALYSER_SPLIT = 'worker';
-  const an = createAnalyser(CFG); await sleep(300);
+  const an = createAnalyser(CFG, 'worker'); await sleep(300);
   let exited = null; an.__worker?.on('exit', (c) => { exited = c; });
   for (let h = 0; h < 100; h++) feedHop(an, h, false);
   an.__stopWorker ? an.__stopWorker() : an.__worker?.postMessage({ type: 'stop' });

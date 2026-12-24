@@ -656,9 +656,8 @@ export const WORKER_RESTART_BACKOFF_MS = [1000, 2000, 5000, 5000, 5000];   // D
 export const WORKER_RESTART_MAX = 5;
 export const WORKER_RESTART_WINDOW_MS = 10 * 60_000;
 
-export function createAnalyser(cfg: AnalyserConfig, modeIn?: 'worker' | 'inline' | 'sync'): Analyser {
-  const mode = modeIn ?? sysEnv('ANALYSER_SPLIT');
-  if (mode !== 'worker' && mode !== 'inline' && mode !== 'sync') { const a = new Analyser(cfg); a.clock = new BeatFeed(); return a; }
+export function createAnalyser(cfg: AnalyserConfig, mode: 'worker' | 'inline' | 'sync' | 'odelad' = 'worker'): Analyser {   // motorn: worker; de andra är bänkens
+  if (mode === 'odelad') { const a = new Analyser(cfg); a.clock = new BeatFeed(); return a; }
   const sync = mode === 'sync';
   const buffers = createSplitBuffers();
   const fast = new Analyser(cfg, { role: 'fast', split: buffers, sync });

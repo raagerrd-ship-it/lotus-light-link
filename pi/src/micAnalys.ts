@@ -34,7 +34,7 @@ analyser.setGainLock(true, 1);   // nivåregleringen låst 1× som i ladan: ing�
  * UPPVÄRMNING I BAKGRUNDEN (2026-10-04, portad från pi-dmx warmup.ts). V8 optimerar process() först när den varit het en
  * stund och kastar optimerad kod varje gång en gren körs första gången (drop, tystnad, låtgräns, tempokandidat) - mätt på
  * lotus: 0,3-0,85 s rena CPU-stopp de första 1-2 min efter varje kallstart (omstart 05:00, utläggning). En SKRÄP-instans med
- * samma konfig och samma roll (fast vid LOTUS_ANALYSER_SPLIT, annars all) kör DMX:s 74 s-klipp i bitar om högst
+ * samma konfig och samma roll (fast) kör DMX:s 74 s-klipp i bitar om högst
  * 4 ms per setImmediate-varv -> samma funktioner och objektformer blir varma, tillståndet kastas.
  * Bitarna hålls korta (ALSA-bufferten) - pi-dmx 09-27: en synkron variant blockerade händelseloopen 30-50 s.
  * LOTUS_WARMUP=<sökväg> väljer fil, LOTUS_WARMUP=0 stänger av.
@@ -45,9 +45,8 @@ export function varmUppAnalysatorn(path: string, micAktiv: () => boolean, done: 
   if (d.length < 48 || d.toString('ascii', 0, 4) !== 'RIFF' || d.readUInt16LE(22) !== 1 || d.readUInt32LE(24) !== SAMPLE_RATE || d.readUInt16LE(34) !== 16) { done(null); return; }
   const n = (d.length - 44) >> 1, HOP = ANALYSER_CFG.hopSize;
   const BUDGET_MS = 4;
-  const split = process.env.LOTUS_ANALYSER_SPLIT === 'worker' || process.env.LOTUS_ANALYSER_SPLIT === 'inline';
   // Ingen worker kopplas till skräpets ringbuffert - fast-rollen skriver bara (blockerar aldrig) och läser ett tomt tillstånd.
-  const an = split ? new Analyser(ANALYSER_CFG, { role: 'fast', split: createSplitBuffers() }) : new Analyser(ANALYSER_CFG);
+  const an = new Analyser(ANALYSER_CFG, { role: 'fast', split: createSplitBuffers() });
   an.setGainLock(true, 1);
   const buf = new Float32Array(HOP);
   const t0 = performance.now();
@@ -138,7 +137,7 @@ export function getRecentKicks(): number[] {
 
 let overBudgetAntal = 0;       // hops > budget sedan senaste läsning
 export function getAnalyserCost(): { msEMA: number; msMax: number; hops: number; overBudget: number; budgetMs: number; split: ReturnType<Analyser['getSplitStats']> } {
-  // split: delad analysator (LOTUS_ANALYSER_SPLIT=worker): workerns eftersläpning, kostnad och tappade poster; null = odelad.
+  // split: delad analysator: workerns eftersläpning, kostnad och tappade poster.
   const out = { msEMA: kostnadEma, msMax: kostnadMax, hops: hoppAntal, overBudget: overBudgetAntal, budgetMs: ANALYSER_BUDGET_MS, split: analyser.getSplitStats() };
   kostnadMax = 0;
   overBudgetAntal = 0;

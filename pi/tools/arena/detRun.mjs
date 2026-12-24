@@ -14,7 +14,7 @@ const data = resolve(outP + '.data'); mkdirSync(data, { recursive: true });
 if (process.env.CAL_FILE) copyFileSync(process.env.CAL_FILE, resolve(data, 'light-calibration.json'));
 Object.assign(process.env, {
   PCC_DATA_DIR: data, PCC_CONFIG_DIR: data, PCC_LOG_DIR: data, FAKE_WAV: wav, FAKE_SECS: String(SECS),
-  LOTUS_ANALYSER_SPLIT: 'inline', LOTUS_BAND_EVERY_HOPS: '3', LOTUS_BLE_INTERVAL_UNITS: '14',
+  LOTUS_BAND_EVERY_HOPS: '3', LOTUS_BLE_INTERVAL_UNITS: '14',
   LOTUS_GC_TRACK: '0.6', LOTUS_PLL_RING: '0', LOTUS_SECTION_CAPTURE_S: '0', LOTUS_SECTION_CAPTURE_MAX: '200', LOTUS_PHASE_FOLLOW: '1',
   LOTUS_TICK_SYNC: '1', LOTUS_TICK_SYNC_GUARD_MS: '4', BLE_ACL_MAX_OUTSTANDING: '2', LOTUS_PULSE_PREDICT: '1', LOTUS_WARMUP: '0',
 });

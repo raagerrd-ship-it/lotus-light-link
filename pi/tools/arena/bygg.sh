@@ -26,4 +26,12 @@ assert s.count(old) == 1, 'dirigentens krok: hittar inte raden'
 s = s.replace(old, "if (globalThis.__TVINGA) { const _t = this.effekter.findIndex((e) => e.namn === globalThis.__TVINGA); if (_t >= 0) i = _t; }\n        v.index = i;")
 open(p, 'w', encoding='utf-8').write(s)
 EOF
+# analysatorn inline (motorn kor alltid worker): den fejkade klockan kraver en trad
+python - "$V/dist/micAnalys.js" <<'EOF'
+import sys
+p = sys.argv[1]; s = open(p, encoding='utf-8').read()
+old = "createAnalyser(ANALYSER_CFG)"
+assert s.count(old) == 1, 'micAnalys: hittar inte createAnalyser'
+open(p, 'w', encoding='utf-8').write(s.replace(old, "createAnalyser(ANALYSER_CFG, 'inline')"))
+EOF
 echo "byggd $V"

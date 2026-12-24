@@ -18,7 +18,7 @@ MANIFEST = os.path.join(HERE, 'bench-manifest.txt')
 VARIANTS = {'standard': {}, 'live': LIVE, 'evidence': {'LOTUS_TEMPO_EVIDENCE': '1'}, 'ring10': {'LOTUS_TEMPO_ENV_S': '10'}, 'evidlock': {'LOTUS_TEMPO_EVIDLOCK': '1'},
             'live-cd80': dict(LIVE, LOTUS_KICK_COOLDOWN='80'), 'live-cd120': dict(LIVE, LOTUS_KICK_COOLDOWN='120'), 'live-gammal': LIVE_GAMMAL,
             'live-utan-five4': {k: v for k, v in LIVE.items() if k != 'LOTUS_TEMPO_FIVE4'}}   # referens: live fore 10-05 17:53 (388/503) - aterganget om FIVE4 skulle tappa
-GRID = {'BENCH_GRID': '1', 'LOTUS_ANALYSER_SPLIT': ''}   # SPLIT '' = inline: lotus-profilen har ANALYSER_SPLIT 'worker' sedan 11-10 och workern ger tempo 0 i banken (korpus 0/503 11-11, som lotusbank ddf8251)
+GRID = {'BENCH_GRID': '1'}   # bench.mjs kor analysatorn odelad (laget i anropet): workern ger tempo 0 i banken (korpus 0/503 11-11, som lotusbank ddf8251)
 SB = os.path.join(HERE, 'scoreboard.jsonl'); MD = os.path.join(HERE, 'scoreboard.md'); DAILY = os.path.join(HERE, 'daily')
 
 

@@ -4,7 +4,7 @@
  * hur lång tid tar en rendering (DMX: effects.render + DMX-sändningen; lotus: tickInner). Samma fil i båda repona. Ingen loggning, inget i ljusvägen: läses via GET /api/perf.
  *
  * Kostnad: GC-observatören och loopmätaren är nodens egna (native, en post per GC resp. ett histogram); renderingstiden = två
- * performance.now() per ruta. Analysatorns tråd (om DMX_ANALYSER_SPLIT=worker) har egen GC som inte stoppar renderingen - syns inte här.
+ * performance.now() per ruta. Analysatorns tråd (workern) har egen GC som inte stoppar renderingen - syns inte här.
  *
  * Fönster: innevarande minut + de 15 senaste avslutade minuterna + totalt sedan start. Läsningen nollställer ingenting.
  */

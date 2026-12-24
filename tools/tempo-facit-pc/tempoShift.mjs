@@ -31,7 +31,7 @@ function readWav(path) {
 }
 function run(path) {
   const { y, rate } = readWav(path); const HOP = 128;
-  const an = createAnalyser({ sampleRate: rate, hopSize: HOP, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015, onsetEnhancements: false });
+  const an = createAnalyser({ sampleRate: rate, hopSize: HOP, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015, onsetEnhancements: false }, 'odelad');
   an.setGainLock?.(false);
   const buf = new Float32Array(HOP); const tr = []; let h = 0;
   for (let i = 0; i + HOP <= y.length; i += HOP) {

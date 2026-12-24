@@ -13,8 +13,7 @@ for (let i = 0; i < n; i++) { let s = 0; for (let c = 0; c < ch; c++) s += b.rea
 const HOP = 128; const SECS = Number(process.env.BENCH_SECS || 25);
 
 async function run(mode) {
-  process.env.LOTUS_ANALYSER_SPLIT = mode;
-  const an = createAnalyser({ sampleRate: rate, hopSize: HOP, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015 }); an.setGainLock(false);
+  const an = createAnalyser({ sampleRate: rate, hopSize: HOP, autoGainTarget: 0.75, maxGain: 200, noiseFloor: 0.0015 }, mode || 'odelad'); an.setGainLock(false);
   await new Promise((r) => setTimeout(r, 300));           // workern hinner starta
   const buf = new Float32Array(HOP); let h = 0; const t0 = performance.now(); const cost = []; let bpm = 0, sec = '';
   let loopMax = 0, loopLast = performance.now();
