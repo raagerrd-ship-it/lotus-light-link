@@ -1,34 +1,17 @@
 /**
- * Vägarna för mätverktygen: råinspelning, snuttar och facit från PC:n, fångstbrytaren, profilering och felsökningsloggen.
+ * Vägarna för mätverktygen: snuttar och facit från PC:n, profilering och felsökningsloggen.
  * Flyttat ordagrant ur configServer.ts 12-15.
  */
 import type { Express } from 'express';
 import { readFileSync, readdirSync, existsSync, unlinkSync } from 'fs';
 import { DATA_DIR } from './storage.js';
-import { attachedEngine, attachedMic, attachedTempoCache } from './serverTillstand.js';
+import { attachedEngine, attachedTempoCache } from './serverTillstand.js';
 
 /** Snuttar for PC-facit: <DATA_DIR>/snippets/<key med | -> __>.wav + .json */
 export const SNIPPET_DIR = DATA_DIR + '/snippets';
 export const snippetFile = (id: string) => SNIPPET_DIR + '/' + id.replace(/\|/g, '__').replace(/#/g, '_');
-// Fangst-brytare (09-21): index.ts registrerar get/set; debugverktyg tills systemet ar optimerat.
-export let _captureGet: (() => boolean) | null = null; export let _captureSet: ((on: boolean) => void) | null = null;
-export function setCaptureToggle(get: () => boolean, set: (on: boolean) => void): void { _captureGet = get; _captureSet = set; }
-export let _manualCapture: string | null = null;
-/** index.ts pollar (4 Hz): en manuellt begard fangst ('drop'), en gang. */
-export function takeManualCapture(): string | null { const m = _manualCapture; _manualCapture = null; return m; }
 
 export function matningVagar(app: Express): void {
-  // RAW_CAPTURE: full-rate ljudinspelning for offline-uppspelning i bänken.
-  // Poängen är att kunna A/B:a analysator-ändringar mot IDENTISK insignal —
-  // syntetiska scenarier reproducerar inte de verkliga tempo-felen.
-  app.post('/api/raw-capture/start', (req, res) => {
-    if (!attachedMic) { res.status(503).json({ error: 'mic ej attachad' }); return; }
-    const rec = attachedMic.getRecorder();
-    // `label` = latnamn + facit-BPM, t.ex. "Ricky Rose - Utan Dig 90". Foljer med
-    // ut i filnamnet sa klippet inte blir facit-lost nar det hamnar i testbanken.
-    const sec = rec ? rec.startRaw(Number(req.body?.seconds) || 30, String(req.body?.label ?? ''), req.body?.fullRate === true) : 0;   // fullRate (11-12): 48 kHz, hogst 150 s - underlag till klockarenan
-    res.json({ ok: true, seconds: sec, label: String(req.body?.label ?? '') });
-  });
   // ── FACIT FRAN PC:N (09-19) ── PC:n HAMTAR snuttar och skriver facit tillbaka: inga portar att
   // oppna, ingen PC-adress pa Pi:n. Snutten ar 30 s @48 kHz (samma ljud som analysatorn), raderas
   // nar facit kommit. Se tools/tempo-facit-pc/ och index.ts (schemalaggning vid latbyte).
@@ -78,23 +61,15 @@ export function matningVagar(app: Express): void {
     res.sendFile(`${DATA_DIR}/${f}`);
   });
   // FELSOKNINGSLOGG (2026-10-04): periodiska rader ([gc] 10 s, [raster] period, alla dlog) bara nar brytaren ar pa.
-  // PUT {enabled:true|false, record?:true}; startlaget = LOTUS_DEBUG, galler till omstart. 88 % av engine.log var annars dessa rader.
-  // record styr fangsterna OM inspelaren ar laddad (LOTUS_RECORDER=1, samma brytare som DMX_RECORDER); utan den ar record alltid false.
-  const _debugState = async () => { const d = await import('./debugLog.js'); return { enabled: d.isDebugEnabled(), record: _captureGet ? _captureGet() : false }; };
+  // PUT {enabled:true|false}; motorn startar med LOTUS_DEBUG, galler till omstart. 88 % av engine.log var annars dessa rader.
+  // record finns kvar i svaret som false (samma form som i ladan); lotus har ingen inspelare sedan 12-24.
+  const _debugState = async () => { const d = await import('./debugLog.js'); return { enabled: d.isDebugEnabled(), record: false }; };
   app.get('/api/debug/verbose', async (_req, res) => res.json(await _debugState()));
   app.put('/api/debug/verbose', async (req, res) => {
-    const d = await import('./debugLog.js'); const on = req.body?.enabled === true; d.setDebugEnabled(on);
-    if (_captureSet) _captureSet(on && req.body?.record === true);
+    const d = await import('./debugLog.js'); d.setDebugEnabled(req.body?.enabled === true);
     const st = await _debugState();
-    console.log(`[debug] felsokningslogg ${st.enabled ? 'PA' : 'AV'}, inspelning ${st.record ? 'PA' : 'AV'}`); res.json(st);
+    console.log(`[debug] felsokningslogg ${st.enabled ? 'PA' : 'AV'}`); res.json(st);
   });
-  app.get('/api/tempo/capture-enabled', (_req, res) => res.json({ enabled: _captureGet ? _captureGet() : false }));
-  app.put('/api/tempo/capture-enabled', (req, res) => {
-    const on = req.body?.enabled !== false;
-    if (_captureSet) _captureSet(on);
-    res.json({ ok: true, enabled: on });
-  });
-  app.post('/api/tempo/capture', (req, res) => { _manualCapture = String(req.body?.kind ?? 'drop'); res.json({ ok: true, kind: _manualCapture }); });
   app.get('/api/tempo/snippet', (req, res) => {
     const key = String(req.query.key ?? '');
     if (!/^[a-z0-9|#]+$/.test(key)) { res.status(400).json({ error: 'ogiltig key' }); return; }
@@ -133,18 +108,5 @@ export function matningVagar(app: Express): void {
   app.get('/api/tempo/cache', async (_req, res) => {
     if (!attachedTempoCache) { res.status(503).json({ error: 'ingen cache' }); return; }
     try { res.json(await attachedTempoCache.listFull()); } catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }   // fran disk (tempo-minnet)
-  });
-  app.get('/api/raw-capture/status', (_req, res) => {
-    if (!attachedMic) { res.status(503).json({ error: 'mic ej attachad' }); return; }
-    res.json(attachedMic.getRecorder()?.rawStatus() ?? { active: false, seconds: 0, done: false, label: '' });
-  });
-  app.get('/api/raw-capture/wav', (_req, res) => {
-    const rec = attachedMic?.getRecorder() ?? null;
-    const wav = rec?.takeWav();
-    if (!wav) { res.status(404).json({ error: 'ingen inspelning klar' }); return; }
-    const slug = rec?.rawLabel() || 'capture';
-    res.setHeader('Content-Type', 'audio/wav');
-    res.setHeader('Content-Disposition', 'attachment; filename="' + slug + '.wav"');
-    res.send(wav);
   });
 }

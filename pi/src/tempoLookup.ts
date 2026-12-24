@@ -47,7 +47,7 @@ const NEG_TTL_MS = 7 * 24 * 3600e3;
 /** TEMPO-MINNET (2026-09-30). Cachen holl ~5 MB levande heap (~30 % av huvudtradens levande data) och varje sparning var en
  *  synkron JSON.stringify av ~1,5 MB mitt i musiken. Nu:
  *   - I MINNET bara karnfalten (det motorn laser vid latbyte); de tunga falten (HEAVY) ligger bara pa disk. Av dem behover
- *     motorn bara "har pc" (inspelaren) och tva tal ur learn (oktavstatistiken): egna sma tabeller.
+ *     motorn bara tva tal ur learn (oktavstatistiken): en egen liten tabell.
  *   - PA DISK: tempo-cache.json = ogonblicksbild i EXAKT det gamla formatet + tempo-cache.journal.jsonl = en rad per andring
  *     (samma operationer som forr: set/upsert/update + dropdomen). Sparning = en asynkron append av en rad, aldrig hela filen.
  *   - Journalen bakas in i ogonblicksbilden BARA vid load (boot/omstart, fore musiken; Pi:n rebootar 05:00) - precis dar den
@@ -84,7 +84,6 @@ function applyOp(map: Record<string, any>, op: Op): void {
 export class TempoCache {
   /** Karnfalten per lat (inga HEAVY-falt). */
   private map: Record<string, TempoCacheEntry> = {};
-  private pcKeys = new Set<string>();
   /** learn.octave2x / learn.facitRatioEnd per lat som har en inlarningsrad (oktavstatistiken i index.ts). */
   private learnLite = new Map<string, { o: unknown; f: unknown }>();
   private jpath: string;
@@ -115,13 +114,12 @@ export class TempoCache {
         writeFileSync(tmp, JSON.stringify(full)); renameSync(this.jpath, baked); renameSync(tmp, this.path); unlinkSync(baked);
       } catch { /* nasta load forsoker igen; journalen ar kvar */ }
     }
-    this.map = {}; this.pcKeys.clear(); this.learnLite.clear();
+    this.map = {}; this.learnLite.clear();
     for (const k of Object.keys(full)) { this.map[k] = this.core(full[k], true); this.noteHeavy(k, full[k], true); }
   }
   /** Utan HEAVY-falten. fromDisk: som en JSON-omlasning (gamla load) - undefined-falt fran journalen foljer inte med. */
   private core(src: any, fromDisk = false): any { const c: any = {}; for (const f in src) if (!HEAVY.has(f) && !(fromDisk && src[f] === undefined)) c[f] = src[f]; return c; }
   private noteHeavy(k: string, src: any, withLearn: boolean): void {
-    if ('pc' in src) { if (src.pc) this.pcKeys.add(k); else this.pcKeys.delete(k); }
     if (withLearn && 'learn' in src) { if (src.learn) this.learnLite.set(k, { o: src.learn.octave2x, f: src.learn.facitRatioEnd }); else this.learnLite.delete(k); }
   }
   /** En rad till journalen, i ordning, asynkront. Fel far aldrig falla motorn. */
@@ -136,13 +134,11 @@ export class TempoCache {
     if (e.bpm <= 0 && Date.now() - e.at > NEG_TTL_MS) return null;      // negativt svar har gatt ut
     return e;
   }
-  /** Har laten en PC-analys (`pc`)? (inspelaren: fanga inte tempo igen) */
-  hasPc(key: string): boolean { return this.pcKeys.has(key); }
   set(key: string, e: TempoCacheEntry): void {
     this.log({ o: 'set', k: key, e });
     const keepLearn = this.learnLite.has(key);                          // inlarningsraden overlever nytt uppslag
     const c = this.core(e); if (keepLearn) c.learnAt = this.map[key]?.learnAt;
-    this.map[key] = c; this.pcKeys.delete(key);
+    this.map[key] = c;
     if (!keepLearn) this.learnLite.delete(key);
     this.noteHeavy(key, e, !keepLearn);
   }

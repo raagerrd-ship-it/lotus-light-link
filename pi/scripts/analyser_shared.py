@@ -1,6 +1,6 @@
 """GEMENSAM ANALYSATOR - deployspärr (2026-09-24). Samma fil i lotus-light-link (pi/scripts/) och dmx-control
-(pi-dmx/engine/tools/). Analysatorn (analyser.ts, split.ts, slowWorker.ts) och inspelaren
-(recorder.ts) ar SAMMA byte i bada repona; systemskillnaderna ligger i analyserProfile.ts (en per system).
+(pi-dmx/engine/tools/). Analysatorn (analyser.ts, split.ts, slowWorker.ts) ar SAMMA byte i bada repona
+(inspelaren recorder.ts ar borta ur bada sedan 2026-12-24); systemskillnaderna ligger i analyserProfile.ts (en per system).
 
 check() vagrar (sys.exit) om:
   1. en gemensam fil lokalt inte har den md5 som star i manifestet ANALYSER_SHARED.md5 (i kallkatalogen),
@@ -14,14 +14,12 @@ Syskonets kallkatalog: env ANALYSER_SIBLING, annars standardplatsen bredvid dett
 import hashlib, os, sys
 
 SHARED = ['analyser.ts', 'analyserFack.ts', 'analyserDrop.ts', 'analyserSection.ts', 'analyserSpectrum.ts', 'analyserLevel.ts', 'analyserKick.ts', 'analyserRiser.ts',
-          'analyserBass.ts', 'analyserCharacter.ts', 'analyserFft.ts', 'split.ts', 'slowWorker.ts', 'analyserClock.ts', 'recorder.ts', 'boundaryDetector.ts']   # analyserClock.ts: EN KLOCKA i analysatorn (entempo 11-09); boundaryDetector.ts: låtgränsen (ritningen steg 12, 11-30)
+          'analyserBass.ts', 'analyserCharacter.ts', 'analyserFft.ts', 'split.ts', 'slowWorker.ts', 'analyserClock.ts', 'boundaryDetector.ts']   # analyserClock.ts: EN KLOCKA i analysatorn (entempo 11-09); boundaryDetector.ts: låtgränsen (ritningen steg 12, 11-30)
 MANIFEST = 'ANALYSER_SHARED.md5'
 
 
 def locate(src, f):
-    """Filen i kallkatalogen, eller inspelaren i recorder/ (lotus: src/recorder bredvid audio-analyser; DMX: src/recorder)."""
-    for p in (os.path.join(src, f), os.path.join(src, 'recorder', f), os.path.join(src, '..', 'recorder', f)):
-        if os.path.exists(p): return p
+    """Filen i kallkatalogen."""
     return os.path.join(src, f)
 
 

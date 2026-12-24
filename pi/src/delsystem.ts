@@ -1,5 +1,5 @@
 /**
- * Delsystemens start (lotus): inspelaren, motorn, mikrofonen och Sonos, och modulerna de håller. index.ts (uppstarten och
+ * Delsystemens start (lotus): motorn, mikrofonen och Sonos, och modulerna de håller. index.ts (uppstarten och
  * main) anropar starterna härifrån. Flyttat ordagrant ur index.ts 12-15.
  */
 import { getItem } from './storage.js';
@@ -7,12 +7,6 @@ import { isDebugEnabled } from './debugLog.js';
 import { orderPaletteByContrast } from './colorPick.js';
 import { markSubsystemStarting, markSubsystemReady, markSubsystemError, getSubsystemState, type SubsystemId } from './ble/subsystem-state.js';
 
-/** LANGFANGST FOR SEKTIONSFACIT (2026-09-20, BARA inlarning - aldrig i drift): LOTUS_SECTION_CAPTURE_S (max 150) slar pa; i stallet
- *  for 30 s-tempofangsten tas en lang snutt fran 5 s in i laten for hogst LOTUS_SECTION_CAPTURE_MAX latar (40). PC:n kor
- *  all-in-one pa hela snutten -> sektionsetiketter som facit for analysatorns realtidssektioner (frame.section). Byter laten
- *  mitt i behalls snutten och events.truncatedAtMs sager var PC:n ska klippa. Raknaren ligger i DATA_DIR/section-captures.json. */
-export const SECTION_CAPTURE_S: number = 0;   // 2026-12-14: konstant, vardet Pi:n korde med (flaggan LOTUS_SECTION_CAPTURE_S ar borta). 0 = langfangsten av sedan 09-22; satt 150 har om sektionsfacit behover fler latar.
-export const SECTION_CAPTURE_MAX = 200;
 
 // --- Config ---
 // Gatewayen flyttades till brew-Pi:n (2026-08-29) — den finns INTE lokalt.
@@ -49,46 +43,6 @@ export const _inflight: Partial<Record<SubsystemId, Promise<void>>> = {};
 export let _sonosPlayingHandler: ((playing: boolean) => Promise<void> | void) | null = null;
 export let _lastSonosPlaying: boolean | null = null;
 
-// ── INSPELAREN (2026-09-24): egen modul bredvid analysatorn (recorder/recorder.ts, samma fil i pi-dmx). ──
-// Den far rasamplen fran input-lagret (alsaMic) och laser drop/sektion/gridfas ur analysatorns Frame; allt
-// lotus-specifikt (latnyckel, tempocache, ljusstyrka, motorns pulser, Sonos-lage) kommer in som krokar har.
-// Fangsterna (tempo 10 s in / 30 s, drop 15+15 s, max 2 per lat, ko 30) hamtas av PC:n via /api/tempo/snippets.
-// PUT /api/tempo/capture-enabled {enabled} = brytaren (sparas i tempo-capture.json).
-export let recorder: import('./recorder/recorder.js').Recorder | null = null;
-export async function startRecorder(): Promise<void> {
-  // SAMMA BRYTARE SOM DMX (DMX_RECORDER, 2026-10-04 agaren): inspelaren ar en PC-/inlarningsmodul och laddas BARA med
-  // LOTUS_RECORDER=1 (drop-in + omstart) - annars importeras den inte alls: ingen forbuffert, ingen dropbevakning, inga fangster.
-  if (process.env.LOTUS_RECORDER !== '1') return;
-  if (recorder || !alsaMic) return;
-  const { Recorder } = await import('./recorder/recorder.js');
-  const { DATA_DIR } = await import('./storage.js');
-  const { songKey } = await import('./tempoLookup.js');
-  const { getLastSent } = await import('./ble-driver/protocol.js');
-  const mic: any = alsaMic;
-  recorder = new Recorder({
-    // Laddad (LOTUS_RECORDER=1) = fangster PA, som DMX; PUT /api/debug/verbose {enabled:false} / capture-enabled stanger under drift.
-    dir: DATA_DIR + '/snippets', sampleRate: 48000, enabled: true,
-    sectionS: SECTION_CAPTURE_S, sectionMax: SECTION_CAPTURE_MAX, sectionCountFile: DATA_DIR + '/section-captures.json',
-  }, {
-    latestFrame: () => mic?.getLatestFrame?.() ?? null,
-    recentKicks: () => mic?.getRecentKicks?.() ?? [],
-    brightness: () => getLastSent()?.pct,
-    pulses: (since) => engineInstance?.slagstarterSedan(since) ?? [],
-    beatInfo: () => engineInstance?.getBeatInfo() ?? null,
-    isPlaying: () => !!_lastSonosPlaying,
-    ready: () => !!tempoCacheRef && !!engineInstance && !!alsaMic,
-    songKey: (artist, title) => songKey(artist, title),
-    hasTempo: (key) => { const row: any = tempoCacheRef?.get(key); return !!(row && row.bpm > 0 && tempoCacheRef!.hasPc(key)); },
-    hasSection: (key) => { const row: any = tempoCacheRef?.get(key); return !!(row && row.secAt); },
-    markSection: (key) => { (tempoCacheRef as any)?.update?.(key, { secAt: Date.now() }); },
-    sectionBlocked: () => !!(engineInstance as any)?.isTvMode?.(),
-    takeManual: () => configServer?.takeManualCapture?.() ?? null,
-  });
-  mic.attachRecorder?.(recorder);
-  recorder.enablePreroll(recorder.isEnabled());   // 15 s forbuffert @48 kHz for dropfangster (1,44 MB); bara med fangster PA (setEnabled foljer)
-  configServer?.setCaptureToggle?.(() => recorder!.isEnabled(), (on: boolean) => recorder!.setEnabled(on));
-  recorder.start();
-}
 
 /** Sparad config får aldrig tyst peka lokalt — gatewayen körs på en annan maskin. */
 export function normalizeSonosBaseUrl(raw: string | null | undefined, isLocal: (u: string | null) => boolean): string | null {
@@ -273,13 +227,11 @@ export async function startMicSubsystem(): Promise<void> {
       const tS0 = performance.now();
       alsaMic.startMic();
       const tS1 = performance.now();
-      await startRecorder();   // inspelaren (egen modul bredvid analysatorn): 15 s forbuffert @48 kHz + fangstlogik
-      const tS2 = performance.now();
       eng.start();
       const tS3 = performance.now();
       try {
         await alsaMic.waitForFirstAudio(3000);
-        console.log(`[Subsystem:mic] start: oppna mic ${(tS1 - tS0).toFixed(0)} ms, inspelare ${(tS2 - tS1).toFixed(0)} ms, motor ${(tS3 - tS2).toFixed(0)} ms, forsta ljud efter ${(performance.now() - tS3).toFixed(0)} ms`);
+        console.log(`[Subsystem:mic] start: oppna mic ${(tS1 - tS0).toFixed(0)} ms, motor ${(tS3 - tS1).toFixed(0)} ms, forsta ljud efter ${(performance.now() - tS3).toFixed(0)} ms`);
       } catch (e: any) {
         try { eng.stop(); } catch {}
         try { alsaMic.stopMic(); } catch {}
@@ -355,15 +307,12 @@ export async function startSonosSubsystem(): Promise<void> {
       // Katalogen (facit) bara med felsokning.
       const noteTrackName = (name: string | null, artist?: string | null) => {
         if (artist !== undefined) lastArtist = artist;
-        recorder?.noteTrack(name, artist);
         if (!name || name === lastTrackName) return;
         lastTrackName = name;
         engineInstance?.gcIfNearLimit('låtbyte');   // full GC bara när gamla minnet är nära gränsen (drift.ts)
         engineInstance?.notifyTrackChange(lastArtist, name);
         if (isDebugEnabled()) void resolveMetaTempo(lastArtist, name);
-        recorder?.trackChanged(lastArtist, name);
       };
-      // FANGSTERNA (snutt/drop/sektion + handelselogg) bor i inspelaren (recorder/recorder.ts), se startRecorder().
       // Katalogtempo for den nya laten: cache forst (0 ms), annars Deezer (~0,8 s). Svaret
       // skickas bara om laten fortfarande ar densamma; motorn kontrollerar ocksa sjalv.
       const resolveMetaTempo = async (artist: string | null, title: string) => {

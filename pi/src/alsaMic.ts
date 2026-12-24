@@ -20,7 +20,6 @@ import { frysPeriod, frysNollstall } from './frysVakt.js';
 import { bandTopp, bandNollstall, bandRaknareNollstall } from './micBand.js';
 import { analysPeriod, analysNollstall, hoppAntal, varmUppAnalysatorn } from './micAnalys.js';
 import { SAMPLE_RATE, RING_SIZE, RING_MASK, ANALYSER_HOP, BAND_EVERY_HOPS } from './micTakt.js';
-import type { Recorder } from './recorder/recorder.js';
 import { noteOverrun, noteNativeCall, SLOW_NATIVE_MS } from './runtimeHealth.js';
 
 // ── ALSA-MODULEN ────────────────────────────────────────────────────────────────────────────────────
@@ -160,15 +159,6 @@ export function getAudioCbStats() {
 let periodByte = new Uint8Array(4096), periodSampel = new Int32Array(periodByte.buffer);
 let overrunLoggVid = 0;
 
-// ── INSPELAREN (recorder/recorder.ts) ───────────────────────────────────────────────────────────────
-// Förbuffert, råfångst och fångstlogik bor i en egen modul BREDVID analysatorn (samma fil i pi-dmx).
-// Härifrån lämnas bara råsamplen (vänster kanal, före gain och hi-shelv) per ljudperiod.
-let inspelare: Recorder | null = null;
-let inspelarBlock = new Float32Array(1024);
-/** Koppla inspelaren till micen (null kopplar ur). */
-export function attachRecorder(r: Recorder | null): void { inspelare = r; }
-/** Den kopplade inspelaren (råfångstens vägar i servern anropar den direkt). */
-export function getRecorder(): Recorder | null { return inspelare; }
 
 // ── DELARNA ─────────────────────────────────────────────────────────────────────────────────────────
 // FRYSVAKTEN ligger i frysVakt.ts; sampelloopens summa lämnas dit per ljudperiod (frysPeriod).
@@ -278,10 +268,6 @@ function onAudioData(buf: Buffer): void {
   // SKRÄPKANALEN (12-13): höger I2S-kanal är oanvänd och exakt 0 när styrenheten är frisk.
   let skrapsumma = 0;
   const frameCount = buf.byteLength >> 3;   // S32 stereo: åtta byte per ram
-  // INSPELAREN (egen modul): råsamplen samlas i ett block och lämnas efter loopen - ingen kostnad utan inspelare.
-  const rec = inspelare;
-  if (rec && inspelarBlock.length < frameCount) inspelarBlock = new Float32Array(frameCount);
-  const recBuf = inspelarBlock;
 
   // SKRÄPJAKTEN 2026-10-17: en ny Int32Array/Int16Array-vy per ljudperiod (~190/s) var micvägens skräp (39 kB/s). Bytena kopieras i
   // stället till en återanvänd buffert med fasta vyer (2 kB memcpy per period); samma tal läses.
@@ -293,7 +279,6 @@ function onAudioData(buf: Buffer): void {
     const vanster = samples[i << 1] * inv;
     const rj = samples[(i << 1) + 1] * inv; skrapsumma += rj * rj;
     kvadratsumma += vanster * vanster;
-    if (rec) recBuf[i] = vanster;
 
     const vansterAbs = vanster < 0 ? -vanster : vanster;
     if (vansterAbs > periodTopp) periodTopp = vansterAbs;
@@ -304,7 +289,6 @@ function onAudioData(buf: Buffer): void {
   }
 
   hylla[0] = hs;
-  if (rec && frameCount > 0) rec.push(recBuf, frameCount);
   ringPos = pos;
   bandTopp(periodTopp);   // nivåradens peak (micBand.ts)
 

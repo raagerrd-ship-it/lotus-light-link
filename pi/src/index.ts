@@ -30,7 +30,7 @@ process.once('uncaughtException', _bootUncaught);
 process.once('unhandledRejection', _bootRejection);
 
 import { getItem, setItem } from './storage.js';
-import { SONOS_BUDDY_API_URL, alsaMic, sonos, engineInstance, _inflight, _sonosPlayingHandler, _lastSonosPlaying, startRecorder, ensureEngineInstance, startMicSubsystem, startSonosSubsystem, laddaConfigServer, laddaMic, settSonosPlayingHandler } from './delsystem.js';
+import { SONOS_BUDDY_API_URL, alsaMic, sonos, engineInstance, _inflight, _sonosPlayingHandler, _lastSonosPlaying, ensureEngineInstance, startMicSubsystem, startSonosSubsystem, laddaConfigServer, laddaMic, settSonosPlayingHandler } from './delsystem.js';
 
 // ── ISO-TIDSSTAMPEL PA VARJE LOGGRAD ────────────────────────────────────────
 // systemd skriver stdout/stderr rakt till engine.log (StandardOutput=append:),
@@ -461,12 +461,11 @@ async function main() {
     await ensureEngineInstance();
     console.log('[Boot] ✓ engineInstance skapad eagerly (mic startas vid PLAYING)');
     // MIC-MODULEN VID UPPSTART (agaren 10-02): importen av alsaMic (native ALSA-bindning + analysatorn) tog ~1 s och gav
-    // stallar 300-1100 ms forsta sessionen efter omstart. Nu laddas modulen och inspelaren vid boot; micen OPPNAS fortfarande
+    // stallar 300-1100 ms forsta sessionen efter omstart. Nu laddas modulen vid boot; micen OPPNAS fortfarande
     // forst vid PLAYING (idle-regeln), sa inget ljud fangas i onodan.
     const tPre = performance.now();
     const alsaMic = await laddaMic();
-    await startRecorder();
-    console.log(`[Boot] ✓ mic-modul + inspelare forladdade (${(performance.now() - tPre).toFixed(0)} ms)`);
+    console.log(`[Boot] ✓ mic-modul forladdad (${(performance.now() - tPre).toFixed(0)} ms)`);
     // UPPVARMNING (2026-10-04, portad fran pi-dmx): analysatorns kod varms pa en skrapinstans i bakgrunden direkt efter boot
     // (05:00), sa forsta sessionen inte far JIT-stallarna (0,3-0,85 s). Se alsaMic.warmUpAnalyserInBackground.
     const wp = '/opt/lotus-light/warmup/warmup.wav';

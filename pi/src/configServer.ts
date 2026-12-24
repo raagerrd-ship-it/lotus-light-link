@@ -14,7 +14,6 @@ import { uppdateringVagar } from './vagarUppdatering.js';
 
 // Det index.ts kopplar in efter start (tillståndet ligger i serverTillstand.ts och vagarMatning.ts).
 export { attachSubsystemStarters, setTempoCache, attachConfigRuntime, type SubsystemStarters } from './serverTillstand.js';
-export { setCaptureToggle, takeManualCapture } from './vagarMatning.js';
 
 /** Startar servern. Vägarna ligger efter ansvar i vagar*.ts. */
 export function startConfigServer(port = 3050): void {

@@ -17,7 +17,6 @@ import { isControllerDrainAttached, getQueuedPackets } from './ble-driver/contro
 import { getLifecycleState, isManualOverrideOff, getPendingShutdownInMs } from './engineLifecycle.js';
 import { getSonosState, getPollerConfig, getSonosGatewayError, getSonosDataAgeMs } from './sonosPoller.js';
 import { attachedMic, _starters, SERVICE_VERSION, GIT_COMMIT, GIT_COMMIT_SHORT, GIT_BRANCH, START_TIME, refreshVersionInfo, getEngine, getMic, requireEngine } from './serverTillstand.js';
-import { _captureGet } from './vagarMatning.js';
 
 export function statusVagar(app: Express): void {
   /** Sektionsminnet (workern) — EN sanning for bade /api/live och /api/status (2026-09-22: /api/status saknade det helt,
@@ -120,7 +119,6 @@ export function statusVagar(app: Express): void {
       // Sektionsminnet (workern): sektion, forvarning (ms till vantad refrang, -1 ingen), niva mot senaste refrangen (dB)
       section: sectionBlock(),
       sync: (engine as any)?.getSyncDiag?.() ?? null,   // tick-synk mot BLE-rastret (raster.ts), mätare även när synken är av
-      captureEnabled: _captureGet ? _captureGet() : false,
     });
   });
 
