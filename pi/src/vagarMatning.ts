@@ -61,7 +61,7 @@ export function matningVagar(app: Express): void {
     res.sendFile(`${DATA_DIR}/${f}`);
   });
   // FELSOKNINGSLOGG (2026-10-04): periodiska rader ([gc] 10 s, [raster] period, alla dlog) bara nar brytaren ar pa.
-  // PUT {enabled:true|false}; motorn startar med LOTUS_DEBUG, galler till omstart. 88 % av engine.log var annars dessa rader.
+  // PUT {enabled:true|false}; motorn startar alltid tyst, galler till omstart. 88 % av engine.log var annars dessa rader.
   // record finns kvar i svaret som false (samma form som i ladan); lotus har ingen inspelare sedan 12-24.
   const _debugState = async () => { const d = await import('./debugLog.js'); return { enabled: d.isDebugEnabled(), record: false }; };
   app.get('/api/debug/verbose', async (_req, res) => res.json(await _debugState()));

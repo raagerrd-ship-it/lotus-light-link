@@ -32,7 +32,7 @@ Filer i mappen:
 | `adapter-hci-check.ts` | `isHci0Up()` — passiv koll att hci0 är UP RUNNING (up-only-policy) |
 | `noble-singleton.ts` | Lazy `@stoprocent/noble`-singleton (`getNobleAsync`) |
 | `device-config.ts` | Mål-lampa (`setDeviceConfig`, `matchesHardcoded`) |
-| `log.ts` | Lokal logger (env-gated `LOTUS_DEBUG`, override via `setLogger`) |
+| `log.ts` | Lokal logger (tyst tills `setLogger` kopplar in en) |
 | `types.ts` | TypeScript-typer |
 
 ---
@@ -136,7 +136,7 @@ await bootBle();
 
 // ── 2. Ställ in drivern ──
 setDeviceConfig({ name: 'ELK-BLEDOM01', mac: 'BE:67:00:15:09:41' }); // ← DIN lampa
-// setLogger(console.log);   // valfritt; annars tyst om inte LOTUS_DEBUG=1
+// setLogger(console.log);   // valfritt; annars tyst
 // setSlotLeaseMs(25);        // write-cadence
 // setDimmingGamma(1.6);      // perceptuell dimring (standard 1,6)
 setRestartHook(({ count, error }) => {
@@ -274,5 +274,4 @@ ren färgstyrning behövs bara `ble-driver/`.
 | Hög latens trots gate | `forceConnInterval` kräver `setcap` på `hcitool` |
 | Processen dör med exit 0 | Förväntat efter 4 connect-fel — låt supervisor starta om |
 
-Aktivera utförlig logg: `LOTUS_DEBUG=1 node dist/index.js` (eller skicka egen
-`logger` i config).
+Aktivera utförlig logg: `setLogger(console.log)`; i lotus: PUT /api/debug/verbose {"enabled":true}.

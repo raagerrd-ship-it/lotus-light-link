@@ -40,7 +40,7 @@ setInterval(() => {
 ## Konfiguration
 
 - `setDeviceConfig({ name, mac })` — mål-lampan (default = projektets BLEDOM).
-- `setLogger(fn)` — valfri loggfunktion (default: env-gated `LOTUS_DEBUG`).
+- `setLogger(fn)` — valfri loggfunktion (default: tyst).
 - `setSlotLeaseMs(ms)` / `setDimmingGamma(v)` — runtime-tuning.
 - `setRestartHook(({count,error}) => …)` — körs precis innan `process.exit(0)`
   vid N connect-fel i rad (noble HCI-stuck → enda recovery är process-restart).

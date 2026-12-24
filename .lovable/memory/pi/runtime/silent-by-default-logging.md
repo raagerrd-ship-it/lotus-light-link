@@ -1,16 +1,13 @@
 ---
-name: Tyst engine per default — console.log endast bakom LOTUS_DEBUG=1
-description: All loggning i hot/lifecycle paths går via dlog() från pi/src/debugLog.ts. Default tyst (warn/error når journald). Aktivera verbose: Environment=LOTUS_DEBUG=1 i systemd-uniten + restart. UI:t exponerar live-state via /api/status.live (Input/Output/Kö/Färg/Låt) — inte via loggen.
+name: Tyst engine per default — console.log endast bakom brytaren /api/debug/verbose
+description: All loggning i hot/lifecycle paths går via dlog() från pi/src/debugLog.ts. Default tyst (warn/error når journald). Aktivera verbose: PUT /api/debug/verbose {"enabled":true}, ingen omstart (flaggan LOTUS_DEBUG borta 2026-12-24). UI:t exponerar live-state via /api/status.live (Input/Output/Kö/Färg/Låt) — inte via loggen.
 type: constraint
 ---
 **Inga `console.log` i pi/src/ utanför `pi/src/debugLog.ts`.** Använd `dlog(...)` istället. `console.warn` och `console.error` är OK (riktiga fel måste alltid synas i journald) men ska användas sparsamt och med rate-limit på rep-skadliga loopar.
 
 **Aktivera verbose loggning vid felsökning:**
 ```bash
-sudo systemctl edit lotus-light-engine
-# [Service]
-# Environment=LOTUS_DEBUG=1
-sudo systemctl restart lotus-light-engine
+curl -X PUT -H 'Content-Type: application/json' -d '{"enabled":true}' http://127.0.0.1:3051/api/debug/verbose   # stäng av efteråt
 ```
 
 **UI-strip (`src/components/LiveStrip.tsx`)** pollar `/api/status` @ 4 Hz och visar realtidsmetrics som ersätter behovet av tail-logging:
