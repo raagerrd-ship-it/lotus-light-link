@@ -26,3 +26,6 @@ pi/.arena/
 
 __pycache__/
 pi/tools/arena/cal-mjuk*.json
+
+# kopia av Pi:ns inställningar, läses av tools/skrap/run.sh
+tools/pidata-orig/
