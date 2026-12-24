@@ -1,0 +1,37 @@
+#!/bin/sh
+# Kors som ROOT av lotus-ble-drop.service (triggad av lotus-ble-drop.path).
+# Motorn kan varken kora sudo (CapabilityBoundingSet saknar CAP_SETUID/SETGID)
+# eller arva CAP_NET_RAW (CapAmb=0). Darfor path-aktivering.
+#
+#   <MAC>          halvoppen ACL: HCI har kvar lanken medan GATT ar dod
+#   reset-adapter  radion ser NOLL annonser -> misstankt wedgad adapter
+#
+# RATTELSE 2026-08-30: skriptet avgjorde tidigare sjalvt om adaptern var wedgad
+# genom att kora 'hcitool lescan' och rakna enheter. Det ar OANVANDBART: lescan
+# ger 'Set scan parameters failed: Input/output error' och darmed noll traffar sa
+# fort bluetoothd haller adaptern, oavsett radions halsa. UPPMATT: lescan sa 0
+# medan noble samtidigt sag 4 discover-events. Beslutet ligger nu dar den enda
+# palitliga raknaren finns: i motorn.
+set -eu
+
+REQ=/var/lib/pi-control-center/apps/lotus-light/ble-drop.req
+[ -f "$REQ" ] || exit 0
+BODY=$(head -c 32 "$REQ" 2>/dev/null | tr -d '\r\n' | tr 'a-z' 'A-Z' || true)
+rm -f "$REQ"          # ta bort FORST, sa en trasig begaran inte kan loopa
+
+if [ "$BODY" = "RESET-ADAPTER" ]; then
+    echo "lotus-ble-drop: nollstaller hci0 (motorn sag noll annonser)"
+    hciconfig hci0 down 2>/dev/null || true
+    sleep 2
+    hciconfig hci0 up 2>/dev/null || true
+    sleep 3
+    hciconfig hci0 2>/dev/null | grep -q 'UP RUNNING' \
+        && echo "lotus-ble-drop: hci0 uppe igen" \
+        || echo "lotus-ble-drop: hci0 kom INTE upp" >&2
+    # Noble-instansen overlever inte en adapter-nollstallning.
+    exec systemctl restart lotus-light-engine
+fi
+
+echo "$BODY" | grep -qE '^([0-9A-F]{2}:){5}[0-9A-F]{2}$' || {
+    echo "lotus-ble-drop: ogiltig begaran" >&2; exit 0; }
+exec /usr/local/sbin/lotus-ble-drop "$BODY"

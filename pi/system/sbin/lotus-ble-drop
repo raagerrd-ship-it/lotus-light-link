@@ -1,0 +1,28 @@
+#!/bin/sh
+# Riv en halvoppen LE-ACL mot EN adress.
+#
+# Nar lanken blir halvoppen har HCI kvar ACL:en medan GATT ar dod: noble vagrar
+# da ansluta om ("Peripheral already connected") ELLER hanger tills in-flight-
+# vakthunden fyrar. Ingenting river lanken av sig sjalvt, sa lampan blir mork
+# tills tjansten startas om. Se mem://lotus-ble-halvoppen-lank.
+#
+# Tar EN adress som argument och ror bara lankar mot just den. En NOPASSWD-regel
+# for "hcitool" rakt av hade latit vem som helst koppla ner vad som helst.
+set -eu
+
+[ $# -eq 1 ] || { echo "anvandning: lotus-ble-drop <MAC>" >&2; exit 2; }
+MAC=$(printf '%s' "$1" | tr 'a-z' 'A-Z')
+
+# Validera formen INNAN den nar hcitool - argumentet kommer fran en tjanst.
+echo "$MAC" | grep -qE '^([0-9A-F]{2}:){5}[0-9A-F]{2}$' || {
+    echo "lotus-ble-drop: ogiltig MAC: $1" >&2; exit 2; }
+
+N=0
+for H in $(hcitool con 2>/dev/null | grep -F "$MAC" | sed -n 's/.*handle \([0-9][0-9]*\).*/\1/p'); do
+    hcitool ledc "$H" 2>/dev/null || true
+    echo "lotus-ble-drop: rev handle $H ($MAC)"
+    N=$((N+1))
+done
+
+[ "$N" -gt 0 ] || echo "lotus-ble-drop: ingen lank mot $MAC"
+exit 0
