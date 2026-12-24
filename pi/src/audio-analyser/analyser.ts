@@ -246,7 +246,7 @@ export class Analyser {
     }
     if (n > 0) {
       Atomics.store(ctrl, C_BIG_READ, seqLow(this.postSeq));
-      stateWrite(ctrl, this.bigState!, this.fillStor, C_FORM_SEQ);
+      stateWrite(ctrl, this.bigState!, this.halvskriven ? this.fillForm : this.fillStor, C_FORM_SEQ); this.halvskriven = false;
       if (this.syncWorker) Atomics.notify(ctrl, C_FORM_SEQ);
     }
     return n;
@@ -255,6 +255,9 @@ export class Analyser {
   private readonly fillStor = (s: Float64Array): void => {
     s[BS_SEQ] = this.postSeq; s[BSs.bodyDb] = this.f.spectrum.bodyDb; this.drop?.pack(s); this.riser?.pack(s); this.character?.pack(s); s[BS_SPEC_N] = this.bands.specN; s[BS_SKIPPED] = this.postSkipped;
   };
+  /** OMSTART (12-24): förra workern dog mitt i formdelen. Första skrivningen fyller då båda bitarna, för de delar seqlock; till dess är ordet udda. */
+  private halvskriven = false;
+  private readonly fillForm = (s: Float64Array): void => { this.fillSektion(this.splitState!); this.fillStor(s); };
   private slowLagMs = 0;
   private readonly fillSektion = (s: Float64Array): void => {
     s[S_REC_SEQ] = this.recSeq;
@@ -275,7 +278,7 @@ export class Analyser {
     this.slowStep(o); this.slowLastCnt = r[o + P_FLAGCNT];
     const lagMs = Date.now() - r[o + P_NOW]; if (lagMs > this.slowLagMaxMs) this.slowLagMaxMs = lagMs;
     Atomics.store(ctrl, C_READ, seqLow(this.recSeq));
-    this.slowLagMs = lagMs; stateWrite(ctrl, this.splitState!, this.fillSektion);
+    this.slowLagMs = lagMs; if (!this.halvskriven) stateWrite(ctrl, this.splitState!, this.fillSektion);
     if (this.syncWorker) Atomics.notify(ctrl, C_FORM_SEQ);
   }
 
@@ -443,7 +446,7 @@ export class Analyser {
       this.syncWorker = splitIn?.sync === true;
       if (h.role === 'slow') {
         this.slowGap = true;
-        const sq = Atomics.load(v.ctrl, C_FORM_SEQ); if (sq & 1) Atomics.store(v.ctrl, C_FORM_SEQ, sq + 1);
+        this.halvskriven = (Atomics.load(v.ctrl, C_FORM_SEQ) & 1) === 1;
       }
       if (!splitBuf.post || !splitBuf.postPcm || !splitBuf.svar || !splitBuf.spec) throw new Error('Analyser: delat läge kräver postringen och svarsblocket (createSplitBuffers)');
       {

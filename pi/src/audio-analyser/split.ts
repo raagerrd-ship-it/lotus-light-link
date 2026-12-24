@@ -59,12 +59,13 @@ export function createSplitBuffers(): SplitBuffers {
   };
 }
 
-/** Skriv en del av svaret under seqlock. */
+/** Skriv en del av svaret under seqlock. Udda ord från start = förra workern dog mitt i en skrivning (12-24): ordet förblir udda tills fyllningen
+ *  är klar, så huvudtråden behåller sin senaste hela kopia och ser aldrig det halvskrivna blocket. */
 export function stateWrite(ctrl: Int32Array, state: Float64Array, fill: (s: Float64Array) => void, word = C_FORM_SEQ): void {
-  const s = Atomics.load(ctrl, word);
-  Atomics.store(ctrl, word, s + 1);
+  const u = Atomics.load(ctrl, word) | 1;
+  Atomics.store(ctrl, word, u);
   fill(state);
-  Atomics.store(ctrl, word, s + 2);
+  Atomics.store(ctrl, word, u + 1);
 }
 
 /** Läs en del av svaret konsistent till `out`. */
@@ -216,7 +217,6 @@ export class HopLaneSlow {
     setClock: (bpm, conf) => { this.an?.setClock(bpm, conf); } };   // klockan skriver tempot direkt i workerns analysator
   constructor(b: SplitBuffers, private readonly feed: HopFeed, private readonly notify = false) {
     this.ctrl = new Int32Array(b.ctrl); this.ring = new Float64Array(b.post); this.state = svarDelar(b).klocka;
-    const sq = Atomics.load(this.ctrl, C_FEED_SEQ); if (sq & 1) Atomics.store(this.ctrl, C_FEED_SEQ, sq + 1);
     const st = this.state; this.seq = st[FS_HOP_SEQ]; this.processed = st[FS_PROCESSED];
   }
   /** Workerns analysator läser klockan direkt. En ny analysator (inline-omstart) får klockans senaste tempo, som ramen bär (bpm 0,5 från start = 0). */
