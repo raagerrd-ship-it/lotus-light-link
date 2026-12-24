@@ -107,7 +107,7 @@ export function syncWait(ctrl: Int32Array, word: number, ready: () => boolean): 
 }
 
 export const POST_N = 4096, POST_PCM = 128;   // POSTEN (kedjan steg 11N): EN väg in, en post per hopp (4096 poster = 10,9 s), högst 128 sampel ljud per post
-export const P_SEQ = 0, P_N = 1, P_ENVF = 2, P_NOW = 3,   // postens kärna: nummer, antal sampel, 100 Hz-steget slog, Date.now när posten skrevs
+export const P_SEQ = 0, P_N = 1, P_ENVF = 2, P_NOW = 3,   // postens kärna: nummer, antal sampel, 100 Hz-steget slog, Date.now när posten skrevs (bara eftersläpningen; musikens tid är hop.nowWall)
   P_REC = 4, P_PERF = 5, P_FLAGS = 6, P_HINT_MS = 7, P_VCLOCK = 8, P_FLAGCNT = 9,   // 100 Hz-delen (förr recordet): recordets nummer (0 = inget), tiden, kommandona, flaggräknarna
   P_TS = 10, P_ANCHOR = 11, P_KICKAT = 12, P_ON_KICK = 13, P_ON_HIMID = 14, P_ON_TREBLE = 15,   // klockans del (förr taktringen, HopLaneFast.write)
   P_SA_SUB = 16, P_SA_KICK = 17, P_SA_BASS = 18, P_SA_LOWMID = 19, P_SA_MID = 20, P_SA_HIMID = 21, P_SA_TREBLE = 22,
@@ -170,9 +170,8 @@ export class HopLaneFast {
     r[o + P_SA_LOWMID] = sa[3]; r[o + P_SA_MID] = sa[4]; r[o + P_SA_HIMID] = sa[5];
     r[o + P_BOUND] = an.trackBoundaries ?? 0; r[o + P_QUIET] = an.quietMs ?? 0; r[o + P_SURE] = an.boundSure ? 1 : 0;
   }
-  /** Ett hop: klockans svar för hoppets post. */
-  feed(f: HopFrame, cfg: HopCfg, an: HopTarget): void {
-    const now = Date.now();
+  /** Ett hop: klockans svar för hoppets post. now = hoppets väggtid (hop.nowWall). */
+  feed(f: HopFrame, cfg: HopCfg, an: HopTarget, now: number): void {
     if (!this.peer && this.sync) syncWait(this.ctrl, C_FEED_SEQ, this.klockKlar);
     this.apply(cfg, an);
     const b = cfg.beat; f.bpm = b ? b.bpm : 0; f.bpmConfidence = b ? (b.confidence ?? 0) : 0; this.clockBpm = f.bpm; this.clockConf = f.bpmConfidence;
@@ -237,7 +236,7 @@ export class HopLaneSlow {
       fr.onset.kick = r[o + P_ON_KICK]; fr.onset.highMid = r[o + P_ON_HIMID]; fr.onset.treble = r[o + P_ON_TREBLE];
       fr.specAbs.sub = r[o + P_SA_SUB]; fr.specAbs.kick = r[o + P_SA_KICK]; fr.specAbs.bass = r[o + P_SA_BASS]; fr.specAbs.treble = r[o + P_SA_TREBLE];
       fr.specAbs.lowMid = r[o + P_SA_LOWMID]; fr.specAbs.mid = r[o + P_SA_MID]; fr.specAbs.highMid = r[o + P_SA_HIMID];
-      this.feed.update(fr, this.cfg, this.target, r[o + P_NOW]);
+      this.feed.update(fr, this.cfg, this.target, r[o + B.hop.nowWall]);   // MUSIKENS TID (12-24): analysatorns väggklocka, samma som kickAtMs
       const t1 = performance.now(), us = (t1 - t0) * 1000;
       this.busyEmaUs = this.busyEmaUs === 0 ? us : this.busyEmaUs + 0.02 * (us - this.busyEmaUs);
       if (us > this.busyMaxUs) this.busyMaxUs = us;

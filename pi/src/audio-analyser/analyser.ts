@@ -309,7 +309,7 @@ export class Analyser {
    *  Klockdelen (tempot, rutnätet och tilliten, i ramen och i huvudtrådens klocka), sedan formdelen: sektionsbiten och storbiten. */
   private svar(): void {
     if (this.syncWorker) syncWait(this.splitCtrl!, C_FORM_SEQ, this.storKlar);
-    if (this.hopLane) { this.hopLane.feed(this.outFrame, this.clockOut, this); this.setClock(this.hopLane.clockBpm, this.hopLane.clockConf); }
+    if (this.hopLane) { this.hopLane.feed(this.outFrame, this.clockOut, this, this.f.hop.nowWall); this.setClock(this.hopLane.clockBpm, this.hopLane.clockConf); }
     this.pullSlowState();
     this.pullBig();
   }
@@ -520,7 +520,7 @@ export class Analyser {
     this.dKick = Math.exp(-dtHop / 0.15);
     this.character?.rates(dtHop);
     // LÅTGRÄNSEN UR LJUDET (ritningen steg 12): gränsdetektorn på vägguret som förr i kopplingen, matad från stora FFT:n - ingen extra transform.
-    this.bounds = PROFILE.latgransUrLjudet && h.role !== 'slow' ? new BoundaryDetector(() => Date.now()) : null;
+    this.bounds = PROFILE.latgransUrLjudet && h.role !== 'slow' ? new BoundaryDetector(() => this.wallNow()) : null;
     if (this.bounds) { const b = this.bounds; this.f.spectrum.sink = (mag, binHz) => b.pushSpectrum(mag, binHz); }
     this.outFrame = {
       silent: true, level: 0, levelVU: 0, energy: 0, centroid: 0, flux: 0,
@@ -631,8 +631,8 @@ export class Analyser {
     f.expectHighInMs = sc.section === 'high' ? 0 : sc.expectHighMs > 0 ? Math.max(0, sc.expectHighMs - nowS) : -1;
     f.prevSection = sc.prevSection; f.sectionLevelVsHighDb = sc.levelVsHighDb;
     f.sectionBars = ck.bpm > 0 && sc.sectionStartMs > 0 ? (nowS - sc.sectionStartMs) / (240000 / ck.bpm) : 0;
-    if (this.clock) this.clock.update(f, this.clockOut, this, Date.now());   // EN KLOCKA: odelat räknar klockan här; delat läser klockdelen i svaret (V1, kedjan steg 13)
-    if (this.clock || this.hopLane) publishPhase(f, this.clockOut.beat, this.clock ? this.clock.barKnown() : this.hopLane!.barKnown, this.extGrid, Date.now(), Analyser.GRID_PHASE_OFFSET_MS);
+    if (this.clock) this.clock.update(f, this.clockOut, this, h.nowWall);   // EN KLOCKA: odelat räknar klockan här; delat läser klockdelen i svaret (V1, kedjan steg 13)
+    if (this.clock || this.hopLane) publishPhase(f, this.clockOut.beat, this.clock ? this.clock.barKnown() : this.hopLane!.barKnown, this.extGrid, h.nowWall, Analyser.GRID_PHASE_OFFSET_MS);
     return f;
   }
   clock: BeatFeed | null = null;   // ANALYSATORNS KLOCKA utan taktväg
