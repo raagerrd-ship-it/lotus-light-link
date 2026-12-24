@@ -160,7 +160,7 @@ def sections_step():
 # upprepningsfacitet (repeat_facit.py -> repeats/<id>.json, backfyllt forst for nya langfangster). Bada faciten ar svaga var for
 # sig (10/26 overens om refrang 2) - rapportera alltid bada. Baslinje 09-22 test: tier 0/13 <=4 s, vers 2 0,26; akustiskt 11/30,
 # median 5,1 s, vers 2 0,46; sektionsfacit 0,27/0,54/0,65/0,52; forutsagelse 4/45 @ 2,0/min. LOTUS_NIGHTLY_SECTIONS=0 stanger av.
-SECTION_ENV = {k: v for k, v in (('LOTUS_SECTION_REPEAT', os.environ.get('LOTUS_NIGHTLY_SECTION_REPEAT')), ('LOTUS_SECTION_W_HIGH', os.environ.get('LOTUS_NIGHTLY_SECTION_W_HIGH'))) if v}   # 11-11: = Pi:n (DMX-profilen, inga sektions-env sedan 11-10; forr REPEAT 117/W_HIGH/EARLY_S/ON_HINT)
+SECTION_ENV = {k: v for k, v in (('LOTUS_SECTION_W_HIGH', os.environ.get('LOTUS_NIGHTLY_SECTION_W_HIGH')),) if v}   # 11-11: = Pi:n (DMX-profilen, inga sektions-env sedan 11-10; forr REPEAT 117/W_HIGH/EARLY_S/ON_HINT; SECTION_REPEAT borttagen ur analysatorn 12-19)
 REPEATS = os.path.join(HERE, 'repeats')
 def repeats_step():
     py = os.path.join(HERE, '.venv', 'Scripts', 'python.exe'); py = py if os.path.exists(py) else sys.executable
