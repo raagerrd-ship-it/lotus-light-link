@@ -55,6 +55,7 @@ const AG_DB_PER_VOL = 0.6;        // olärd volym utanför de lärda: närmaste 
 const AG_CLIP_FRAMES = 3;         // 3 bandramar (~24 ms) — ett ensamt knäpp sänker inte
 const AG_VANTA_FRAMES = 2;        // bandramar efter en sänkning utan mätning: analysatorns fönster (512 sampel, 10,7 ms) bär ännu sampel med den gamla gainen
 const AG_UP_DB_PER_MIN = 0.1;     // 1 dB per 10 min musik utan att nå taket
+const AG_ATER_DB_PER_S = 1;      // under golvet (prat, smäll): tillbaka så här fort när nivån inte längre når taket
 const AG_SILENCE_RMS = 0.003;     // under detta (−50 dBFS före gain) är det inte musik → ingen uppkrypning
 const AG_SETTLE_MS = 3000;        // efter volymbyte (Sonos-rampen) och efter micens första ljud (micens insvängning): ingen inlärning
 
@@ -67,6 +68,16 @@ let agClipRun = 0;
 let agVanta = 0;
 let agClipMax = 0;
 let agUpAt = 0;
+/** GOLVET UR HÖGRE VOLYMER (12-25, ägaren: "om jag spelar lågt och vi pratar massa i källaren [får den inte] aldrig kunna justera om").
+ *  Musiken blir aldrig starkare i micen av en lägre Sonos-volym, så en lägre volym behöver aldrig lägre gain än en högre inlärd.
+ *  Det som kräver lägre gain än så är inte musiken (prat, en smäll): gainen faller direkt som vanligt, så inget klipper, men
+ *  tabellen behåller golvet och gainen går tillbaka AG_ATER_DB_PER_S när det är över. Utan högre inlärd volym: inget golv. */
+let agGolv = 0;
+function golvForVolume(v: number): number {
+  let g = 0;
+  for (const [vol, gain] of agTable) if (vol > v && gain > g) g = gain;
+  return g;
+}
 let agSaveTimer: ReturnType<typeof setTimeout> | null = null;
 // SÄNKNINGENS RAD I JOURNALEN (12-25: gainen stod på 0,25 vid volym 8 och loggen var tyst, så orsaken gick inte att se). En rad
 // per sänkning, även med felsökningsloggen av; flera sänkningar inom en sekund blir en rad. Inget görs här när gainen inte sänks.
@@ -108,7 +119,7 @@ function scheduleAgSave(): void {
 /** Gain för en volym: egen post → log-interpolerade grannar → närmaste granne flyttad AG_DB_PER_VOL per volymsteg → AG_DEFAULT. */
 function gainForVolume(v: number): number {
   const own = agTable.get(v);
-  if (own != null) return own;
+  if (own != null) return Math.max(own, golvForVolume(v));
   const ks = [...agTable.keys()].sort((a, b) => a - b);
   const lo = ks.filter(k => k < v).pop();
   const hi = ks.find(k => k > v);
@@ -124,7 +135,7 @@ function gainForVolume(v: number): number {
 function setAutoGain(g: number): void {
   if (!Number.isFinite(g) || lastSonosVol == null) return;
   micGainAuto = Math.max(AUTO_GAIN_MIN, Math.min(AUTO_GAIN_MAX, g));
-  agTable.set(lastSonosVol, micGainAuto);
+  agTable.set(lastSonosVol, Math.max(micGainAuto, agGolv));
   scheduleAgSave();
 }
 
@@ -156,7 +167,8 @@ export function autoGainFrame(rms: number, micSjuk: boolean): void {
   const dt = now - agUpAt;
   if (dt >= 1000) {
     agUpAt = now;
-    setAutoGain(micGainAuto * Math.pow(10, (AG_UP_DB_PER_MIN * dt / 60000) / 20));
+    if (micGainAuto < agGolv) setAutoGain(Math.min(agGolv, micGainAuto * Math.pow(10, (AG_ATER_DB_PER_S * dt / 1000) / 20)));
+    else setAutoGain(micGainAuto * Math.pow(10, (AG_UP_DB_PER_MIN * dt / 60000) / 20));
   }
 }
 
@@ -170,8 +182,11 @@ export function autoGainMicStart(): void { agVolChangedAt = agMicAt = performanc
 export function setAutoGainFromVolume(sonosVolume: number): void {
   // Volym 0 = mutad / falsk 0:a från pollning → behåll gainen (tystnadsgolvet tar ljuset till idle ändå).
   if (!(sonosVolume > 0)) return;
-  if (sonosVolume !== lastSonosVol) agVolChangedAt = agVolAt = performance.now();
+  // Gainen hämtas ur tabellen bara vid volymbyte: mellan bytena kan den ligga under tabellens värde (prat, se golvet).
+  if (sonosVolume === lastSonosVol) return;
+  agVolChangedAt = agVolAt = performance.now();
   lastSonosVol = sonosVolume;
+  agGolv = golvForVolume(sonosVolume);
   micGainAuto = gainForVolume(sonosVolume);
 }
 
