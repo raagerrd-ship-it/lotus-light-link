@@ -68,6 +68,24 @@ let agVanta = 0;
 let agClipMax = 0;
 let agUpAt = 0;
 let agSaveTimer: ReturnType<typeof setTimeout> | null = null;
+// SÄNKNINGENS RAD I JOURNALEN (12-25: gainen stod på 0,25 vid volym 8 och loggen var tyst, så orsaken gick inte att se). En rad
+// per sänkning, även med felsökningsloggen av; flera sänkningar inom en sekund blir en rad. Inget görs här när gainen inte sänks.
+let agMicAt = -1e9, agVolAt = -1e9;   // micens första ljud och senaste volymbyte (performance.now)
+let agLogTimer: ReturnType<typeof setTimeout> | null = null;
+let agLogFran = 0, agLogNiva = 0, agLogSteg = 0, agLogMicS = 0, agLogVolS = 0, agLogVol = 0;
+function loggaSankning(fran: number, niva: number, now: number): void {
+  agLogSteg++;
+  if (niva > agLogNiva) agLogNiva = niva;
+  if (agLogTimer) return;
+  agLogFran = fran; agLogVol = lastSonosVol ?? 0; agLogMicS = (now - agMicAt) / 1000; agLogVolS = (now - agVolAt) / 1000;
+  agLogTimer = setTimeout(() => {
+    agLogTimer = null;
+    const s = (x: number): string => x > 1e5 ? '-' : x.toFixed(1);
+    console.log(`[gain] sänkt vol=${agLogVol}: ${agLogFran.toFixed(3)} → ${micGainAuto.toFixed(3)}, nivå ${agLogNiva.toFixed(3)} före gain, ${agLogSteg} steg, mic öppen ${s(agLogMicS)} s, volymbyte för ${s(agLogVolS)} s sedan`);
+    agLogNiva = 0; agLogSteg = 0;
+  }, 1000);
+  (agLogTimer as any)?.unref?.();
+}
 
 export function getEffectiveGain(): number { return micGainAuto; }
 
@@ -126,6 +144,7 @@ export function autoGainFrame(rms: number, micSjuk: boolean): void {
     if (agClipRun >= AG_CLIP_FRAMES) {
       const was = micGainAuto;
       setAutoGain(AG_NIVA / agClipMax);
+      loggaSankning(was, agClipMax, now);
       dlog(`[ALSA] Ingångens gain vol=${lastSonosVol}: taket → ${was.toFixed(2)}x → ${micGainAuto.toFixed(2)}x`);
       agClipRun = 0; agClipMax = 0; agVanta = AG_VANTA_FRAMES;
     }
@@ -146,12 +165,12 @@ export function autoGainFrame(rms: number, micSjuk: boolean): void {
  *  väntan satte den toppen gainen till 0,16 / 0,44 = 0,36 vid varje öppning (på Pi:n: 0,33 vid volym 9, 0,62 vid volym 14), och
  *  uppkrypningen på 1 dB per 10 min hann aldrig tillbaka: analysatorn fick 30 dB för svag signal och takten låste inte. Samma
  *  väntan som efter ett volymbyte. */
-export function autoGainMicStart(): void { agVolChangedAt = performance.now(); }
+export function autoGainMicStart(): void { agVolChangedAt = agMicAt = performance.now(); }
 
 export function setAutoGainFromVolume(sonosVolume: number): void {
   // Volym 0 = mutad / falsk 0:a från pollning → behåll gainen (tystnadsgolvet tar ljuset till idle ändå).
   if (!(sonosVolume > 0)) return;
-  if (sonosVolume !== lastSonosVol) agVolChangedAt = performance.now();
+  if (sonosVolume !== lastSonosVol) agVolChangedAt = agVolAt = performance.now();
   lastSonosVol = sonosVolume;
   micGainAuto = gainForVolume(sonosVolume);
 }
