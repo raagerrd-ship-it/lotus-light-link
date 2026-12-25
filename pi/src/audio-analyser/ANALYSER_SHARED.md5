@@ -13,5 +13,5 @@ c024dccfee1ce8fe5a11cf6f8cbffccb analyserCharacter.ts
 5449439f507022cd57416be679b1088b analyserFft.ts
 6492c66f9aeb2b0987df34c85a84d15b split.ts
 090621d319fe1956fe7709f0106c3acf slowWorker.ts
-ba3c86c95b610912b96f3bc0d14f77d2 analyserClock.ts
+6ea399b79ed3cbd153341e46c44c25fe analyserClock.ts
 6aec4ca1b28c8e413bef176573cd7539 boundaryDetector.ts

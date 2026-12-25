@@ -43,6 +43,7 @@ const HV_R = [4 / 3, 3 / 4, 3 / 2, 2 / 3, 5 / 4, 4 / 5], HV_K = 1.25, HV_N = 5, 
 const PW_RING = 4096, PW_WIN_MS = 10000, PW_MIN = 0.5, PW_Q = [4 / 3, 3 / 4, 3 / 2, 2 / 3];   // TAKTENS SJÄLVLIKHET
 const TG_K = 139, TG_STEP = Math.pow(2, 1 / TG_K), TG_PER_HOP = 1, TG_A = 0.21, TG_MIN_N = 300, TG_FINE = 0.0025, TG_HALF = ONSET_BINS >> 1;
 const TG_FINE_MAX = 0.0125;   // FINTEMPOTS BAND
+const STILL_MS = 5000, STILL_CLEAR = 0.6, STILL_TEMPO = 0.02;   // STILLA RUTNÄT (12-25)
 const FRESH_MS = 8000, FRESH_TEMPO = 0.04, JUMP_FRAC = 0.12, LM_TAU_MS = 10000, LM_K = 1.2;   // DET TRÖTTA LÅSET (a5)
 const PM_WIN_MS = 2000, PM_MIN = 0.55, PM_GAP = 0.2, PM_PRE = 0.7, PM_RAT = 0.75, PM_JUMP = 0.2, PM_PRE0 = 3500, PM_PRE1 = 1000, PM_HOLD_MS = ONSET_WIN_MS;   // SAMMA MÖNSTER, FLYTTAT (fas1 f4)
 
@@ -537,9 +538,19 @@ export class BeatFeed {
     if (bi !== this.barM && best - second >= BAR_MARGIN) { this.barM = bi; this.barShifts++; }
   }
 
+  private stillAt = 0; private stillRef = 0; private stillA = 0; private stillB = 0;   // STILLA RUTNÄT: sedan när, tempot då, förra hoppets ankare och tempo (0 = inget rutnät)
+
+  /** STILLA RUTNÄT: tempots tydlighet, minst STILL_CLEAR när rutnätet legat stilla i STILL_MS. */
+  private stillClear(b: { anchorMs: number; bpm: number }, now: number): number {
+    let e = this.stillB > 0 ? (now - b.anchorMs) * b.bpm / 60000 - (now - this.stillA) * this.stillB / 60000 : 0; e -= Math.round(e);
+    if (!(this.stillB > 0) || e >= JUMP_FRAC || e <= -JUMP_FRAC || Math.abs(b.bpm / this.stillRef - 1) > STILL_TEMPO) { this.stillAt = now; this.stillRef = b.bpm; }
+    this.stillA = b.anchorMs; this.stillB = b.bpm;
+    return now - this.stillAt >= STILL_MS && this.tgClear < STILL_CLEAR ? STILL_CLEAR : this.tgClear;
+  }
+
   /** LÅTGRÄNSEN. */
   private relock(soft: boolean, now: number): void {
-    this.freshTo = now + FRESH_MS; this.lmClear(); this.tgReset(soft); this.barReset(); this.goodRep = 0; this.goodOn = 0; this.onNext = 0;
+    this.freshTo = now + FRESH_MS; this.lmClear(); this.tgReset(soft); this.barReset(); this.goodRep = 0; this.goodOn = 0; this.onNext = 0; this.stillB = 0;
   }
 
   /** MINNET VID GRÄNSEN. */
@@ -584,7 +595,7 @@ export class BeatFeed {
     if (now - this.lastTrustLog > 4000) { this.lastTrustLog = now; if (isLogOn()) console.log(`[tillit] mönster ${this.repeatRate.toFixed(2)} · fasträff ${this.onBeatRate.toFixed(2)} · bpm ${cfg.beat ? cfg.beat.bpm.toFixed(1) : 0}`); }
     const pllConf = this.pllKicks >= 12 ? this.onBeatRate : 0;
     if (quietMs > 10000) {
-      if (cfg.beat || this.onN > 0) { this.barReset(); cfg.beat = null; cfg.beatErr = 0; this.onN = 0; this.scanC = 99; this.tgReset(); }
+      if (cfg.beat || this.onN > 0) { this.barReset(); cfg.beat = null; cfg.beatErr = 0; this.onN = 0; this.scanC = 99; this.stillB = 0; this.tgReset(); }
       return;
     }
     const beat0 = cfg.beat;
@@ -635,7 +646,7 @@ export class BeatFeed {
         if (this.gridWeakSince === 0) { this.gridWeakSince = now; this.gridCoasting = true; }
         else if (now - this.gridWeakSince >= GRID_COAST_MS) { this.gridCoasting = false; this.gridWeakSince = now; }
       }
-      const live = this.repeatRate * this.tgClear;
+      const live = this.repeatRate * this.stillClear(cfg.beat, now);
       cfg.beat.confidence = this.gridCoasting ? Math.max(live, MIN_BEAT_CONFIDENCE) : live;
     }
   }
