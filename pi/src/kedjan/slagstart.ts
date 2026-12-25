@@ -51,7 +51,12 @@ export class Slagstart {
     if (kick) {
       if (!(this._gPer > 0)) { if (!(t - this.start < per / 2)) this.start = t; }   // utan klockans rutnät: kicken startar slaget
       // Med klockan framme: kickens tid mot klockans start, det som förskjutningen glider över.
-      else if (klocka && this._gN === GLID_SLAG) { const P = this._gPer; this._d += 0.2 * (t - (this._gAnk + Math.round((t - this._gAnk) / P) * P) - this._d); }
+      else if (klocka && this._gN === GLID_SLAG) {
+        // Avståndet är ett läge på slagets cirkel: steget tas kortaste vägen runt den, så medlet inte dras mot 0 vid ett halvt slag.
+        const P = this._gPer, d = t - this._gAnk - this._d;
+        this._d += 0.2 * (d - Math.round(d / P) * P);
+        this._d -= Math.round(this._d / P) * P;
+      }
     }
     return this.start;
   }
