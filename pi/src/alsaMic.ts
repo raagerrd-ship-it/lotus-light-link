@@ -191,6 +191,7 @@ export function startMic(): void {
   oppnadVid = performance.now();   // stallvaktens utgångspunkt tills första ljudet kommit
   startFelText = null;
   periodAntal = 0;
+  periodTal.senastVid = 0;   // annars dömer stallvakten den nya öppningen på förra sessionens sista ljud
   periodTal.byte = 0;
   forstaPeriodVid = 0;
   bandRaknareNollstall();
@@ -336,7 +337,6 @@ export function restartCapture(reason: string): boolean {
   const ageMs = periodTal.senastVid === 0 ? -1 : Math.round(performance.now() - periodTal.senastVid);
   console.warn(`[ALSA] restartCapture (${reason}): senaste audio-cb ${ageMs}ms sedan — re-initierar capturen`);
   try { stopMic(); } catch (e: any) { console.warn(`[ALSA] stopMic under restart: ${e?.message ?? e}`); }
-  periodTal.senastVid = 0;
   omoppningPaVag = true;
   setTimeout(() => {
     omoppningPaVag = false;
