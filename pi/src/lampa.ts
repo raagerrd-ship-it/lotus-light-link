@@ -40,6 +40,7 @@ export class Lampa {
   private _idleColorPending = false;
   private _micPausedForIdle = false;
   private _lastPlayingChangeAt = 0;
+  private _pausTimer: NodeJS.Timeout | null = null;   // uppskjuten paus (debouncen i setPlaying)
   private static readonly PLAYING_DEBOUNCE_MS = 500;
 
   // ── Mic-safe-mode (FIX 15) ──
@@ -185,6 +186,7 @@ export class Lampa {
   setPlaying(playing: boolean): void {
     const now = Date.now();
     const wasPlaying = this.playing;
+    if (this._pausTimer) { clearTimeout(this._pausTimer); this._pausTimer = null; }   // nytt besked ersätter en uppskjuten paus
     if (playing === wasPlaying) return;
 
     // Anti-flap debounce: Sonos kan rapportera PLAYING→STOPPED→PLAYING
@@ -202,10 +204,9 @@ export class Lampa {
     if (!playing && now - this._lastPlayingChangeAt < Lampa.PLAYING_DEBOUNCE_MS) {
       const remaining = Lampa.PLAYING_DEBOUNCE_MS - (now - this._lastPlayingChangeAt);
       dlog(`[Engine] setPlaying(false) debounced — re-checkar om ${remaining}ms`);
-      setTimeout(() => {
-        // Vid re-check: om engine fortfarande tror att vi spelar OCH
-        // ingen ny PLAYING har kommit emellan → applicera PAUSED nu.
-        if (this.playing) this.setPlaying(false);
+      this._pausTimer = setTimeout(() => {
+        this._pausTimer = null;
+        this.setPlaying(false);
       }, remaining + 10);
       return;
     }
