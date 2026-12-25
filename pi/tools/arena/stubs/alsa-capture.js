@@ -10,7 +10,7 @@ export default class AlsaCapture extends EventEmitter {
   }
   pump() { const want = Math.floor((performance.now() - this.t0) / 1000 * 48000);
     while (this.pos + this.P <= want) { if (this.pos + this.P > this.n) { clearInterval(this.iv); globalThis.__audioDone = true; return; }
-      for (let i = 0; i < this.P; i++) { const s = this.d.readInt16LE(this.off + (this.pos + i) * 2) * 65536; this.buf.writeInt32LE(s, i * 8); this.buf.writeInt32LE(s, i * 8 + 4); }
+      for (let i = 0; i < this.P; i++) { const s = this.d.readInt16LE(this.off + (this.pos + i) * 2) * 65536; this.buf.writeInt32LE(s, i * 8); }   // höger kanal tyst (0) som INMP441, annars stoppar skräpkanalvakten gainens inlärning
       this.pos += this.P; this.emit('audio', this.buf); } }
   close() { clearInterval(this.iv); } stop() { clearInterval(this.iv); }
 }

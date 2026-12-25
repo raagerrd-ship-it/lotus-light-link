@@ -6,11 +6,12 @@
 //   node detRun.mjs <eng-dir> <wav> <sek> <ut.json>      (CAL_FILE = kalibreringsfil, VOL = sonos-volym)
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
-import { writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync, copyFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
 const [engDir, wav, secsS, outP] = process.argv.slice(2); const SECS = Number(secsS || 60);
 const data = resolve(outP + '.data'); mkdirSync(data, { recursive: true });
+rmSync(resolve(data, 'mic-state.json'), { force: true });   // lärd gain från en tidigare körning med samma utfil, annars ger samma wav inte samma svar
 if (process.env.CAL_FILE) copyFileSync(process.env.CAL_FILE, resolve(data, 'light-calibration.json'));
 Object.assign(process.env, {
   PCC_DATA_DIR: data, PCC_CONFIG_DIR: data, PCC_LOG_DIR: data, FAKE_WAV: wav, FAKE_SECS: String(SECS),
@@ -48,7 +49,7 @@ const mic = await imp('alsaMic.js'); const em = await imp('piEngine.js');
 const eng = new em.PiLightEngine(18);
 if (process.env.TV === '1') eng.setTvMode?.(true);
 mic.setAutoGainFromVolume?.(Number(process.env.VOL || 11)); eng.setColor?.([255, 140, 60]); eng.setPlaying?.(true);
-mic.startMic(); eng.start();
+mic.setGainLearnGate?.(true, false); mic.startMic(); eng.start();   // inlärningen på som när Sonos spelar (index.ts), annars står gainen på 12
 
 // Sampla motorns tillstand var 20:e virtuella ms (samma som realtidsriggen) - for pulsmattet.
 const beat = [], diag = [];
