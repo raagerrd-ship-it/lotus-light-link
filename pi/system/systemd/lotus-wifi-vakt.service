@@ -1,0 +1,7 @@
+[Unit]
+Description=Lotus wifi-vakt: laddar om wifi om wlan0 saknas efter start
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lotus-wifi-vakt.sh
+TimeoutStartSec=120

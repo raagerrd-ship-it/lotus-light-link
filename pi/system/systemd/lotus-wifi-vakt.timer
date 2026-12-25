@@ -1,0 +1,9 @@
+[Unit]
+Description=Lotus wifi-vakt 60 s efter start
+
+[Timer]
+OnBootSec=60
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target
