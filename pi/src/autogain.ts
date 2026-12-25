@@ -67,7 +67,7 @@ let agLearnAllowed = false;
 let agClipRun = 0;
 let agVanta = 0;
 let agClipMax = 0;
-let agUpAt = 0;
+let agUpAt = 0, agUpMs = 0;   // förra ramens tid, och tiden med musik sedan förra steget upp
 /** GOLVET UR HÖGRE VOLYMER (12-25, ägaren: "om jag spelar lågt och vi pratar massa i källaren [får den inte] aldrig kunna justera om").
  *  Musiken blir aldrig starkare i micen av en lägre Sonos-volym, så en lägre volym behöver aldrig lägre gain än en högre inlärd.
  *  Det som kräver lägre gain än så är inte musiken (prat, en smäll): gainen faller direkt som vanligt, så inget klipper, men
@@ -163,10 +163,15 @@ export function autoGainFrame(rms: number, micSjuk: boolean): void {
     return;
   }
   agClipRun = 0; agClipMax = 0;
-  if (rms < AG_SILENCE_RMS) { agUpAt = now; return; }
-  const dt = now - agUpAt;
+  // TYSTNAD PAUSAR KLOCKAN (12-25): förr nollade varje tyst ram den, så en för låg gain med svag musik (ramar under och över
+  // gränsen om vartannat) aldrig kröp upp (Pi:n 14:40: 0,376 stod still i 200 s). Nu räknas bara tiden med musik.
+  const steg = Math.min(100, now - agUpAt);
+  agUpAt = now;
+  if (rms < AG_SILENCE_RMS) return;
+  agUpMs += steg;
+  const dt = agUpMs;
   if (dt >= 1000) {
-    agUpAt = now;
+    agUpMs = 0;
     if (micGainAuto < agGolv) setAutoGain(Math.min(agGolv, micGainAuto * Math.pow(10, (AG_ATER_DB_PER_S * dt / 1000) / 20)));
     else setAutoGain(micGainAuto * Math.pow(10, (AG_UP_DB_PER_MIN * dt / 60000) / 20));
   }
