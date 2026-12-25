@@ -14,6 +14,7 @@ import type { LotusInfo } from './input.js';
 import type { DirigentVal } from './dirigent.js';
 import type { LotusLjus } from './effekt.js';
 import { Energi, B_SPAN_DB } from './energi.js';
+import { Uttoning } from './uttoning.js';   // håll och fall (delad med DMX)
 import { BASS_SPAN_DB } from '../audio-analyser/analyser.js';
 
 /** ENERGIN SOM I LADAN (12-20, ägaren: "jag vill ... vara så lik dmx det går" och "kan vi inte kopiera den delen från ladan?").
@@ -22,8 +23,8 @@ import { BASS_SPAN_DB } from '../audio-analyser/analyser.js';
  *  lyft eller golv (0): lampans golv ligger i output (cal.utGolv). */
 /** UTTONINGEN EFTER ENERGIN (12-20), samma räkning som ladans (DMX kedjan/heartbeat.ts step, här för ett tal): upp direkt, en nådd
  *  nivå hålls hallMs (ladans MIN_ON_MS) och sedan faller ljuset med tidskonstanten fallS (ladans FADE_MIN_S). Utan den släpper
- *  energin på 100 ms och halvfallet blev 55-65 ms i bänken; med den 175-205 ms (före 12-20: 140-180 ms). Ladans uttoning är inte
- *  samma fil: där är den hopvävd med färg per lampa, hålltid per färgkanal och lampans gamma. */
+ *  energin på 100 ms och halvfallet blev 55-65 ms i bänken; med den 175-205 ms (före 12-20: 140-180 ms). Håll och fall är
+ *  samma fil som ladans (kedjan/uttoning.ts); färg per lampa, hålltid per färgkanal och lampans gamma är ladans egna. */
 export const UTTONING = { hallMs: 150, fallS: 0.25 };
 /** ENERGINS LJUS: ljusLugn = lugn kväll lyser så här mycket svagare (ljuset × (1 − ljusLugn), så att det inte blir
  *  ljusare av att falla mindre). JÄMN KURVA: hystPct = minsta vändning uppåt i lampans procent (2,5 %, syns aldrig som trappsteg). */
@@ -45,11 +46,11 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
   /** Taket som ljusvågen har nått (v5): vågen tonar upp till taket över slagets halva stigtid, ner följer den taket direkt. */
   private _takV = 0;
   /** Uttoningen: nivån ljuset har nått, och när (visningstid, ms). */
-  private _utLvl = 0; private _utPeakAt = 0;
+  private readonly _ut = new Uttoning(new Float64Array(1));
   private _visT = NaN; private _formUt = -1; private _hDir = 0;   // jämna kurvan (j1): senaste visning, ljuset ut, riktningen
 
   /** Ny session (play/anslutning). */
-  nollstallSession(): void { this._formUt = -1; this._hDir = 0; this._utLvl = 0; this._utPeakAt = 0; }
+  nollstallSession(): void { this._formUt = -1; this._hDir = 0; this._ut.nolla(0); }
   steg(ljus: LotusLjus, pa: number, info: LotusInfo, _val: DirigentVal): LotusLjus {
     const cal = info.cal;
     // ── 1-2. NIVÅN som taket ska följa, och TYSTNADEN (rumsbrus -> nivån 0) ──
@@ -73,9 +74,17 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     if (!(this._takV > 0) || tak <= this._takV) this._takV = tak; else this._takV += (tak - this._takV) * Math.min(1, tickMs / Math.max(1, H / 2));
     let form = this._takV * ljus.puls;
     // ── 5. UTTONINGEN (som i ladan): upp direkt, håll, sedan fall. Tystnad släcker direkt (släck är släck).
-    if (tyst) { form = 0; this._utLvl = 0; this._utPeakAt = 0; }
-    else { const holding = t - this._utPeakAt < UTTONING.hallMs, fall = holding ? this._utLvl : this._utLvl * Math.exp(-(tickMs / 1000) / UTTONING.fallS);
-      if (form >= fall) { if (form > this._utLvl + 0.005 || !holding) this._utPeakAt = t; this._utLvl = form; } else { this._utLvl = fall; form = fall; } }
+    if (tyst) {
+      form = 0;
+      this._ut.nolla(0);
+    } else {
+      const fall = this._ut.fall(0, t, UTTONING.hallMs, Math.exp(-(tickMs / 1000) / UTTONING.fallS));
+      if (form >= fall) this._ut.upp(0, t, form);
+      else {
+        this._ut.niva[0] = fall;
+        form = fall;
+      }
+    }
     // JÄMN KURVA (jokern j1). 1) Samma visningsögonblick = samma ljus (a3b del C): två ticks för samma paket fick förut olika
     // övergångsvikt/slag och fladdrade 1 enhet mitt i en stigning (47, 46). 2) Riktningsspärren (a2 D1): samma riktning följs direkt,
     // en vändning först när den är minst LJUS.hystPct procent; toppar och dalar ligger kvar exakt. Tystnad och 0 går rakt igenom.
