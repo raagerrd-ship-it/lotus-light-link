@@ -2,10 +2,11 @@
  *  Varför talen är som de är: docs/analysator/analyserClockTrust.md */
 import type { Frame } from "./analyser.js";
 import type { Beat, ClockCfg } from "./analyserClock.js";
-import { JUMP_FRAC } from "./analyserClockPhase.js";
+import { JUMP_FRAC as JUMP } from "./analyserClockPhase.js";
 import type { TempoSearch } from "./analyserClockTempo.js";
 import { stabilise } from "./analyserFack.js";
 
+const JUMP_FRAC = JUMP;   // egen kopia, som i fasdelen: V8 viker inte in importerade konstanter
 export const MIN_BEAT_CONFIDENCE = 0.20;   // under detta finns ingen takt för ljuset
 export const SYNC_ERR_FRAC = 0.2, TRUST_TAU_MS = 81;   // fasfel (delar av slaget) som börjar kosta tillit, och utjämningen
 const GRID_ON_CONF = 0.35, GRID_COAST_MS = 4000;   // kickarna bär rutnätet från så hög träff; annars rullar det så länge på konfidensens golv

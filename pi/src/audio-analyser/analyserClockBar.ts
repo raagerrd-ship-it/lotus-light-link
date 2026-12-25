@@ -9,188 +9,196 @@ const BAR_DECAY = 0.99, BAR_MIN = 16, BAR_MARGIN = 0.06;   // glömska per slag,
 const BAR_WIN0 = -0.2, BAR_WIN1 = 0.3, BAR_RISE_HOPS = 6;   // fönstret kring slaget (delar av slaget), stigningens hopp
 const BAR_W_BASS = 0.5, BAR_W_BEAT = 0.25, BAR_R_MAX = 2;   // vikter: basgången och virveln mot kicken, tak för kickens återkomst
 const BAR_Q = 8, BAR_BEAT_Q = 2;   // delar av slaget för virveln, varav slagets början
+
 export class BarCount {
   constructor() { stabilise(this); }
-  barOff = 0;   // slag från ankaret till ettan
-  barShifts = 0;   // räknare för bänken
-  // poängen per plats i takten: kick, basgång, kickens återkomst, virvel
-  private readonly barK = new Float64Array(4);
-  private readonly barL = new Float64Array(4);
-  private readonly barR = new Float64Array(4);
-  private readonly barX = new Float64Array(4);
-  // slag räknade, slaget som mäts, platsen som är ettan
-  private barN = 0;
-  private barIdx = NaN;
-  private barM = 0;
-  // slag som rutnätet hoppat (platsen följer musiken), förra slagets tid och nummer
-  private barJ = 0;
-  private barJr = 0;
-  private barPT = 0;
-  private barPI = NaN;
-  // slagets toppar, de två förra slagens kick, medel
-  private bK = 0;
-  private bL = 0;
-  private bE = 0;
-  private bE1 = 0;
-  private bE2 = 0;
-  private bEm = 0;
-  // diskanten i slagets delar
-  private readonly barV = new Float64Array(BAR_Q);
-  private readonly barVc = new Float64Array(BAR_Q);
-  private barTi = NaN;
-  private barTe = 0;
-  private readonly linK = new Float64Array(BAR_RISE_HOPS);
-  private readonly linL = new Float64Array(BAR_RISE_HOPS);
-  private linPos = 0;
+  offset = 0;   // slag från ankaret till ettan
+  shifts = 0;   // räknare för bänken
+
+  // POÄNGEN per plats i takten
+  private readonly kickScore = new Float64Array(4);   // kickens stigning
+  private readonly bassScore = new Float64Array(4);   // basgången
+  private readonly returnScore = new Float64Array(4);   // kickens återkomst
+  private readonly snareScore = new Float64Array(4);   // virveln
+
+  // RÄKNINGEN
+  private beats = 0;   // slag räknade
+  private beatIndex = NaN;   // slaget som mäts
+  private downbeatSlot = 0;   // platsen som är ettan
+
+  // SLAG SOM RUTNÄTET HOPPAT: platsen följer musiken
+  private skipped = 0;   // 0 till 4, med decimaler
+  private skippedBeats = 0;   // avrundat
+  private lastBeatAt = 0;   // förra slagets tid
+  private lastBeatIndex = NaN;   // och nummer
+
+  // SLAGET SOM MÄTS
+  private beatKick = 0;   // största stigningen i kicken
+  private beatBass = 0;   // och i basen
+  private beatLevel = 0;   // kickens topp
+  private levelBefore1 = 0;   // förra slagets topp
+  private levelBefore2 = 0;   // slaget före det
+  private levelMean = 0;   // medel
+
+  // VIRVELN: diskanten i slagets delar
+  private readonly partSum = new Float64Array(BAR_Q);
+  private readonly partCount = new Float64Array(BAR_Q);
+  private partBeat = NaN;   // slaget som delas
+  private trebleMean = 0;
+
+  // STIGNINGEN över BAR_RISE_HOPS hopp
+  private readonly kickHistory = new Float64Array(BAR_RISE_HOPS);
+  private readonly bassHistory = new Float64Array(BAR_RISE_HOPS);
+  private historyPos = 0;
 
   /** Har ettan tillräckligt underlag? */
-  barKnown(): boolean { return this.barN >= BAR_MIN; }
+  known(): boolean { return this.beats >= BAR_MIN; }
 
   /** Börja om. Ettan står kvar där den är tills nytt underlag finns. */
-  barReset(): void {
-    this.barK.fill(0);
-    this.barL.fill(0);
-    this.barR.fill(0);
-    this.barX.fill(0);
-    this.barTi = NaN;
-    this.bE1 = 0;
-    this.bE2 = 0;
-    this.bEm = 0;
-    this.barN = 0;
-    this.barIdx = NaN;
-    this.barM = this.barOff & 3;
-    this.barJ = 0;
-    this.barJr = 0;
-    this.barPI = NaN;
+  reset(): void {
+    this.kickScore.fill(0);
+    this.bassScore.fill(0);
+    this.returnScore.fill(0);
+    this.snareScore.fill(0);
+    this.partBeat = NaN;
+    this.levelBefore1 = 0;
+    this.levelBefore2 = 0;
+    this.levelMean = 0;
+    this.beats = 0;
+    this.beatIndex = NaN;
+    this.downbeatSlot = this.offset & 3;
+    this.skipped = 0;
+    this.skippedBeats = 0;
+    this.lastBeatIndex = NaN;
   }
 
   /** Hoppet: slagets toppar samlas, och ett färdigt slag bokförs. */
-  barStep(frame: Frame, beat: Beat, now: number): void {
-    const sa = frame.specAbs;
-    const p = this.linPos;
-    const k = (sa?.sub ?? 0) + (sa?.kick ?? 0);
-    const l = sa?.bass ?? 0;
-    const rk = k - this.linK[p];
-    const rl = l - this.linL[p];
-    this.linK[p] = k;
-    this.linL[p] = l;
-    this.linPos = (p + 1) % BAR_RISE_HOPS;
+  step(frame: Frame, beat: Beat, now: number): void {
+    const spec = frame.specAbs;
+    const at = this.historyPos;
+    const kick = (spec?.sub ?? 0) + (spec?.kick ?? 0);
+    const bass = spec?.bass ?? 0;
+    const kickRise = kick - this.kickHistory[at];
+    const bassRise = bass - this.bassHistory[at];
+    this.kickHistory[at] = kick;
+    this.bassHistory[at] = bass;
+    this.historyPos = (at + 1) % BAR_RISE_HOPS;
     if (!(beat.bpm > 40)) return;
-    const per = 60000 / beat.bpm;
-    const pos = (now - beat.anchorMs) / per;
-    const idx = Math.floor(pos - BAR_WIN0);
-    if (idx !== this.barIdx) {
-      if (idx === this.barIdx + 1) this.barCommit(beat.anchorMs + this.barIdx * per, per);
-      this.barIdx = idx;
-      this.bK = 0;
-      this.bL = 0;
-      this.bE = 0;
+    const beatMs = 60000 / beat.bpm;
+    const beatPos = (now - beat.anchorMs) / beatMs;
+    const index = Math.floor(beatPos - BAR_WIN0);
+    if (index !== this.beatIndex) {
+      if (index === this.beatIndex + 1) this.commitBeat(beat.anchorMs + this.beatIndex * beatMs, beatMs);
+      this.beatIndex = index;
+      this.beatKick = 0;
+      this.beatBass = 0;
+      this.beatLevel = 0;
     }
-    if (pos - idx <= BAR_WIN1) {
-      if (rk > this.bK) this.bK = rk;
-      if (k > this.bE) this.bE = k;
-      if (rl > this.bL) this.bL = rl;
+    if (beatPos - index <= BAR_WIN1) {
+      if (kickRise > this.beatKick) this.beatKick = kickRise;
+      if (kick > this.beatLevel) this.beatLevel = kick;
+      if (bassRise > this.beatBass) this.beatBass = bassRise;
     }
     {
-      const ti = Math.floor(pos);
-      if (ti !== this.barTi) {
-        if (ti === this.barTi + 1) this.barBack();
-        this.barTi = ti;
-        this.barV.fill(0);
-        this.barVc.fill(0);
+      const wholeBeat = Math.floor(beatPos);
+      if (wholeBeat !== this.partBeat) {
+        if (wholeBeat === this.partBeat + 1) this.snareStep();
+        this.partBeat = wholeBeat;
+        this.partSum.fill(0);
+        this.partCount.fill(0);
       }
-      const q = Math.min(BAR_Q - 1, Math.floor((pos - ti) * BAR_Q));
-      this.barV[q] += sa?.treble ?? 0;
-      this.barVc[q]++;
+      const part = Math.min(BAR_Q - 1, Math.floor((beatPos - wholeBeat) * BAR_Q));
+      this.partSum[part] += spec?.treble ?? 0;
+      this.partCount[part]++;
     }
     {
-      const d = ((((this.barM + this.barJr - this.barOff) % 4) + 4) % 4);
-      if (d) this.barOff += d;
+      const turn = ((((this.downbeatSlot + this.skippedBeats - this.offset) % 4) + 4) % 4);
+      if (turn) this.offset += turn;
     }
   }
 
   /** Virveln: diskantens anslag i slagets början mot resten, på slagets plats. */
-  private barBack(): void {
-    const V = this.barV;
-    const C = this.barVc;
-    const e = this.barTe;
-    let m = 0;
-    let a = 0;
-    let b = 0;
-    for (let q = 0; q < BAR_Q; q++) {
-      if (!(C[q] > 0)) return;
-      m += V[q] / C[q];
+  private snareStep(): void {
+    const sum = this.partSum;
+    const count = this.partCount;
+    const mean = this.trebleMean;
+    let level = 0;
+    let onBeat = 0;
+    let rest = 0;
+    for (let part = 0; part < BAR_Q; part++) {
+      if (!(count[part] > 0)) return;
+      level += sum[part] / count[part];
     }
-    m /= BAR_Q;
-    if (e > 0) {
-      for (let q = 0; q < BAR_Q; q++) {
-        const v = V[q] / C[q];
-        const z = Math.log((v > 0.3 * e ? v : 0.3 * e) / e);
-        if (q < BAR_BEAT_Q) {
-          a += z;
+    level /= BAR_Q;
+    if (mean > 0) {
+      for (let part = 0; part < BAR_Q; part++) {
+        const value = sum[part] / count[part];
+        const logLevel = Math.log((value > 0.3 * mean ? value : 0.3 * mean) / mean);
+        if (part < BAR_BEAT_Q) {
+          onBeat += logLevel;
         } else {
-          b += z;
+          rest += logLevel;
         }
       }
-      this.barX[(((this.barTi - this.barJr) % 4) + 4) % 4] += a / BAR_BEAT_Q - b / (BAR_Q - BAR_BEAT_Q);
+      this.snareScore[(((this.partBeat - this.skippedBeats) % 4) + 4) % 4] += onBeat / BAR_BEAT_Q - rest / (BAR_Q - BAR_BEAT_Q);
     }
-    this.barTe = e > 0 ? e + 0.05 * (m - e) : m;
+    this.trebleMean = mean > 0 ? mean + 0.05 * (level - mean) : level;
   }
 
-  /** Slaget barIdx är färdigmätt: bokför det och välj ettan. */
-  private barCommit(tb: number, per: number): void {
-    if (this.barPI === this.barPI) {
-      const j = this.barJ + (this.barIdx - this.barPI) - (tb - this.barPT) / per;
-      this.barJ = j - 4 * Math.floor(j / 4);
+  /** Slaget beatIndex är färdigmätt: bokför det och välj ettan. */
+  private commitBeat(beatAt: number, beatMs: number): void {
+    if (this.lastBeatIndex === this.lastBeatIndex) {
+      const skipped = this.skipped + (this.beatIndex - this.lastBeatIndex) - (beatAt - this.lastBeatAt) / beatMs;
+      this.skipped = skipped - 4 * Math.floor(skipped / 4);
     }
-    this.barPT = tb;
-    this.barPI = this.barIdx;
-    const jr = this.barJr = Math.floor(this.barJ + 0.5);
-    const K = this.barK;
-    const L = this.barL;
-    const R = this.barR;
-    const slot = (((this.barIdx - jr) % 4) + 4) % 4;
+    this.lastBeatAt = beatAt;
+    this.lastBeatIndex = this.beatIndex;
+    const skippedBeats = this.skippedBeats = Math.floor(this.skipped + 0.5);
+    const kick = this.kickScore;
+    const bass = this.bassScore;
+    const returns = this.returnScore;
+    const slot = (((this.beatIndex - skippedBeats) % 4) + 4) % 4;
     for (let i = 0; i < 4; i++) {
-      K[i] *= BAR_DECAY;
-      L[i] *= BAR_DECAY;
-      R[i] *= BAR_DECAY;
-      this.barX[i] *= BAR_DECAY;
+      kick[i] *= BAR_DECAY;
+      bass[i] *= BAR_DECAY;
+      returns[i] *= BAR_DECAY;
+      this.snareScore[i] *= BAR_DECAY;
     }
-    K[slot] += this.bK;
-    L[slot] += this.bL;
+    kick[slot] += this.beatKick;
+    bass[slot] += this.beatBass;
     {
-      const e = this.bE;
-      const pm = this.bE1 > this.bE2 ? this.bE1 : this.bE2;
-      if (this.bEm > 0 && e > pm) R[slot] += Math.min(BAR_R_MAX, (e - pm) / this.bEm);
-      this.bE2 = this.bE1;
-      this.bE1 = e;
-      this.bEm += (e - this.bEm) / 16;
+      const level = this.beatLevel;
+      const before = this.levelBefore1 > this.levelBefore2 ? this.levelBefore1 : this.levelBefore2;
+      if (this.levelMean > 0 && level > before) returns[slot] += Math.min(BAR_R_MAX, (level - before) / this.levelMean);
+      this.levelBefore2 = this.levelBefore1;
+      this.levelBefore1 = level;
+      this.levelMean += (level - this.levelMean) / 16;
     }
-    if (this.barN < 1000) this.barN++;
-    if (this.barN < BAR_MIN) return;
-    const sK = K[0] + K[1] + K[2] + K[3];
-    const sL = L[0] + L[1] + L[2] + L[3];
-    const sR = R[0] + R[1] + R[2] + R[3];
-    const X = this.barX;
-    const sX = Math.abs(X[0]) + Math.abs(X[1]) + Math.abs(X[2]) + Math.abs(X[3]);
-    if (!(sK > 0)) return;
-    let bi = 0;
+    if (this.beats < 1000) this.beats++;
+    if (this.beats < BAR_MIN) return;
+    const kickSum = kick[0] + kick[1] + kick[2] + kick[3];
+    const bassSum = bass[0] + bass[1] + bass[2] + bass[3];
+    const returnSum = returns[0] + returns[1] + returns[2] + returns[3];
+    const snare = this.snareScore;
+    const snareSum = Math.abs(snare[0]) + Math.abs(snare[1]) + Math.abs(snare[2]) + Math.abs(snare[3]);
+    if (!(kickSum > 0)) return;
+    let bestSlot = 0;
     let best = -1e9;
     let second = -1e9;
     for (let i = 0; i < 4; i++) {
-      const v = K[i] / sK + (sR > 0 ? R[i] / sR : 0) + (sL > 0 ? BAR_W_BASS * L[i] / sL : 0)
-        + (sX > 0 ? BAR_W_BEAT * (X[(i + 1) & 3] + X[(i + 3) & 3] - X[i] - X[(i + 2) & 3]) / sX : 0);
-      if (v > best) {
+      const score = kick[i] / kickSum + (returnSum > 0 ? returns[i] / returnSum : 0) + (bassSum > 0 ? BAR_W_BASS * bass[i] / bassSum : 0)
+        + (snareSum > 0 ? BAR_W_BEAT * (snare[(i + 1) & 3] + snare[(i + 3) & 3] - snare[i] - snare[(i + 2) & 3]) / snareSum : 0);
+      if (score > best) {
         second = best;
-        best = v;
-        bi = i;
-      } else if (v > second) {
-        second = v;
+        best = score;
+        bestSlot = i;
+      } else if (score > second) {
+        second = score;
       }
     }
-    if (bi !== this.barM && best - second >= BAR_MARGIN) {
-      this.barM = bi;
-      this.barShifts++;
+    if (bestSlot !== this.downbeatSlot && best - second >= BAR_MARGIN) {
+      this.downbeatSlot = bestSlot;
+      this.shifts++;
     }
   }
 }

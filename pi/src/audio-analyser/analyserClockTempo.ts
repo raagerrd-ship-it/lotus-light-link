@@ -263,6 +263,7 @@ export class TempoSearch {
   searchStep(now: number): void {
     const slow = this.memSlow;
     for (let r = 0; r < TG_PER_HOP; r++) {
+      // MINNENA: ett steg per hopp i kort, långt och låtens minne
       const step = this.lapStep;
       const stepBpm = 80 * Math.pow(TG_STEP, step);
       const fast = this.memFast;
@@ -282,6 +283,7 @@ export class TempoSearch {
       }
       if (++this.lapStep < TG_K) continue;
       this.lapStep = 0;
+      // VARVET ÄR KLART. BREAK-PAUS: i ett break står tempot stilla en stund
       if (now - this.breakAt >= TG_WIN_MS) {
         this.breakArmed = true;
         this.breakFrom = 0;
@@ -290,6 +292,7 @@ export class TempoSearch {
         if (now - this.breakFrom < TG_BRK_MAX_MS) return;
         this.breakArmed = false;
       }
+      // VARVETS BEVIS: logaritmen, toppen i grannskapet och brusnivån
       const score = this.lapScore;
       const nearTop = this.lapNearTop;
       const logScore = this.lapLogScore;
@@ -314,6 +317,7 @@ export class TempoSearch {
         logScore.sort();
         noise = logScore[TG_K >> 1] + TG_NOISE;
       }
+      // LÅTENS MINNE RÄCKER: hållningen släpps, minnet väljer
       const songKnown = this.boundarySure && this.songLaps * TG_LA >= 1;
       if (songKnown) {
         this.holdStep = -1;
@@ -322,6 +326,7 @@ export class TempoSearch {
         this.switchLaps = 0;
         this.firstPick = false;
       }
+      // HÅLLNING: bevisen för och emot det hållna steget, varv för varv
       if (this.holdStep >= 0 && hasScore) {
         const heldStep = this.holdStep;
         const lead = Math.max(0, nearTop[heldStep] - noise);
@@ -358,6 +363,7 @@ export class TempoSearch {
           this.holdStep = bestStep;
         }
       }
+      // HÅLLNING: det korta minnet pekar länge på ett annat tempo
       if (this.holdStep >= 0) {
         const heldStep = this.holdStep;
         const song = this.memSong;
@@ -395,6 +401,7 @@ export class TempoSearch {
           this.switchLaps = 0;
         }
       }
+      // UTAN HÅLLNING: långa minnet tar över det korta när det pekat länge på annat
       const isHeld = this.holdStep >= 0;
       const memory = songKnown ? this.memSong : slow;
       if (isHeld || songKnown) {
@@ -424,6 +431,7 @@ export class TempoSearch {
           this.switchLaps = 0;
         }
       }
+      // VINNARE
       let topStep = -1;
       let topScore = 0;
       if (isHeld) {
@@ -449,6 +457,7 @@ export class TempoSearch {
         this.tempoBpm = 0;
         return;
       }
+      // TYDLIGHET: vinnaren mot tvåan
       {
         let secondScore = 0;
         for (let i = 0; i < TG_K; i++) {
@@ -459,6 +468,7 @@ export class TempoSearch {
         }
         this.clarity = Math.max(0, Math.min(1, 3 * (1 - secondScore / topScore)));
       }
+      // SYSKON: ett besläktat tempo måste vinna klart
       if (!isHeld && !songKnown && this.tempoBpm > 0) {
         const currentStep = ((Math.round(Math.log(this.tempoBpm / 80) / Math.log(TG_STEP)) % TG_K) + TG_K) % TG_K;
         const currentScore = Math.max(slow[currentStep], slow[(currentStep + 1) % TG_K], slow[(currentStep + TG_K - 1) % TG_K]);
@@ -470,6 +480,7 @@ export class TempoSearch {
           return;
         }
       }
+      // LÅSNING: samma vinnare flera varv i rad blir hållen
       if (!isHeld && !songKnown) {
         const lockDist = Math.abs(topStep - this.lockStep);
         const sameStep = this.lockStep >= 0 && Math.min(lockDist, TG_K - lockDist) <= 2;
@@ -484,6 +495,7 @@ export class TempoSearch {
           this.firstPick = false;
         }
       }
+      // OKTAVKANT: mellan stegen, och vid 80/160 väljs hela eller dubbla tempot
       const a = memory[(topStep + TG_K - 1) % TG_K];
       const c = memory[(topStep + 1) % TG_K];
       const curve = a - 2 * topScore + c;
@@ -502,6 +514,7 @@ export class TempoSearch {
         }
         bpm = this.octaveHigh || this.octaveLowLaps >= TG_OCT_LO_N ? 2 * lowBpm : lowBpm;
       }
+      // VITTNEN: omröstningen och simuleringen får sista ordet
       {
         const before = this.tempoBpm;
         const voted = Math.min(159.9, Math.max(80, this.voteTempo(bpm, now)));
