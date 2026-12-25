@@ -149,11 +149,11 @@ export class Lampa {
    *  med active path. */
   onBleConnected(): void {
     if (this.owner !== 'none') return;
-    this.owner = this.playing ? 'active' : 'idle';
+    this.owner = this.playing && !this.micSafeMode ? 'active' : 'idle';
     // Färsk session — rensa ev. pending idle-disconnect-timer + mic-paus-flagga.
     this.clearIdleDisconnectTimer();
     this._micPausedForIdle = false;
-    if (!this.playing) {
+    if (this.owner === 'idle') {
       if (this._idleColorPending) {
         this._idleColorPending = false;
         dlog('[Engine] pending idle-färg → skickar direkt vid connect');
@@ -239,7 +239,9 @@ export class Lampa {
       this.clearIdleDisconnectTimer();
       this.k.vaknar();
       this.k.loopStart();
-      if (this.owner !== 'none') {
+      if (this.micSafeMode) {
+        dlog('[Engine] PLAYING men micen är död → lampan kvar i idle-färg');
+      } else if (this.owner !== 'none') {
         this.owner = 'active';
         stopKeepAlive();
         dlog('[Engine] → active mode (owner=active, keep-alive AV, FFT-writes håller länken)');
@@ -252,7 +254,11 @@ export class Lampa {
   setMicSafeMode(on: boolean): void {
     if (this.micSafeMode === on) return;
     this.micSafeMode = on;
-    if (on) this.forceIdleNow();
+    if (!on) return;
+    // Ticken skriver inte längre: keep-alive tar över länken och bär idle-färgen till lampan.
+    if (this.owner === 'active') { this.owner = 'idle'; clearQueuedWrite(); }
+    this.forceIdleNow();
+    if (this.owner === 'idle') startKeepAlive();
   }
 
   /** Ägarvakten (var 1 s): owner sätts normalt på flanker. Reparera bara när avvikelsen varit
