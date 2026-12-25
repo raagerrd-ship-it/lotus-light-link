@@ -85,10 +85,10 @@ export class Dirigent<I> implements DirigentBlock<I, DirigentVal> {
       for (let e = 0; e < this.effekter.length && !rest; e++) {
         const kn = this.effekter[e].knippa;
         if (!kn.includes(n)) continue;
-        rest = true; for (let k = 0; k < kn.length && rest; k++) if (kn[k] !== n && !v.nycklar[kn[k].namn]) rest = false;
+        rest = true; for (let k = 0; k < kn.length && rest; k++) if (!kn[k].vantaMs && !v.nycklar[kn[k].namn]) rest = false;   // andra väntnycklar väntar samtidigt
       }
       if (!rest) this.vantAt[w] = -1; else if (this.vantAt[w] < 0) this.vantAt[w] = t;
-      v.nycklar[n.namn] = n.villkor(info, v) || t - this.vantAt[w] > n.vantaMs!(info);
+      v.nycklar[n.namn] = n.villkor(info, v) || (this.vantAt[w] >= 0 && t - this.vantAt[w] > n.vantaMs!(info));
     }
     let i = this.reserv;
     for (let e = 0; e < this.effekter.length; e++) {
