@@ -38,6 +38,15 @@ export class BassTracker {
     if (onset >= 0.30 && onset - o.notePrev >= 0.10 && nowMs - o.noteAtMs >= 90) { o.noteIdx++; o.noteAtMs = nowMs; }
     o.notePrev = onset;
   }
+  private golv = 0.35; private musikMs = 0;
+  /** BASVALLEN 0..1: basen över sitt eget golv (ner 0,1 s, upp 1,25 s, de första 3 s musik 0,1 s), vägd med hur mycket anslag låg-enden har. */
+  surgeStep(energy: number, hit: number, body: number, silent: boolean): void {
+    const ms = this.hop.dtHop * 1000;
+    this.golv += (energy - this.golv) * (ms / (energy < this.golv || this.musikMs < 3000 ? 100 : 1250));
+    const v = (energy - this.golv - 0.05) * 4 * Math.min(1, hit / (body + 0.01) / 0.4);
+    this.o.surge = v > 0 ? (v < 1 ? v : 1) : 0;
+    this.musikMs = silent ? 0 : this.musikMs + ms;
+  }
   private blAccum = 0; private blKickSeq = -100; private envSeq = 0;   // TYDLIG BASGANG
   private blPrev1 = 0; private blPrev2 = 0; private blRef = 0.1; private blLastOnset = -100;
   private blOnsets = new Int32Array(32); private blOnsetPos = 0; private blTrough = 1;

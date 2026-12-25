@@ -13,13 +13,14 @@ export class LevelTracker {
     this.h = r.hop; this.ff = r.fft;
     stabilise(this);
   }
-  private aAtt = 0; private aRel = 0; private aIUp = 0; private aIDown = 0;
+  private aAtt = 0; private aRel = 0; private aIUp = 0; private aIDown = 0; private aLong = 0;
   /** Takterna ur hoppets längd (konstruktorn): utjämningen och intensiteten. */
   rates(dtHop: number): void {
     this.aAtt = 1 - Math.exp(-dtHop / 0.015);
     this.aRel = 1 - Math.exp(-dtHop / 0.4);
     this.aIUp = 1 - Math.exp(-dtHop / 1.5);
     this.aIDown = 1 - Math.exp(-dtHop / 3.0);
+    this.aLong = 1 - Math.exp(-dtHop / 5);
   }
   private intensityEma = 0.5;   // sektionsenergi
   private intensityFloor = 0.5;   // dess robusta P50-baslinje
@@ -68,6 +69,7 @@ export class LevelTracker {
     const x = Math.min(1, this.ff.rms * o.gain), p = o.lvlSmooth;
     o.level = x;
     o.lvlSmooth = p + (x - p) * (x > p ? this.aAtt : this.aRel);
+    o.long += (o.lvlSmooth - o.long) * this.aLong;   // VOLYMEN över 5 s
     this.intensityStep();
     this.zoneStep();
   }

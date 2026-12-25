@@ -67,18 +67,19 @@ export class FftOut {
 }
 /** NIVÅN. */
 export class LevelOut {
-  static readonly TRAD = { gain: 'S', envelope: 'S', level: 'S', lvlSmooth: 'IN', activeMs: 'IN', silentMs: 'S', intensity: 'IN', levelCeil: 'IN', inZone: 'S', gainLocked: 'S' } as const satisfies Taggat<LevelOut>;   // levelCeil: räknas bara i huvudtråden, workern får den i hopprecordet
-  gain = 1; envelope!: number; level = 0.5; lvlSmooth = 0; activeMs = 0; silentMs = -0; intensity = 0.5; levelCeil = 0.5; inZone = false; gainLocked = false;
+  static readonly TRAD = { gain: 'S', envelope: 'S', level: 'S', lvlSmooth: 'IN', activeMs: 'IN', silentMs: 'S', intensity: 'IN', levelCeil: 'IN', long: 'S', inZone: 'S', gainLocked: 'S' } as const satisfies Taggat<LevelOut>;   // levelCeil: räknas bara i huvudtråden, workern får den i hopprecordet
+  gain = 1; envelope!: number; level = 0.5; lvlSmooth = 0; activeMs = 0; silentMs = -0; intensity = 0.5; levelCeil = 0.5; long = 0; inZone = false; gainLocked = false;
   constructor() { stabilise(this); }
 }
 /** SPEKTRUMET. Banden är Float32Array. */
 export class SpectrumOut {
-  static readonly TRAD = { bandAbs: 'L', bandDbRaw: 'L', bandLvl: 'L', bandOn: 'L', fbOn: 'S', bigN: 'L', sink: 'S', hatHit: 'S', snareHit: 'S', bodyDb: 'UT' } as const satisfies Taggat<SpectrumOut>;
+  static readonly TRAD = { bandAbs: 'L', bandDbRaw: 'L', bandLvl: 'L', bandOn: 'L', fbOn: 'S', bigN: 'L', sink: 'S', hatHit: 'S', snareHit: 'S', voice: 'S', phraseIdx: 'S', bodyDb: 'UT' } as const satisfies Taggat<SpectrumOut>;
   readonly bandAbs = new Float32Array(8); readonly bandDbRaw = new Float32Array(8);   // absolut magnitud före AGC, rå dB
   readonly bandLvl = new Float32Array(8); readonly bandOn = new Float32Array(8); readonly fbOn = new Float32Array(8);
   bigN = 0;   // räknare: stor-FFT:er
   sink: ((mag: Float32Array, binHz: number) => void) | null = null;
   hatHit = 0; snareHit = 0;   // trumkittet: hi-hat och virvel
+  voice = 0; phraseIdx = 0;   // rösten och antal fraser
   bodyDb = 0.5;   // baskroppen: medel av de tre lägsta bandens råa dB
   constructor() { stabilise(this); }
 }
@@ -114,8 +115,8 @@ export class SectionOut {
 }
 /** BASEN. noteIdx/noteAtMs/notePrev = basnoterna. */
 export class BassOut {
-  static readonly TRAD = { beHi: 'S', beRef: 'S', beShort: 'S', energy: 'S', bassline: 'L', onsetsPerBeat: 'L', noteIdx: 'S', noteAtMs: 'S', notePrev: 'S', finns: 'K' } as const satisfies Taggat<BassOut>;
-  beHi = NaN; beRef = NaN; beShort = 0; energy = 0; bassline = 0; onsetsPerBeat = 0; noteIdx = 0; noteAtMs = -1e9; notePrev = 0; finns = true;
+  static readonly TRAD = { beHi: 'S', beRef: 'S', beShort: 'S', energy: 'S', bassline: 'L', onsetsPerBeat: 'L', noteIdx: 'S', noteAtMs: 'S', notePrev: 'S', surge: 'S', finns: 'K' } as const satisfies Taggat<BassOut>;
+  beHi = NaN; beRef = NaN; beShort = 0; energy = 0; bassline = 0; onsetsPerBeat = 0; noteIdx = 0; noteAtMs = -1e9; notePrev = 0; surge = 0; finns = true;
   constructor() { stabilise(this); }
   neutral(): void { this.beHi = 0; this.beRef = 0; }   // basen av: bassLevel 1 i stället för NaN
 }

@@ -48,8 +48,19 @@ export class SpectrumBands {
 specCopy = new Float32Array(0);specN = 0;  aBandLvl = 0;
   private onsetWarm = 0;   // Stor-FFT-rutor med signal i rad
   private dHat = 0; private dSnare = 0;
+  private vS = 0; private vGolv = 1; private vTystMs = 1e3; private aVoice = 0;
+  /** RÖSTEN 0..1: röstbandet (250 Hz-3,5 kHz) glättat 60 ms över ett krypande golv. En ny fras räknas när den är tillbaka efter 350 ms. */
+  voiceStep(hopMs: number): void {
+    const L = this.fbLvl, o = this.o;
+    this.vS += (0.25 * L[3] + 0.5 * L[4] + 0.25 * L[5] - this.vS) * this.aVoice;
+    this.vGolv = Math.min(this.vS, this.vGolv + hopMs * 0.00002);
+    const v = (this.vS - this.vGolv - 0.04) * 2.2;
+    o.voice = v > 0 ? (v < 1 ? v : 1) : 0;
+    if (o.voice > 0.08) { if (this.vTystMs > 350) o.phraseIdx++; this.vTystMs = 0; } else this.vTystMs += hopMs;
+  }
   /** Takterna ur hoppets längd (konstruktorn): bandnivån i stor-FFT:n, hi-hat och virvel. */
   rates(dtHop: number): void {
+    this.aVoice = 1 - Math.exp(-dtHop / 0.06);
     const bigDt = dtHop * BIG_EVERY;
     this.aBandLvl = 1 - Math.exp(-bigDt / 0.09);
     this.dHat = Math.exp(-dtHop / 0.06);

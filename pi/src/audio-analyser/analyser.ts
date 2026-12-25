@@ -80,6 +80,7 @@ export interface Frame {
   silent: boolean;   // TYSTNAD
   level: number;   // 0..1, auto-gained RMS
   levelVU: number;   // 0..1, ~200ms symmetriskt smoothat PÅ HOP-TAKT
+  levelLong: number;   // VOLYMEN: level följd över 5 s
   energy: number;   // 0..1, bass-band spectral energy
 
   centroid: number;   // mid/treble på 512-FFT:n är BORTA
@@ -115,8 +116,10 @@ export interface Frame {
   expectHighInMs: number; prevSection: string; sectionLevelVsHighDb: number; sectionBars: number;   // SEKTIONSMINNE + FORUTSAGELSE
   spec: Spectrum;   // Rikt spektrum + per-band onset
   specAbs: Spectrum;   // Absolut per-band magnitud före AGC, för Lotus ljusväg och bandandelar
+  voice: number; voicePhraseIdx: number;   // RÖSTEN 0..1, och antal fraser sedan start
   bodyDb: number;   // BASKROPPEN I RA dB
   bassEnergy: number; bassEnergyShort: number; bassLevel: number;   // BASENERGIN 0..1
+  bassSurge: number;   // BASVALLEN 0..1: basen över sitt eget golv
   bassNoteIdx: number; bassNoteAtMs: number;   // BASNOTERNA: antal basnoter sedan start, och när den senaste kom (performance.now-ms)
   inputRms: number;   // INGÅNGENS NIVÅ UTAN AGC: fönstrets rms före förstärkningen, RÅ per hopp (ingen utjämning: analysatorn ger information, effekten formar)
   subShare: number; midHiShare: number;   // SPEKTRUMETS ANDELAR: sub (20-60 Hz) resp. 250 Hz-16 kHz av de åtta bandens absoluta magnitud
@@ -523,9 +526,9 @@ export class Analyser {
     this.bounds = PROFILE.latgransUrLjudet && h.role !== 'slow' ? new BoundaryDetector(() => this.wallNow()) : null;
     if (this.bounds) { const b = this.bounds; this.f.spectrum.sink = (mag, binHz) => b.pushSpectrum(mag, binHz); }
     this.outFrame = {
-      silent: true, level: 0, levelVU: 0, energy: 0, centroid: 0, flux: 0,
+      silent: true, level: 0, levelVU: 0, levelLong: 0, energy: 0, centroid: 0, flux: 0,
       kick: false, gain: 1, bpm: 0, bpmConfidence: 0, intensity: 0.5, intensityHold: 0.5,
-      dropCount: 0, miniDropCount: 0, dropBuildCount: 0, dropDemoted: 0, dropSpaced: 0, nearDropDb: 0, nearDipDb: 0, liftDb: 0, stopCount: 0, stopS: 0, dropMiniBack: 0, dropKeys: 0, dropNear: 0, bodyDb: 0, bassEnergy: 0, bassEnergyShort: 0, bassLevel: 1, bassNoteIdx: 0, bassNoteAtMs: -1e9, inputRms: 0, subShare: 0, midHiShare: 0, levelInZone: false, levelBreaking: false, buildUp: 0, sectionBuildProg: 0, inRiser: false, profile: this.f.character.profile, kickAnchorMs: 0,
+      dropCount: 0, miniDropCount: 0, dropBuildCount: 0, dropDemoted: 0, dropSpaced: 0, nearDropDb: 0, nearDipDb: 0, liftDb: 0, stopCount: 0, stopS: 0, dropMiniBack: 0, dropKeys: 0, dropNear: 0, voice: 0, voicePhraseIdx: 0, bodyDb: 0, bassEnergy: 0, bassEnergyShort: 0, bassLevel: 1, bassSurge: 0, bassNoteIdx: 0, bassNoteAtMs: -1e9, inputRms: 0, subShare: 0, midHiShare: 0, levelInZone: false, levelBreaking: false, buildUp: 0, sectionBuildProg: 0, inRiser: false, profile: this.f.character.profile, kickAnchorMs: 0,
       kickAtMs: 0, barShift: -1, beatPhaseMs: 0, beatPhaseConf: 0, beatTrust: 0, section: 'intro', sectionAgeMs: 0, sectionIndex: 0, sectionTier: 1, repeatSim: 0, repeatAgoMs: 0, expectHighInMs: -1, prevSection: '', sectionLevelVsHighDb: 0, sectionBars: 0,
       spec: this.outSpec, specAbs: this.outSpecAbs, onset: this.outOnset, drum: this.outDrum, stenarAv: stenarAv(this.f),
     };
@@ -562,6 +565,7 @@ export class Analyser {
     this.bands.bigTick();
     }
     this.bands.fastBandStep(samples);
+    this.bands.voiceStep(hopMs);
     if (kk.kick) h.kickHit = 1;
     else h.kickHit = h.kickHit * this.dKick;
     const nowWallA = this.wallNow();
@@ -611,12 +615,14 @@ export class Analyser {
     dr.kick = h.kickHit; dr.snare = sp.snareHit; dr.hat = sp.hatHit; dr.bass = L[2];
 
     const f = this.outFrame;
-    f.silent = lv.lvlSmooth <= this.silenceLevel; f.level = lv.lvlSmooth; f.levelVU = this.lvlVU;
+    f.silent = lv.lvlSmooth <= this.silenceLevel; f.level = lv.lvlSmooth; f.levelVU = this.lvlVU; f.levelLong = lv.long;
     f.energy = ff.engSmooth;
     f.centroid = ff.centSmooth; f.flux = fluxNorm; f.kick = kick; f.gain = lv.gain;
     if (!this.hopLane) { f.bpm = ck.bpm; f.bpmConfidence = ck.conf; }   // delat: svaret har skrivit tempot i ramen
     f.intensity = intensity; f.kickAnchorMs = kk.beatAnchorMs;
+    f.voice = sp.voice; f.voicePhraseIdx = sp.phraseIdx;
     f.bodyDb = bodyNow; f.bassEnergy = f.silent ? 0 : bo.energy; f.bassEnergyShort = f.silent ? 0 : bo.beShort; f.bassLevel = Math.pow(10, (bo.beHi - bo.beRef) / 20);
+    this.bass?.surgeStep(ff.engSmooth, O[1] + O[0], L[1] + L[0], f.silent); f.bassSurge = bo.surge;
     f.bassNoteIdx = bo.noteIdx; f.bassNoteAtMs = bo.noteAtMs;
     f.inputRms = ff.rms;
     { const hi = A[3] + A[4] + A[5] + A[6] + A[7], tot = A[0] + A[1] + A[2] + hi + 1e-9; f.subShare = A[0] / tot; f.midHiShare = hi / tot; }
