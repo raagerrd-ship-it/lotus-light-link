@@ -53,6 +53,7 @@ export const AG_NIVA = 0.16;
 const AG_DEFAULT = 12;            // olärd volym utan grannar: hellre för högt (faller direkt) än för lågt (kryper 1 dB per 10 min)
 const AG_DB_PER_VOL = 0.6;        // olärd volym utanför de lärda: närmaste granne flyttad så här många dB per volymsteg (mätt: 20 dB mellan vol 12 och 45, 08-25)
 const AG_CLIP_FRAMES = 3;         // 3 bandramar (~24 ms) — ett ensamt knäpp sänker inte
+const AG_VANTA_FRAMES = 2;        // bandramar efter en sänkning utan mätning: analysatorns fönster (512 sampel, 10,7 ms) bär ännu sampel med den gamla gainen
 const AG_UP_DB_PER_MIN = 0.1;     // 1 dB per 10 min musik utan att nå taket
 const AG_SILENCE_RMS = 0.003;     // under detta (−50 dBFS före gain) är det inte musik → ingen uppkrypning
 const AG_SETTLE_MS = 3000;        // efter volymbyte (Sonos-rampen) och efter micens första ljud (micens insvängning): ingen inlärning
@@ -63,6 +64,7 @@ let lastSonosVol: number | null = null;
 let agVolChangedAt = -1e9;
 let agLearnAllowed = false;
 let agClipRun = 0;
+let agVanta = 0;
 let agClipMax = 0;
 let agUpAt = 0;
 let agSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -114,9 +116,10 @@ export function autoGainFrame(rms: number, micSjuk: boolean): void {
   const now = performance.now();
   if (!agLearnAllowed || !(lastSonosVol != null && lastSonosVol > 0) || micSjuk
       || now - agVolChangedAt < AG_SETTLE_MS || !(rms > 0)) {
-    agClipRun = 0; agClipMax = 0; agUpAt = now;
+    agClipRun = 0; agVanta = 0; agClipMax = 0; agUpAt = now;
     return;
   }
+  if (agVanta > 0) { agVanta--; agUpAt = now; return; }
   if (rms * micGainAuto > AG_NIVA) {
     agClipRun++;
     if (rms > agClipMax) agClipMax = rms;
@@ -124,7 +127,7 @@ export function autoGainFrame(rms: number, micSjuk: boolean): void {
       const was = micGainAuto;
       setAutoGain(AG_NIVA / agClipMax);
       dlog(`[ALSA] Ingångens gain vol=${lastSonosVol}: taket → ${was.toFixed(2)}x → ${micGainAuto.toFixed(2)}x`);
-      agClipRun = 0; agClipMax = 0;
+      agClipRun = 0; agClipMax = 0; agVanta = AG_VANTA_FRAMES;
     }
     agUpAt = now;
     return;
