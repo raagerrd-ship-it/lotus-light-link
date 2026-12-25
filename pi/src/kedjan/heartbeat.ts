@@ -73,7 +73,7 @@ export class LotusHeartbeat implements HeartbeatBlock<LotusInfo, DirigentVal, Lo
     if (!(this._takV > 0) || tak <= this._takV) this._takV = tak; else this._takV += (tak - this._takV) * Math.min(1, tickMs / Math.max(1, H / 2));
     let form = this._takV * ljus.puls;
     // ── 5. UTTONINGEN (som i ladan): upp direkt, håll, sedan fall. Tystnad släcker direkt (släck är släck).
-    if (tyst) { this._utLvl = 0; this._utPeakAt = 0; }
+    if (tyst) { form = 0; this._utLvl = 0; this._utPeakAt = 0; }
     else { const holding = t - this._utPeakAt < UTTONING.hallMs, fall = holding ? this._utLvl : this._utLvl * Math.exp(-(tickMs / 1000) / UTTONING.fallS);
       if (form >= fall) { if (form > this._utLvl + 0.005 || !holding) this._utPeakAt = t; this._utLvl = form; } else { this._utLvl = fall; form = fall; } }
     // JÄMN KURVA (jokern j1). 1) Samma visningsögonblick = samma ljus (a3b del C): två ticks för samma paket fick förut olika
