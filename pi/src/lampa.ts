@@ -251,10 +251,10 @@ export class Lampa {
     }
   }
 
-  setMicSafeMode(on: boolean): void {
-    if (this.micSafeMode === on) return;
-    this.micSafeMode = on;
-    if (!on) return;
+  /** Micens återställningssteg är slut (micRecovery.ts). Gäller tills motorn startas om: ingen väg tillbaka under drift. */
+  micGavUpp(): void {
+    if (this.micSafeMode) return;
+    this.micSafeMode = true;
     // Ticken skriver inte längre: keep-alive tar över länken och bär idle-färgen till lampan.
     if (this.owner === 'active') { this.owner = 'idle'; clearQueuedWrite(); }
     this.forceIdleNow();

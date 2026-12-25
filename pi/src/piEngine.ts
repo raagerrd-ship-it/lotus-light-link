@@ -136,7 +136,7 @@ export class PiLightEngine {
   async shutdownToIgnition(): Promise<void> { return this._lampa.shutdownToIgnition(); }
   getIdleEnteredAt(): number | null { return this._lampa.getIdleEnteredAt(); }
   isMicPausedForIdle(): boolean { return this._lampa.isMicPausedForIdle(); }
-  setMicSafeMode(on: boolean): void { this._lampa.setMicSafeMode(on); }
+  micGavUpp(): void { this._lampa.micGavUpp(); }
   isMicSafeMode(): boolean { return this._lampa.micSafeMode; }
 
   // ── Drift (GC) ──

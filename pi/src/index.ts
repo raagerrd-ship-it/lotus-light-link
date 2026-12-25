@@ -322,7 +322,7 @@ async function main() {
         let lastContentTick = engineInstance?.getDiagnostics?.().tickCount ?? 0;
         let lastContentAudioCb = alsaMic?.getAudioCbStats?.().count ?? 0;
 
-        const onGiveUp = () => { try { engineInstance?.setMicSafeMode?.(true); } catch {} };
+        const onGiveUp = () => { try { engineInstance?.micGavUpp(); } catch {} };
 
         everySeconds(2, () => {
           try {
