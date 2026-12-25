@@ -1,8 +1,8 @@
 # md5 (CRLF->LF) av de gemensamma filerna - samma i lotus-light-link och dmx-control. Skrivs av analyser_shared.py --write
 52a9f29bbaac318c44ec761b18dff33d analyser.ts
-8f35bf7350a6851cb6b25b35a87eacf8 analyserFack.ts
+3d8195f140ac2a511495c3748b813a88 analyserFack.ts
 2593221572be706e3bb477b1fc3b20ab analyserProfileBas.ts
-b449f9a3525c4b7c6043e1bbbef58ea1 analyserDrop.ts
+c131a21784ffbe4cea0dc0380435696a analyserDrop.ts
 771230536fbcffccbb90413510e2bdbe analyserSection.ts
 7af81467095d34b1528011ed701ddf9b analyserSpectrum.ts
 f1352f283d6e4368c0a9c8b7aa842ad0 analyserLevel.ts
@@ -14,7 +14,7 @@ c390efce867e6f2d7955e82938ee254a analyserFft.ts
 17892a785b0a1c45df307b7234141a13 split.ts
 ff4b367cc86fe4d6ce5eab68bf44426a slowWorker.ts
 61b4af7a76b97f67ff28dcb80159fd0e analyserClock.ts
-8b75539ef3398c9a39bca170ded1f330 analyserClockTempo.ts
+78a0040229ce7169e9537cd5c3be06bb analyserClockTempo.ts
 328bd18264816fd626c860e022e2fd2d analyserClockPhase.ts
 d3c43f065a0ddd9cc760b01f59ad32a1 analyserClockBar.ts
 507afb54670dfb1bdb549305ee0b6435 analyserClockTrust.ts

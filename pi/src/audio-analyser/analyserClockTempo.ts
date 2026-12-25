@@ -514,7 +514,7 @@ export class TempoSearch {
         }
         bpm = this.octaveHigh || this.octaveLowLaps >= TG_OCT_LO_N ? 2 * lowBpm : lowBpm;
       }
-      // VITTNEN: omröstningen och simuleringen får sista ordet
+      // VITTNEN: omröstningen, sedan självlikheten (sim = similarity) som får sista ordet
       {
         const before = this.tempoBpm;
         const voted = Math.min(159.9, Math.max(80, this.voteTempo(bpm, now)));
@@ -645,7 +645,7 @@ export class TempoSearch {
     return (bassTop / (bassTotal / n)) * (highTop / (highTotal / n));
   }
 
-  /** Är a ett syskon till b? */
+  /** Är bpm ett syskontempo till other? */
   private isSibling(bpm: number, other: number): boolean {
     for (let i = 0; i < PW_Q.length; i++) {
       let alt = other * PW_Q[i];
@@ -796,7 +796,7 @@ export class TempoSearch {
     return candidate;
   }
 
-  /** Upprepar sig mönstret på steget k i fönstrets senare halva? */
+  /** Upprepar sig mönstret på tempot vid step i fönstrets senare halva? */
   private simRepeats(step: number, now: number): boolean {
     const mask = PW_RING - 1;
     let lo = 0;

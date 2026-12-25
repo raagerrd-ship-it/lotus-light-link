@@ -187,6 +187,7 @@ export class DropDetector {
     const now = this.hop.nowWall;
     const body = this.spectrum.bodyDb;
     const dt = this.hop.dtHop;
+    // BASKROPP OCH DISKANT: envelopperna, taket och sega toppen
     this.bodyEnv += (body - this.bodyEnv) * Math.min(1, dt / 0.35);
     this.bodyFast += (body - this.bodyFast) * Math.min(1, dt / BODY_FAST_S);
     const bodyPeek = this.bodyFast;
@@ -207,6 +208,7 @@ export class DropDetector {
     this.flankStep(now, dt);
     this.liftStep(now, dt, body);
 
+    // FRÅNVARO: hur länge basen varit borta, och när den kom tillbaka
     if (this.bodyEnv < this.bodyCeil - BODY_GONE_DB) {
       this.bodyGoneMs += dt * 1000;
       if (this.bodyGoneMs >= BODY_GONE_MIN_MS) {
@@ -226,6 +228,7 @@ export class DropDetector {
         }
       }
     }
+    // STIGNING: baskroppen mot det lägsta den senaste halva sekunden
     const history = this.riseHistory;
     const size = history.length;
     const oldest = history[(this.riseHistoryPos + size - this.riseHistoryLen) % size];
@@ -255,6 +258,7 @@ export class DropDetector {
       || (DROP_RISE_LOW_DB > 0 && bodyRise > DROP_RISE_LOW_DB && this.bodyPeak - bodyPeek < DROP_RISE_LOW_Q);
     const bodyOnset = riseOk && landsHigh && now - this.bodyGoneAt < 6000;
 
+    // SLAM-KANDIDATENS FÖNSTER: öppnas av anslaget, en gång per frånvaro
     const sinceDrop = now - this.out.lastDropMs;
     const stronger = bodyRise > this.slamRise + DROP_ESCALATE_DB;
     const dropSpacingOk = sinceDrop > DROP_LONG_MS || (sinceDrop > DROP_SHORT_MS && stronger);
@@ -267,6 +271,7 @@ export class DropDetector {
       this.slamArmedEpisode = this.bodyGoneEpisode;
     }
     const armed = bodyOnsetEdge || now < this.slamArmedTo;
+    // KICK-LUCKOR OCH NYCKLAR: dropens och minidropens lucka, sedan dörrarna
     if (this.flankTop < this.bodyCeil - FLANK_GONE_DB) {
       this.gapMs += dt * 1000;
       if (this.gapMs >= MINI_TOPGONE_MS) {
@@ -290,6 +295,7 @@ export class DropDetector {
     const newest = history[(this.riseHistoryPos + size - 1) % size];
     const riseFloor = newest < riseFrom ? newest : riseFrom;
     this.keysStep(now, bodyPeek, riseFloor);
+    // SLAM-KANDIDATEN: håller anslaget för grindarna?
     const fullSlam = this.bodyPeak - bodyPeek < DROP_QUALITY_DB;
     if (DROP_TRACE && bodyOnsetEdge && !(dropSpacingOk && fullSlam)) {
       console.log(`[dropedge] rise ${bodyRise.toFixed(1)} underPeak ${(this.bodyPeak - this.bodyFast).toFixed(1)} fast ${this.bodyFast.toFixed(1)} peak ${this.bodyPeak.toFixed(1)} goneAgo ${((now - this.bodyGoneAt)/1000).toFixed(1)}s spacingOk ${dropSpacingOk} sinceDrop ${(sinceDrop/1000).toFixed(1)}s`);
@@ -522,7 +528,7 @@ export class DropDetector {
     }
   }
 
-  /** Transporten: workern packar dropens UT-fält i storblocket (drainBig), huvudtråden packar upp (pushBig). */
+  /** Transporten: workern packar dropens UT-fält i storblocket (fillStor), huvudtråden packar upp (pullBig). */
   pack(block: Float64Array): void {
     const out = this.out;
     block[P.dropCount] = out.dropCount;

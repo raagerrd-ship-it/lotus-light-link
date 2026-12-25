@@ -36,7 +36,7 @@ export interface Cfg { audio: { rate: number }; fft: { size: number; hop: number
 export type Role = 'all' | 'fast' | 'slow';
 
 // TRÅDARNA: en tagg per fält = var fältet skrivs när analysatorn är delad. Anteckningar: docs/analysator/analyserFack.md
-/** S huvudtråden, L workern, IN huvudtråden före pushBig (recordet bär det till workern), UT workern (blocket bär det till huvudtråden), K konstruktorn. */
+/** S huvudtråden, L workern, IN huvudtråden före pullBig (recordet bär det till workern), UT workern (blocket bär det till huvudtråden), K konstruktorn. */
 export type Tag = 'S' | 'L' | 'IN' | 'UT' | 'K';
 export type Trad = 'S' | 'L';
 type Synlig = { S: 'S' | 'IN' | 'UT' | 'K'; L: 'L' | 'IN' | 'UT' | 'K' };
