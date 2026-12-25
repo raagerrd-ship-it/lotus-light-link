@@ -1,4 +1,4 @@
-/** DELAD ANALYSATOR (2026-09-21): transporten mellan den SNABBA tråden (ljudvägen: FFT, band, onset, kick, nivå, drop — måste svara inom en hop) och den LÅNGSAMMA (tempo, gridfas, sektioner, upprepning — sekunder är ok). Anteckningar (kommentarerna som stod i koden): docs/analysator/split.md */
+/** DELAD ANALYSATOR: transporten mellan den SNABBA tråden (ljudvägen: FFT, band, onset, kick, nivå, drop — måste svara inom en hop) och den LÅNGSAMMA (tempo, gridfas, sektioner, upprepning — sekunder är ok). Anteckningar: docs/analysator/split.md */
 
 import { trustStep } from "./analyserClock.js";   // tilliten utjämnas i hoppets tid
 import { platser, antal } from "./analyserFack.js";
@@ -25,9 +25,9 @@ export function lostFlags(before: number, after: number, ownFlags: number): numb
   return lost;
 }
 
-export const C_WRITE = 0;   // Kontrollord: antal skrivna poster (kedjan steg 11N)
+export const C_WRITE = 0;   // Kontrollord: antal skrivna poster
 export const C_READ = 1;   // antal lästa records (postens 100 Hz-del)
-export const C_FORM_SEQ = 2;   // seqlock för svarets formdel (kedjan steg 12; förr tillståndsblocket på ord 2 och storblocket på ord 10)
+export const C_FORM_SEQ = 2;   // seqlock för svarets formdel
 export const C_WAITING = 3;   // 1 = workern ligger i Atomics.wait
 
 /** SEQ-WRAP. */
@@ -41,8 +41,8 @@ export const S_REC_SEQ = 0, S_PROCESSED = 4, S_LAG_MS = 5, S_LAG_MAX = 6,
 export const SECTIONS = ['', 'intro', 'low', 'build', 'high', 'break'];
 export function sectionCode(s: string): number { const i = SECTIONS.indexOf(s); return i < 0 ? 0 : i; }
 
-export interface SplitBuffers { ctrl: SharedArrayBuffer; svar: SharedArrayBuffer;   // SVARET (kedjan steg 12): ett block, klockdelen och formdelen (svarDelar)
-  post: SharedArrayBuffer; postPcm: SharedArrayBuffer; spec: SharedArrayBuffer }   // POSTRINGEN (kedjan steg 11N), spektra
+export interface SplitBuffers { ctrl: SharedArrayBuffer; svar: SharedArrayBuffer;   // SVARET: ett block, klockdelen och formdelen (svarDelar)
+  post: SharedArrayBuffer; postPcm: SharedArrayBuffer; spec: SharedArrayBuffer }   // POSTRINGEN, spektra
 
 /** Meddelanden main ↔ worker. */
 export type WorkerMsg = { type: 'stop' } | { type: 'crash' };
@@ -50,7 +50,7 @@ export type WorkerMsg = { type: 'stop' } | { type: 'crash' };
 export interface WorkerData { cfg: unknown; buffers: SplitBuffers; resumeSeq: number ; sync?: boolean ;   // senast lästa record
   part?: 'all' | 'lane' | 'slow'  }   // två trådar med stora vägen
 
-/** Buffertarna: EN postring in (kedjan steg 11N; förr recordringen, storringen och taktringen), ETT svarsblock ut (kedjan steg 12; förr tillståndsblocket, storblocket och klockans block) och spektra. */
+/** Buffertarna: EN postring in, ETT svarsblock ut och spektra. */
 export function createSplitBuffers(): SplitBuffers {
   return {
     ctrl: new SharedArrayBuffer(16 * 4), svar: new SharedArrayBuffer(SVAR_LEN * 8),
@@ -59,7 +59,7 @@ export function createSplitBuffers(): SplitBuffers {
   };
 }
 
-/** Skriv en del av svaret under seqlock. Udda ord från start = förra workern dog mitt i en skrivning (12-24): ordet förblir udda tills fyllningen
+/** Skriv en del av svaret under seqlock. Udda ord från start = förra workern dog mitt i en skrivning: ordet förblir udda tills fyllningen
  *  är klar, så huvudtråden behåller sin senaste hela kopia och ser aldrig det halvskrivna blocket. */
 export function stateWrite(ctrl: Int32Array, state: Float64Array, fill: (s: Float64Array) => void, word = C_FORM_SEQ): void {
   const u = Atomics.load(ctrl, word) | 1;
@@ -106,16 +106,16 @@ export function syncWait(ctrl: Int32Array, word: number, ready: () => boolean): 
   throw new Error('analyser-split sync: workern svarar inte (30 s)');
 }
 
-export const POST_N = 4096, POST_PCM = 128;   // POSTEN (kedjan steg 11N): EN väg in, en post per hopp (4096 poster = 10,9 s), högst 128 sampel ljud per post
+export const POST_N = 4096, POST_PCM = 128;   // POSTEN: EN väg in, en post per hopp (4096 poster = 10,9 s), högst 128 sampel ljud per post
 export const P_SEQ = 0, P_N = 1, P_ENVF = 2, P_NOW = 3,   // postens kärna: nummer, antal sampel, 100 Hz-steget slog, Date.now när posten skrevs (bara eftersläpningen; musikens tid är hop.nowWall)
-  P_REC = 4, P_PERF = 5, P_FLAGS = 6, P_HINT_MS = 7, P_VCLOCK = 8, P_FLAGCNT = 9,   // 100 Hz-delen (förr recordet): recordets nummer (0 = inget), tiden, kommandona, flaggräknarna
-  P_TS = 10, P_ANCHOR = 11, P_KICKAT = 12, P_ON_KICK = 13, P_ON_HIMID = 14, P_ON_TREBLE = 15,   // klockans del (förr taktringen, HopLaneFast.write)
+  P_REC = 4, P_PERF = 5, P_FLAGS = 6, P_HINT_MS = 7, P_VCLOCK = 8, P_FLAGCNT = 9,   // 100 Hz-delen: recordets nummer (0 = inget), tiden, kommandona, flaggräknarna
+  P_TS = 10, P_ANCHOR = 11, P_KICKAT = 12, P_ON_KICK = 13, P_ON_HIMID = 14, P_ON_TREBLE = 15,   // klockans del (HopLaneFast.write)
   P_SA_SUB = 16, P_SA_KICK = 17, P_SA_BASS = 18, P_SA_LOWMID = 19, P_SA_MID = 20, P_SA_HIMID = 21, P_SA_TREBLE = 22,
-  P_BOUND = 23, P_QUIET = 24, P_SURE = 25;   // låtgränsen (trackBoundaries, förr H_BOUND), tystnaden, Sonos-gränsen säker
+  P_BOUND = 23, P_QUIET = 24, P_SURE = 25;   // låtgränsen (trackBoundaries), tystnaden, Sonos-gränsen säker
 export const C_BIG_READ = 9, C_WAITING_B = 11 ;   // högerspaltens lästa poster (ord 4, 8 och 10 lediga)
 export const BS_SEQ = 0, BS_SPEC_N = 1, BS_SKIPPED = 2;   // formdelens storbit (kärnan)
 
-// FACKENS PLATSER (steg 18) ur taggarna (analyserFack.ts TRAD): IN följer postens kärna (kedjan steg 11N), UT svarets formdel: storbiten BS och sektionsbiten S (klockans platser i S står tomma, tempot går i klockdelen).
+// FACKENS PLATSER ur taggarna (analyserFack.ts TRAD): IN följer postens kärna, UT svarets formdel: storbiten BS och sektionsbiten S (klockans platser i S står tomma, tempot går i klockdelen).
 export const B = platser('IN', ['hop', 'fft', 'level', 'spectrum', 'kick', 'bass', 'riser', 'drop', 'character', 'section'], P_SURE + 1);
 export const BS = platser('UT', ['hop', 'level', 'spectrum', 'kick', 'bass', 'riser', 'drop', 'character'], BS_SKIPPED + 1);
 export const S = platser('UT', ['clock', 'section'], S_LOST_FLAGS + 1);
@@ -130,7 +130,7 @@ export const FS_HOP_SEQ = 0, FS_BEAT = 1 , FS_ANCHOR = 2, FS_BPM = 3, FS_BCONF =
   FS_PROCESSED = 13, FS_LAG_MS = 14, FS_LAG_MAX = 15, FS_BUSY_US = 16, FS_BUSY_MAX_US = 17, FS_SKIPPED = 18,
   FS_BARK = 19 ;
 export const FEED_STATE_LEN = 20;
-/** SVARET (kedjan steg 12): ett block i två delar. Klockdelen (FS_*, seqlock C_FEED_SEQ) och formdelen: sektionsbiten S och storbiten BS under ett seqlock (C_FORM_SEQ). Platserna i varje bit är som förr. */
+/** SVARET: ett block i två delar. Klockdelen (FS_*, seqlock C_FEED_SEQ) och formdelen: sektionsbiten S och storbiten BS under ett seqlock (C_FORM_SEQ). */
 export const SVAR_FORM = FEED_STATE_LEN, SVAR_STOR = SVAR_FORM + STATE_LEN, SVAR_LEN = SVAR_STOR + BIG_STATE_LEN;
 export function svarDelar(b: SplitBuffers): { klocka: Float64Array; sektion: Float64Array; stor: Float64Array } {
   return { klocka: new Float64Array(b.svar, 0, FEED_STATE_LEN), sektion: new Float64Array(b.svar, SVAR_FORM * 8, STATE_LEN), stor: new Float64Array(b.svar, SVAR_STOR * 8, BIG_STATE_LEN) };
@@ -143,7 +143,7 @@ export interface HopGrid { anchorMs: number; bpm: number; confidence?: number }
 export interface HopCfg { beat?: HopGrid | null; beatErr?: number }
 export interface HopTarget { setClockGrid?(g: HopGrid | null): void; trackBoundaries?: number; quietMs?: number; boundSure?: boolean; bodyUnderDb?: number;
    setClock?(bpm: number, conf: number): void }   // EN KÄLLA
-/** Workerns analysator sedd av taktvägen: klockan skriver tempot (Analyser.setClock, spärren bpm > 40) och läser baskroppen (droppets bodyUnderDb, kedjan steg 5). */
+/** Workerns analysator sedd av taktvägen: klockan skriver tempot (Analyser.setClock, spärren bpm > 40) och läser baskroppen (droppets bodyUnderDb). */
 export interface LaneReader { setClock(bpm: number, conf: number): void; readonly bodyUnderDb: number }
 /** Systemets taktmatning. */
 export interface HopFeed { update(frame: HopFrame, cfg: HopCfg, an: HopTarget, now: number): void;  barKnown?(): boolean }   // EN ETTA
@@ -160,7 +160,7 @@ export class HopLaneFast {
   constructor(b: SplitBuffers, private readonly sync = false) {
     this.ctrl = new Int32Array(b.ctrl); this.state = svarDelar(b).klocka;
   }
-  /** Klockans del av hoppets post (kedjan steg 11N, förr taktringen): skrivs i Analyser.post. on = onset per band, sa = absolut magnitud per band. */
+  /** Klockans del av hoppets post: skrivs i Analyser.post. on = onset per band, sa = absolut magnitud per band. */
   write(r: Float64Array, o: number, seq: number, anchorMs: number, kickAtMs: number, on: Float32Array, sa: Float32Array, an: HopTarget): void {
     this.seq = seq;
     r[o + P_TS] = performance.timeOrigin + performance.now();
@@ -177,7 +177,7 @@ export class HopLaneFast {
     const b = cfg.beat; f.bpm = b ? b.bpm : 0; f.bpmConfidence = b ? (b.confidence ?? 0) : 0; this.clockBpm = f.bpm; this.clockConf = f.bpmConfidence;
     { const dt = this.trustAt > 0 ? now - this.trustAt : 0; this.trustAt = now; f.beatTrust = this.trust = trustStep(this.trust, f.bpmConfidence, cfg.beatErr ?? 0, dt > 250 ? 250 : dt); }
   }
-  /** Lås-läget: klockdelen för hoppets post är skriven. En gång, inte en closure per hopp (allokeringen 12-01). */
+  /** Lås-läget: klockdelen för hoppets post är skriven. En gång, inte en closure per hopp. */
   private readonly klockKlar = (): boolean => this.sr.read(this.ctrl, this.state, this.s, C_FEED_SEQ) && this.s[FS_HOP_SEQ] >= this.seq;
   private apply(cfg: HopCfg, an: HopTarget): void {
     const s = this.s, ctrl = this.ctrl;
@@ -202,7 +202,7 @@ export class HopLaneFast {
   }
 }
 
-/** Taktvägen, långsamma sidan: klockan i workern, läser posterna (kedjan steg 11N). */
+/** Taktvägen, långsamma sidan: klockan i workern, läser posterna. */
 export class HopLaneSlow {
   private readonly ctrl: Int32Array; private readonly ring: Float64Array; private readonly state: Float64Array;
   private seq: number; private processed: number;
@@ -211,7 +211,7 @@ export class HopLaneSlow {
     onset: { kick: 0.5, highMid: 0.5, treble: 0.5 }, specAbs: { sub: 0.5, kick: 0.5, bass: 0.5, treble: 0.5, lowMid: 0.5, mid: 0.5, highMid: 0.5 } };
   private readonly cfg: HopCfg = { beat: undefined, beatErr: undefined };
   private grid: HopGrid | null = null;
-  private an: LaneReader | null = null;   // workerns analysator (EN TEMPOKÄLLA, kedjan steg 4)
+  private an: LaneReader | null = null;   // workerns analysator (EN TEMPOKÄLLA)
   private readonly target: HopTarget = { trackBoundaries: 0, quietMs: 0, setClockGrid: (g) => { this.grid = g; },
     setClock: (bpm, conf) => { this.an?.setClock(bpm, conf); } };   // klockan skriver tempot direkt i workerns analysator
   constructor(b: SplitBuffers, private readonly feed: HopFeed, private readonly notify = false) {
@@ -231,12 +231,12 @@ export class HopLaneSlow {
       if (r[o + P_SEQ] !== seq) { this.skipped++; continue; }
       const t0 = performance.now();
       this.target.trackBoundaries = r[o + P_BOUND]; this.target.quietMs = r[o + P_QUIET]; this.target.boundSure = r[o + P_SURE] === 1;
-      this.target.bodyUnderDb = this.an ? this.an.bodyUnderDb : 0;   // baskroppen ur workerns drop (kedjan steg 5)
+      this.target.bodyUnderDb = this.an ? this.an.bodyUnderDb : 0;   // baskroppen ur workerns drop
       fr.kickAnchorMs = r[o + P_ANCHOR]; fr.kickAtMs = r[o + P_KICKAT];
       fr.onset.kick = r[o + P_ON_KICK]; fr.onset.highMid = r[o + P_ON_HIMID]; fr.onset.treble = r[o + P_ON_TREBLE];
       fr.specAbs.sub = r[o + P_SA_SUB]; fr.specAbs.kick = r[o + P_SA_KICK]; fr.specAbs.bass = r[o + P_SA_BASS]; fr.specAbs.treble = r[o + P_SA_TREBLE];
       fr.specAbs.lowMid = r[o + P_SA_LOWMID]; fr.specAbs.mid = r[o + P_SA_MID]; fr.specAbs.highMid = r[o + P_SA_HIMID];
-      this.feed.update(fr, this.cfg, this.target, r[o + B.hop.nowWall]);   // MUSIKENS TID (12-24): analysatorns väggklocka, samma som kickAtMs
+      this.feed.update(fr, this.cfg, this.target, r[o + B.hop.nowWall]);   // MUSIKENS TID: analysatorns väggklocka, samma som kickAtMs
       const t1 = performance.now(), us = (t1 - t0) * 1000;
       this.busyEmaUs = this.busyEmaUs === 0 ? us : this.busyEmaUs + 0.02 * (us - this.busyEmaUs);
       if (us > this.busyMaxUs) this.busyMaxUs = us;
@@ -251,7 +251,7 @@ export class HopLaneSlow {
     }
     return n;
   }
-  /** Klockdelens fyllning, en gång (allokeringen 12-01: förr en ny closure per drain). lagMs = senaste postens eftersläp. */
+  /** Klockdelens fyllning, en gång. lagMs = senaste postens eftersläp. */
   private lagMs = 0;
   private readonly fillKlocka = (s: Float64Array): void => {
     const b = this.cfg.beat, g = this.grid;

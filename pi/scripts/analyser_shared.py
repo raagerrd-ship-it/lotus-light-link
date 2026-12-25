@@ -14,7 +14,8 @@ Syskonets kallkatalog: env ANALYSER_SIBLING, annars standardplatsen bredvid dett
 import hashlib, os, sys
 
 SHARED = ['analyser.ts', 'analyserFack.ts', 'analyserProfileBas.ts', 'analyserDrop.ts', 'analyserSection.ts', 'analyserSpectrum.ts', 'analyserLevel.ts', 'analyserKick.ts', 'analyserRiser.ts',
-          'analyserBass.ts', 'analyserCharacter.ts', 'analyserFft.ts', 'split.ts', 'slowWorker.ts', 'analyserClock.ts', 'boundaryDetector.ts']   # analyserClock.ts: EN KLOCKA i analysatorn (entempo 11-09); boundaryDetector.ts: låtgränsen (ritningen steg 12, 11-30)
+          'analyserBass.ts', 'analyserCharacter.ts', 'analyserFft.ts', 'split.ts', 'slowWorker.ts', 'analyserClock.ts',
+          'analyserClockTempo.ts', 'analyserClockPhase.ts', 'analyserClockBar.ts', 'analyserClockTrust.ts', 'boundaryDetector.ts']   # analyserClock*.ts: klockan och dess fyra delar; boundaryDetector.ts: låtgränsen (ritningen steg 12, 11-30)
 MANIFEST = 'ANALYSER_SHARED.md5'
 
 

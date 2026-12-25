@@ -1,4 +1,4 @@
-/**  KICKDETEKTORN (utbruten ur analyser.ts 2026-11-14). Anteckningar (kommentarerna som stod i koden): docs/analysator/analyserKick.md */
+/** KICKDETEKTORN. Anteckningar: docs/analysator/analyserKick.md */
 import { stabilise, sysEnv, type Ser, type KickOut } from "./analyserFack.js";
 
 const KICK_CAP_MS = 330;   // Ratt MED systemprefix

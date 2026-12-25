@@ -1,4 +1,4 @@
-/**  NIVÅN (utbruten ur analyser.ts 2026-11-14). Anteckningar (kommentarerna som stod i koden): docs/analysator/analyserLevel.md */
+/** NIVÅN. Anteckningar: docs/analysator/analyserLevel.md */
 import { stabilise, type Ser, type LevelOut } from "./analyserFack.js";
 
 /** DET NIVÅN LÄSER. Inget annat går att nå. Bara huvudtråden. */

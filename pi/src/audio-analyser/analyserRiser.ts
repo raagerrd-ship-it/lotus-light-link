@@ -1,4 +1,4 @@
-/**  UPPBYGGNADEN (utbruten ur analyser.ts 2026-11-14; nyckelknippa sedan steg 40). Anteckningar: docs/analysator/analyserRiser.md */
+/**  UPPBYGGNADEN. Anteckningar: docs/analysator/analyserRiser.md */
 import { stabilise, type Ser, type RiserOut } from "./analyserFack.js";
 import { K } from "./analyserDrop.js";
 import { BS } from "./split.js";

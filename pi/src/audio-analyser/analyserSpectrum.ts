@@ -1,4 +1,4 @@
-/**  SPEKTRUM (utbruten ur analyser.ts 2026-11-14). Anteckningar (kommentarerna som stod i koden): docs/analysator/analyserSpectrum.md */
+/** SPEKTRUM. Anteckningar: docs/analysator/analyserSpectrum.md */
 import { stabilise, BIG_EVERY, type Ser, type SpectrumOut } from "./analyserFack.js";
 import { SPEC_SLOTS, SPEC_MAX, BS_SPEC_N } from './split.js';
 import FFT from "fft.js";
@@ -58,7 +58,7 @@ specCopy = new Float32Array(0);specN = 0;  aBandLvl = 0;
   private static readonly ONSET_WARM = 183;
   /** 2048-bufferten som RING. */
   bigRingPush(samples: Float32Array): void { this.bigRingPushAt(samples, 0, samples.length); }
-  /** Samma ur src[off .. off+hop) (workern: postens plats), utan vyer (allokeringen 12-01: förr två subarray vid varvet och en per post). */
+  /** Samma ur src[off .. off+hop) (workern: postens plats), utan vyer. */
   bigRingPushAt(src: Float32Array, off: number, hop: number): void {
     const B = this.bufferBig, N = B.length, p = this.bigPos, first = N - p;
     if (hop <= first) for (let i = 0; i < hop; i++) B[p + i] = src[off + i];

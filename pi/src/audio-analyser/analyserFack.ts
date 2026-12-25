@@ -1,4 +1,4 @@
-/** FACKEN (flytten 2026-11-21): rattarna, de delade konstanterna och typerna; varje sten får sitt fack här. Anteckningar: docs/analysator/analyserFack.md */
+/** FACKEN: rattarna, de delade konstanterna och typerna; varje sten får sitt fack här. Anteckningar: docs/analysator/analyserFack.md */
 import { PROFILE } from './analyserProfile.js';
 
 // RATTAR
@@ -35,7 +35,7 @@ export interface AnalyserDetection { autoGainTarget: number; tauUp: number; tauD
 export interface Cfg { audio: { rate: number }; fft: { size: number; hop: number }; detection: AnalyserDetection }
 export type Role = 'all' | 'fast' | 'slow';
 
-// TRÅDARNA (steg 18): en tagg per fält = var fältet skrivs när analysatorn är delad. Anteckningar: docs/analysator/analyserFack.md
+// TRÅDARNA: en tagg per fält = var fältet skrivs när analysatorn är delad. Anteckningar: docs/analysator/analyserFack.md
 /** S huvudtråden, L workern, IN huvudtråden före pushBig (recordet bär det till workern), UT workern (blocket bär det till huvudtråden), K konstruktorn. */
 export type Tag = 'S' | 'L' | 'IN' | 'UT' | 'K';
 export type Trad = 'S' | 'L';
@@ -58,31 +58,31 @@ export class HopOut {
   constructor(readonly wallNow: () => number) { stabilise(this); }   // wallNow = analysatorns väggklocka
 }
 
-/** LILLA FFT:N (steg 26): fönstrets rms, 512-FFT:ns flöde/kickflöde/energi, utjämnad energi och centroid, snabba bandens magnitud (spektrumet läser). */
+/** LILLA FFT:N: fönstrets rms, 512-FFT:ns flöde/kickflöde/energi, utjämnad energi och centroid, snabba bandens magnitud (spektrumet läser). */
 export class FftOut {
   static readonly TRAD = { rms: 'IN', energy: 'S', engSmooth: 'S', flux: 'S', kickFlux: 'S', centSmooth: 'IN', fbMag: 'S', fbPrevMag: 'S' } as const satisfies Taggat<FftOut>;
-  rms = 0.5; energy = 0.5; engSmooth = 0; flux = 0.5; kickFlux = 0.5; centSmooth = 0.5;   // rms..centSmooth förr hop.*, engSmooth förr på Analyser
-  fbMag = new Float32Array(256); fbPrevMag = new Float32Array(256);   // förr spektrumets
+  rms = 0.5; energy = 0.5; engSmooth = 0; flux = 0.5; kickFlux = 0.5; centSmooth = 0.5;
+  fbMag = new Float32Array(256); fbPrevMag = new Float32Array(256);
   constructor() { stabilise(this); }
 }
-/** NIVÅN. intensity = förr hIntensity, inZone = förr levels.inZoneState, level/lvlSmooth = förr hop.level/hop.lvlSmooth (steg 22). */
+/** NIVÅN. */
 export class LevelOut {
   static readonly TRAD = { gain: 'S', envelope: 'S', level: 'S', lvlSmooth: 'IN', activeMs: 'IN', silentMs: 'S', intensity: 'IN', levelCeil: 'IN', inZone: 'S', gainLocked: 'S' } as const satisfies Taggat<LevelOut>;   // levelCeil: räknas bara i huvudtråden, workern får den i hopprecordet
   gain = 1; envelope!: number; level = 0.5; lvlSmooth = 0; activeMs = 0; silentMs = -0; intensity = 0.5; levelCeil = 0.5; inZone = false; gainLocked = false;
   constructor() { stabilise(this); }
 }
-/** SPEKTRUMET. Banden förblir Float32Array. sink = förr specSink. */
+/** SPEKTRUMET. Banden är Float32Array. */
 export class SpectrumOut {
   static readonly TRAD = { bandAbs: 'L', bandDbRaw: 'L', bandLvl: 'L', bandOn: 'L', fbOn: 'S', bigN: 'L', sink: 'S', hatHit: 'S', snareHit: 'S', bodyDb: 'UT' } as const satisfies Taggat<SpectrumOut>;
   readonly bandAbs = new Float32Array(8); readonly bandDbRaw = new Float32Array(8);   // absolut magnitud före AGC, rå dB
   readonly bandLvl = new Float32Array(8); readonly bandOn = new Float32Array(8); readonly fbOn = new Float32Array(8);
-  bigN = 0;   // räknare: stor-FFT:er (förr flaggan secSpecDirty)
+  bigN = 0;   // räknare: stor-FFT:er
   sink: ((mag: Float32Array, binHz: number) => void) | null = null;
-  hatHit = 0; snareHit = 0;   // trumkittet: hi-hat och virvel (förr på Analyser)
-  bodyDb = 0.5;   // baskroppen: medel av de tre lägsta bandens råa dB (förr hop.body)
+  hatHit = 0; snareHit = 0;   // trumkittet: hi-hat och virvel
+  bodyDb = 0.5;   // baskroppen: medel av de tre lägsta bandens råa dB
   constructor() { stabilise(this); }
 }
-/** KICKEN. kick = förr hKick, kickAt = förr hKickAt. */
+/** KICKEN. */
 export class KickOut {
   static readonly TRAD = { kick: 'IN', kickAt: 'S', beatAnchorMs: 'S', pendingKickMs: 'S', lastKick: 'S', kfPrev: 'S', kfPrev2: 'S', dbgKick: 'S', finns: 'K' } as const satisfies Taggat<KickOut>;
   kick = false; kickAt = 0.5; finns = true;
@@ -91,8 +91,8 @@ export class KickOut {
   constructor() { stabilise(this); }
   neutral(): void { this.kickAt = 0; }   // kicken av: ingen förfinad kick (0,5 vore en kick vid 0,5 ms för klockan)
 }
-/** KLOCKAN sedd av analysatorn: bpm/conf = förr localBpm/localBpmConfidence, src = förr beatSrc (samma objekt).
- *  bpm/conf UT (kedjan steg 4, EN tempokälla): klockan i workern skriver dem i workerns analysator (taktvägens setClock), huvudtråden
+/** KLOCKAN sedd av analysatorn.
+ *  bpm/conf UT (EN tempokälla): klockan i workern skriver dem i workerns analysator (taktvägens setClock), huvudtråden
  *  får dem ur taktvägens svar (HopLaneFast). Platserna i S står tomma. */
 export class ClockOut {
   static readonly TRAD = { bpm: 'UT', conf: 'UT', src: 'S' } as const satisfies Taggat<ClockOut>;
@@ -101,7 +101,7 @@ export class ClockOut {
   constructor() { stabilise(this); }
 }
 
-/** SEKTIONEN: de 17 publicerade fälten (förr på Analyser). */
+/** SEKTIONEN: de 17 publicerade fälten. */
 export class SectionOut {
   static readonly TRAD = { section: 'UT', sectionStartMs: 'UT', sectionIndex: 'UT', sectionTier: 'UT', prevSection: 'UT', levelVsHighDb: 'UT',
     repeatSim: 'UT', repeatAgoMs: 'UT', repeatTier: 'L', repeatHighAtMs: 'L', repeatHighEndAtMs: 'L',
@@ -112,14 +112,14 @@ export class SectionOut {
   constructor() { stabilise(this); }
   neutral(): void { this.section = ''; }   // sektionen av: '' = okänd (sectionCode 0); 'intro' skulle ge drops lugn-veto
 }
-/** BASEN. bassline/onsetsPerBeat = förr profBassline/bassOnsetsPerBeat. noteIdx/noteAtMs/notePrev = basnoterna (förr i DMX-motorn, 11-29). */
+/** BASEN. noteIdx/noteAtMs/notePrev = basnoterna. */
 export class BassOut {
   static readonly TRAD = { beHi: 'S', beRef: 'S', beShort: 'S', energy: 'S', bassline: 'L', onsetsPerBeat: 'L', noteIdx: 'S', noteAtMs: 'S', notePrev: 'S', finns: 'K' } as const satisfies Taggat<BassOut>;
   beHi = NaN; beRef = NaN; beShort = 0; energy = 0; bassline = 0; onsetsPerBeat = 0; noteIdx = 0; noteAtMs = -1e9; notePrev = 0; finns = true;
   constructor() { stabilise(this); }
   neutral(): void { this.beHi = 0; this.beRef = 0; }   // basen av: bassLevel 1 i stället för NaN
 }
-/** UPPBYGGNADEN. inRiser = förr hInRiser. */
+/** UPPBYGGNADEN. */
 export class RiserOut {
   static readonly TRAD = { buildUp: 'UT', inRiser: 'UT', finns: 'K' } as const satisfies Taggat<RiserOut>;
   buildUp = 0; inRiser = false; finns = true; constructor() { stabilise(this); }
@@ -136,7 +136,7 @@ export class DropOut {
 /** Karaktärens fem tal. Egen klass och inget literal: ett literal delar form (V8 'map') med TRAD-literalet nedan (samma nycklar, men strängar),
  *  och då blir fälten taggade och varje skrivning ger en ny låda på heapen. */
 class Profil { punch = 0.4; bass = 0.5; bright = 0.3; beat = 0.5; bassline = 0; constructor() { stabilise(this); } }
-/** KARAKTÄREN. profile = förr character.outProfile, ramens profile pekar hit. */
+/** KARAKTÄREN. Ramens profile pekar hit. */
 export class CharacterOut {
   static readonly TRAD = { profile: { punch: 'UT', bass: 'UT', bright: 'UT', beat: 'UT', bassline: 'UT' }, finns: 'K' } as const satisfies Taggat<CharacterOut>;
   readonly profile = new Profil(); finns = true;

@@ -1,4 +1,4 @@
-/**  BASEN (utbruten ur analyser.ts 2026-11-14). Anteckningar (kommentarerna som stod i koden): docs/analysator/analyserBass.md */
+/** BASEN. Anteckningar: docs/analysator/analyserBass.md */
 import { BASS_SPAN_DB, BE_FALLBACK_MS, BE_MEM_BEATS, stabilise, type Ser, type BassOut } from "./analyserFack.js";
 
 const BE_TOP_BEATS = 16, BE_FAST_BEATS = 2, BE_BEAT_MIN_MS = 300, BE_BEAT_MAX_MS = 600;   // BASENERGIN MED SLAGET SOM TIDSENHET
@@ -6,7 +6,7 @@ const BE_TOP_BEATS = 16, BE_FAST_BEATS = 2, BE_BEAT_MIN_MS = 300, BE_BEAT_MAX_MS
 /** DET BASEN LÄSER. Inget annat går att nå. S = bassEnergyStep (huvudtråden), L = accumulate/stepBassline (workern). */
 export interface BassReads {
   hop:      Ser<'S', 'hop', 'dtHop'> & Ser<'L', 'hop', 'kickHit'>;
-  clock:    Ser<'S', 'clock', 'bpm'> & Ser<'L', 'clock', 'bpm'>;   // L: workerns egen klocka (kedjan steg 4)
+  clock:    Ser<'S', 'clock', 'bpm'> & Ser<'L', 'clock', 'bpm'>;   // L: workerns egen klocka
   section:  Ser<'S', 'section', 'section'>;
   spectrum: Ser<'L', 'spectrum', 'bandLvl'>;
 }
@@ -32,7 +32,7 @@ export class BassTracker {
     e = 1 - (o.beHi - x) / BASS_SPAN_DB;
     o.energy = e > 0 ? e : 0;
   }
-  /** BASNOTERNA (förr i DMX-motorn effects.ts, 11-29): flank på basbandets anslag (per-band 0..1, adaptiv baslinje) med 90 ms spärr -> ett steg per basnot. */
+  /** BASNOTERNA: flank på basbandets anslag (per-band 0..1, adaptiv baslinje) med 90 ms spärr -> ett steg per basnot. */
   noteStep(onset: number, nowMs: number): void {
     const o = this.o;
     if (onset >= 0.30 && onset - o.notePrev >= 0.10 && nowMs - o.noteAtMs >= 90) { o.noteIdx++; o.noteAtMs = nowMs; }
@@ -41,7 +41,7 @@ export class BassTracker {
   private blAccum = 0; private blKickSeq = -100; private envSeq = 0;   // TYDLIG BASGANG
   private blPrev1 = 0; private blPrev2 = 0; private blRef = 0.1; private blLastOnset = -100;
   private blOnsets = new Int32Array(32); private blOnsetPos = 0; private blTrough = 1;
-  /** Hoppets bidrag till basgången (förr två likadana rader i analyser.ts). */
+  /** Hoppets bidrag till basgången. */
   accumulate(): void {
     const bl = this.sp.bandLvl[1] + this.sp.bandLvl[2]; if (bl > this.blAccum) this.blAccum = bl; if (this.hop.kickHit >= 1) this.blKickSeq = this.envSeq;
   }

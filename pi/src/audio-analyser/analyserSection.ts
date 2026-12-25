@@ -1,4 +1,4 @@
-/**  SEKTIONSFÖLJAREN (utbruten ur analyser.ts 2026-11-14). Anteckningar (kommentarerna som stod i koden): docs/analysator/analyserSection.md */
+/** SEKTIONSFÖLJAREN. Anteckningar: docs/analysator/analyserSection.md */
 import { sysEnv, numEnv, stabilise, BE_FALLBACK_MS, BE_MEM_BEATS, BODY_HIGH_MS,
   type Ser, type SectionOut } from "./analyserFack.js";
 import { S, SECTIONS, sectionCode } from "./split.js";
@@ -65,7 +65,7 @@ export class SectionTracker {
   private secPct = 0;   // rangens andel, bara for dbgSecBlock
   private shIn = { hops: 0.5, intSum: 0.5, kicks: 0.5, breaking: false, nowMs: 0.5, dtMs: 0.5, rms2Sum: 0.5, centSum: 0.5, specOff: 0.5 };   // sectionHop:s summor
   private specSeen = -1;   // senast sedda bigN; -1 = smutsigt från start
-  private readonly agg = { n: 0, int: 0, kicks: 0, breaking: 0, rms2: 0, cent: 0, dt: 0, wall: 0, spec: new Float64Array(8) };   // insamlarens summor (förr Analyser.secAgg)
+  private readonly agg = { n: 0, int: 0, kicks: 0, breaking: 0, rms2: 0, cent: 0, dt: 0, wall: 0, spec: new Float64Array(8) };   // insamlarens summor
   private readonly secSpecHop = new Float64Array(8);   // Bandens absoluta magnitud for sektionsblocket
   secDump: number[][] | null = sysEnv('SECTION_DUMP') === '1' ? [] : null;   // Korbanks-dump
   dbgSecBlock: ((b: Record<string, unknown>) => void) | null = null;   // Korbanks-krok
@@ -260,7 +260,7 @@ export class SectionTracker {
       I.rms2Sum = rms * rms; I.centSum = this.ff.centSmooth; I.specOff = 0; this.sectionHop(sp);
   }
 
-  /** slow + stora vägen: sektionens hopaggregat (förr Analyser.bigAgg); hoppets värden ur facken (hopprecordet). */
+  /** slow + stora vägen: sektionens hopaggregat; hoppets värden ur facken (hopprecordet). */
   bigAgg(): void {
     const h = this.h, intensity = this.lv.intensity, kick = this.kk.kick, breaking = h.breaking, wall = h.nowWall;
     const rms = this.ff.rms;
@@ -271,7 +271,7 @@ export class SectionTracker {
     for (let i = 0; i < 8; i++) g.spec[i] += sp[i];
   }
 
-  /** Workern: ett record stänger blocket ur hoppens summor (förr sist i slowStep). */
+  /** Workern: ett record stänger blocket ur hoppens summor. */
   fromRecord(): void {
       const g = this.agg;
       if (g.n > 0) {

@@ -1,4 +1,4 @@
-/**  LILLA FFT:N (utbruten ur analyser.ts 2026-11-22). Anteckningar: docs/analysator/analyserFft.md */
+/**  LILLA FFT:N. Anteckningar: docs/analysator/analyserFft.md */
 import { stabilise, type Ser, type FftOut } from "./analyserFack.js";
 import FFT from "fft.js";
 

@@ -1,4 +1,4 @@
-/** LATGRANS UR LJUDET — utbruten ur songMemory.ts 2026-09-23 nar latminnet togs bort fran driften. Anteckningar (kommentarerna som stod i koden): docs/analysator/boundaryDetector.md */
+/** LATGRANS UR LJUDET. Anteckningar: docs/analysator/boundaryDetector.md */
 
 import { silentLevel } from "./analyser.js";
 const SILENCE_END_MS = 3000;   // tystnad sa lange
@@ -7,7 +7,7 @@ const MIN_SEG_MS = 110000;   // MATT: 75 s triggade direkt
 const MAX_SEG_MS = 600000;   // 10 min utan grans
 const NOV_WIN_MS = 1500;   // klangprofil per 1,5 s
 const NOV_LAG_MS = 8000;   // jamfor mot profilen sa langt bakat
-const CHAR_D = 0.55;   // 10-01 i koden
+const CHAR_D = 0.55;
 const CHAR_REFRACT_MS = 15000;
 const NOV_Q = 0.97;   // skiftet maste ligga i toppen av de senaste minuterna
 const NOV_TAU_S = 45;   // glomska pa fordelningen

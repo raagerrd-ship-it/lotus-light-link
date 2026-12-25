@@ -1,4 +1,4 @@
-/**  KARAKTÄRSPROFILEN (utbruten ur analyser.ts 2026-11-14). Anteckningar (kommentarerna som stod i koden): docs/analysator/analyserCharacter.md */
+/** KARAKTÄRSPROFILEN. Anteckningar: docs/analysator/analyserCharacter.md */
 import { stabilise, type Ser, type CharacterOut } from "./analyserFack.js";
 import { BS } from "./split.js";
 const P = BS.character.profile;   // platserna i storblocket
@@ -9,7 +9,7 @@ function cl01(x: number): number { return x < 0 ? 0 : x > 1 ? 1 : x; }
 /** DET KARAKTÄREN LÄSER (workern). Inget annat går att nå. */
 export interface CharacterReads {
   hop:      Ser<'L', 'hop', 'kickHit'>;
-  clock:    Ser<'L', 'clock', 'conf'>;   // workerns egen klocka (kedjan steg 4)
+  clock:    Ser<'L', 'clock', 'conf'>;   // workerns egen klocka
   spectrum: Ser<'L', 'spectrum', 'bandLvl' | 'bandOn'>;
   bass:     Ser<'L', 'bass', 'bassline'>;
 }

@@ -1,4 +1,4 @@
-/** ENAD ANALYSATOR (2026-09-24) — en fil, samma byte i lotus-light-link (pi/src/audio-analyser/) och dmx-control (pi-dmx/engine/src/). Anteckningar (kommentarerna som stod i koden): docs/analysator/analyser.md */
+/** ENAD ANALYSATOR — en fil, samma byte i lotus-light-link (pi/src/audio-analyser/) och dmx-control (pi-dmx/engine/src/). Anteckningar: docs/analysator/analyser.md */
 
 import { sysEnv, stabilise, makeFack, stenarAv, type Fack, BODY_CEIL_DB_S, BE_FALLBACK_MS, BASS_SPAN_DB, BIG_EVERY,
   type BeatGrid, type AnalyserDetection, type Cfg, type Role } from './analyserFack.js';
@@ -26,7 +26,7 @@ import { BassTracker } from "./analyserBass.js";
 import { LevelTracker } from "./analyserLevel.js";
 import { SpectrumBands } from "./analyserSpectrum.js";
 import { SmallFft, hannWindow } from "./analyserFft.js";
-import { BoundaryDetector } from "./boundaryDetector.js";   // LÅTGRÄNSEN UR LJUDET (ritningen steg 12, förr i motorns koppling hopp.ts)
+import { BoundaryDetector } from "./boundaryDetector.js";   // LÅTGRÄNSEN UR LJUDET
 import { PROFILE } from "./analyserProfile.js";
 
 /** Sann om ratten ar satt till nagot icke-tomt. */
@@ -89,7 +89,7 @@ export interface Frame {
   bpm: number;   // 0 = ej låst
   bpmConfidence: number;   // 0..1, hur tydlig vinnande takttoppen är
   intensity: number;   // 0..1 SEKTIONSENERGI relativt låtens eget snitt
-  intensityHold: number;   // 0..1 HÅLLEN SEKTIONSENERGI (ritningen steg 11a, förr DMX-dirigentens tierEma): intensity 5 s upp / 2 s ner, drop -> minst 0,75, sektionsgräns high (tier 2) -> minst 0,75, break/low -> högst 0,35
+  intensityHold: number;   // 0..1 HÅLLEN SEKTIONSENERGI: intensity 5 s upp / 2 s ner, drop -> minst 0,75, sektionsgräns high (tier 2) -> minst 0,75, break/low -> högst 0,35
   dropCount: number;   // DROP-DETEKTION
   miniDropCount: number;   // MINIDROP
   dropBuildCount: number;   // UPPBYGGNAD: stiger när en uppbyggnad börjar (basen dras ur, högst var 3:e s)
@@ -118,8 +118,8 @@ export interface Frame {
   bodyDb: number;   // BASKROPPEN I RA dB
   bassEnergy: number; bassEnergyShort: number; bassLevel: number;   // BASENERGIN 0..1
   bassNoteIdx: number; bassNoteAtMs: number;   // BASNOTERNA: antal basnoter sedan start, och när den senaste kom (performance.now-ms)
-  inputRms: number;   // INGÅNGENS NIVÅ UTAN AGC (11-29): fönstrets rms före förstärkningen, RÅ per hopp (ingen utjämning: analysatorn ger information, effekten formar)
-  subShare: number; midHiShare: number;   // SPEKTRUMETS ANDELAR (11-29): sub (20-60 Hz) resp. 250 Hz-16 kHz av de åtta bandens absoluta magnitud
+  inputRms: number;   // INGÅNGENS NIVÅ UTAN AGC: fönstrets rms före förstärkningen, RÅ per hopp (ingen utjämning: analysatorn ger information, effekten formar)
+  subShare: number; midHiShare: number;   // SPEKTRUMETS ANDELAR: sub (20-60 Hz) resp. 250 Hz-16 kHz av de åtta bandens absoluta magnitud
   onset: Spectrum;   // per-band ONSET/anslag
   drum: { kick: number; snare: number; hat: number; bass: number };   // TRUM-KIT-envelopes
   stenarAv: number;   // en bit per avstängd sten (analyserFack.ts stenarAv)
@@ -152,7 +152,7 @@ export class Analyser {
   private stateCopy = new Float64Array(STATE_LEN); private stateRd = new StateReader();   // a7: kopian bara när blocket ändrats
   private recSeq = 0;   // fast: senast skrivna record
   private barrierSeq = 0;   // fast: tillstand aldre an detta record ignoreras
-  private pendFlags = 0; private pendHintMs = 0; private pendVclock = 0; private recPost = 0; private recPerf = 0;   // fast: recordet som åker med i hoppets post (kedjan steg 11N)
+  private pendFlags = 0; private pendHintMs = 0; private pendVclock = 0; private recPost = 0; private recPerf = 0;   // fast: recordet som åker med i hoppets post
   private flagCnt = new Int32Array(FLAG_BITS);   // fast: antal ganger varje flagga rests
   private slowLastCnt = -1;   // slow: P_FLAGCNT i senast behandlade record
   private slowGap = false;   // slow: poster tappade sedan senast behandlade
@@ -194,7 +194,7 @@ export class Analyser {
     this.pendFlags |= f; this.barrierSeq = this.recSeq + 1;
     for (let k = 0; k < FLAG_BITS; k++) if (f & (1 << k)) this.flagCnt[k]++;
   }
-  /** Ett record per 100 Hz-steg: det åker med i hoppets post (kedjan steg 11N), med tiden från steget. */
+  /** Ett record per 100 Hz-steg: det åker med i hoppets post, med tiden från steget. */
   private pushSlowRecord(): void { this.recPost = ++this.recSeq; this.recPerf = this.perfNow(); }
   /** Sektionen ur svarets formdel (sektionsbiten). */
   private pullSlowState(): void {
@@ -203,7 +203,7 @@ export class Analyser {
     this.sections?.unpack(s);
   }
   setInlinePeer(slow: Analyser | null): void { this.inlinePeer = slow; this.hopLane?.peer?.connect(slow); }   // EN TEMPOKÄLLA: taktvägen skriver tempot i den långsamma sidan
-  /** Halsa for /api/live. Posterna: skrivna, lästa av högerspalten och efter (kedjan steg 11N); lagMs = 100 Hz-delens eftersläp. */
+  /** Halsa for /api/live. Posterna: skrivna, lästa av högerspalten och efter; lagMs = 100 Hz-delens eftersläp. */
   getSplitStats(): { role: string; written: number; processed: number; behind: number; lagMs: number; lagMaxMs: number; busyUs: number; busyMaxUs: number; skipped: number; lostFlags: number; restarts: number } | null {
     if (this.f.hop.role !== 'fast') return null;
     const s = this.stateCopy;
@@ -214,7 +214,7 @@ export class Analyser {
   fastWriteSeq(): number { return this.recSeq; }
   fastReadSeq(): number { const d = seqDelta(Atomics.load(this.splitCtrl!, C_READ), this.recSeq); return d > 0 ? this.recSeq : this.recSeq + d; }
 
-  /** Workern, HÖGERSPALTEN (kedjan steg 11N): posterna en i taget. Klockan först: före varje post tar den alla nya poster (bigYield).
+  /** Workern, HÖGERSPALTEN: posterna en i taget. Klockan först: före varje post tar den alla nya poster (bigYield).
    *  Per post: 100 Hz-delen (kommandona, sektionens steg, tillståndsblocket) och sedan stenarna; storblocket efter de nya posterna. */
   drainRecords(): number {
     const h = this.f.hop;
@@ -235,7 +235,7 @@ export class Analyser {
       h.kickHit = r[o + Bh.kickHit];
       lv.lvlSmooth = r[o + Bl.lvlSmooth]; lv.activeMs = r[o + Bl.activeMs]; lv.intensity = r[o + Bl.intensity]; lv.levelCeil = r[o + Bl.levelCeil]; kk.kick = r[o + Bk.kick] === 1;
       if (r[o + P_ENVF] === 1) this.bass?.stepBassline();
-      this.bands.bigRingPushAt(pcm, slot * POST_PCM, hn);   // ur postens plats, utan en ny vy per post (allokeringen 12-01)
+      this.bands.bigRingPushAt(pcm, slot * POST_PCM, hn);   // ur postens plats, utan en ny vy per post
       this.bands.bigTick();
       this.slowPart();
       this.sections?.bigAgg();
@@ -251,11 +251,11 @@ export class Analyser {
     }
     return n;
   }
-  /** Svarets fyllning, en gång (allokeringen 12-01: förr en ny closure per drain/record). Storbiten efter de nya posterna; sektionsbiten per record (slowLagMs = recordets eftersläp). */
+  /** Svarets fyllning, en gång. Storbiten efter de nya posterna; sektionsbiten per record (slowLagMs = recordets eftersläp). */
   private readonly fillStor = (s: Float64Array): void => {
     s[BS_SEQ] = this.postSeq; s[BSs.bodyDb] = this.f.spectrum.bodyDb; this.drop?.pack(s); this.riser?.pack(s); this.character?.pack(s); s[BS_SPEC_N] = this.bands.specN; s[BS_SKIPPED] = this.postSkipped;
   };
-  /** OMSTART (12-24): förra workern dog mitt i formdelen. Första skrivningen fyller då båda bitarna, för de delar seqlock; till dess är ordet udda. */
+  /** OMSTART: förra workern dog mitt i formdelen. Första skrivningen fyller då båda bitarna, för de delar seqlock; till dess är ordet udda. */
   private halvskriven = false;
   private readonly fillForm = (s: Float64Array): void => { this.fillSektion(this.splitState!); this.fillStor(s); };
   private slowLagMs = 0;
@@ -264,7 +264,7 @@ export class Analyser {
     this.sections?.pack(s);
     s[S_PROCESSED] = this.slowProcessed; s[S_LAG_MS] = this.slowLagMs; s[S_LAG_MAX] = this.slowLagMaxMs; s[S_BUSY_US] = this.slowBusyEmaUs; s[S_BUSY_MAX_US] = this.slowBusyMaxUs; s[S_SKIPPED] = this.postSkipped; s[S_LOST_FLAGS] = this.slowLostFlags;
   };
-  /** 100 Hz-delen av en post (förr recordet): tappade kommandon ur räknarna, kommandona, sektionens steg och tillståndsblocket, före postens stenar som förr. */
+  /** 100 Hz-delen av en post: tappade kommandon ur räknarna, kommandona, sektionens steg och tillståndsblocket, före postens stenar. */
   private slowRecord(o: number): void {
     const ctrl = this.splitCtrl!, r = this.postRing!;
     if (this.slowGap) {
@@ -282,8 +282,8 @@ export class Analyser {
     if (this.syncWorker) Atomics.notify(ctrl, C_FORM_SEQ);
   }
 
-  /** POSTEN (kedjan steg 11N): EN väg in. En post per hopp, direkt efter de snabba banden: ljudet, stammens IN-fält, klockans del och
-   *  100 Hz-delen när tickStep slagit. Inline tar klockan och sedan högerspalten posten här. Svaret läses direkt efter (svar, kedjan steg 13). */
+  /** POSTEN: EN väg in. En post per hopp, direkt efter de snabba banden: ljudet, stammens IN-fält, klockans del och
+   *  100 Hz-delen när tickStep slagit. Inline tar klockan och sedan högerspalten posten här. Svaret läses direkt efter (svar). */
   private post(samples: Float32Array): void {
     const h = this.f.hop;
     const lv = this.f.level, kk = this.f.kick, ff = this.f.fft;
@@ -299,13 +299,13 @@ export class Analyser {
       r[o + P_PERF] = this.recPerf; r[o + P_FLAGS] = this.pendFlags; r[o + P_HINT_MS] = this.pendHintMs; r[o + P_VCLOCK] = this.pendVclock;
       r[o + P_FLAGCNT] = packFlagCounts(this.flagCnt); this.pendFlags = 0; this.recPost = 0;
     }
-    if (this.hopLane) this.hopLane.write(r, o, seq, kk.beatAnchorMs, kk.kickAt, this.f.spectrum.fbOn, this.bands.fbAbs, this);   // klockans del (förr taktringen)
+    if (this.hopLane) this.hopLane.write(r, o, seq, kk.beatAnchorMs, kk.kickAt, this.f.spectrum.fbOn, this.bands.fbAbs, this);   // klockans del
     r[o + P_SEQ] = seq;
     Atomics.store(ctrl, C_WRITE, seqLow(seq)); Atomics.add(ctrl, C_WAKE, 1);
     if (Atomics.load(ctrl, C_WAITING) || Atomics.load(ctrl, C_WAITING_B)) Atomics.notify(ctrl, C_WAKE);
     if (this.inlinePeer) { this.hopLane?.peer?.drain(); this.inlinePeer.drainRecords(); }
   }
-  /** V1 SVARET (kedjan steg 13): ETT läsställe, direkt efter posten. I lås-läget väntar det på båda delarna för hoppets post (formdelen här, klockdelen i feed).
+  /** V1 SVARET: ETT läsställe, direkt efter posten. I lås-läget väntar det på båda delarna för hoppets post (formdelen här, klockdelen i feed).
    *  Klockdelen (tempot, rutnätet och tilliten, i ramen och i huvudtrådens klocka), sedan formdelen: sektionsbiten och storbiten. */
   private svar(): void {
     if (this.syncWorker) syncWait(this.splitCtrl!, C_FORM_SEQ, this.storKlar);
@@ -315,7 +315,7 @@ export class Analyser {
   }
   /** Lås-läget: storbiten för hoppets post är skriven (postSeq ändras inte medan svar() väntar). En gång, inte en closure per hopp. */
   private readonly storKlar = (): boolean => this.bigRd.read(this.splitCtrl!, this.bigState!, this.bigCopy, C_FORM_SEQ) && this.bigCopy[BS_SEQ] >= this.postSeq;
-  /** Spektrumringens platser som vyer, en gång (allokeringen 12-01: förr en ny vy per levererat spektrum). Byggs i konstruktorn i delat läge. */
+  /** Spektrumringens platser som vyer, en gång. Byggs i konstruktorn i delat läge. */
   private specViews: Float32Array[] = [];
   /** Svarets formdel, storbiten (droppet, uppbyggnaden, karaktären, baskroppen, spektrumet). */
   private pullBig(): void {
@@ -361,15 +361,15 @@ export class Analyser {
     if (this.f.hop.role !== 'slow') this.trackBoundaries++;
     if (BPM_TRACE) console.log(`[bpmrst] t=${this.traceT().toFixed(1)} HINT bpm=${this.f.clock.bpm} conf=${this.f.clock.conf.toFixed(2)}`);
     if (this.f.hop.role === 'fast') { this.pendHintMs = windowMs; this.flagSlow(F_HINT); }
-    if (sections && this.f.hop.role !== 'fast') this.sections?.carry();   // huvudtråden bär ingen egen kopia (kedjan steg 13): sektionen kommer ur svaret
+    if (sections && this.f.hop.role !== 'fast') this.sections?.carry();   // huvudtråden bär ingen egen kopia: sektionen kommer ur svaret
   }
-  /** LÅTGRÄNSEN UR LJUDET (ritningen steg 12, 2026-11-30, ordagrant ur motorns koppling hopp.ts): gränsdetektorn (boundaryDetector.ts)
+  /** LÅTGRÄNSEN UR LJUDET: gränsdetektorn (boundaryDetector.ts)
    *  matas från stora FFT:n (spektrum-sinken, satt i konstruktorn) och får hoppets nivå och takt sist i process(); en ny gräns ger
    *  låtbytes-hinten här i analysatorn. Bara i system som tar låtgränsen ur ljudet (analyserProfile.ts latgransUrLjudet: ladan;
    *  lotus får sin låtgräns från Sonos via hintTrackChange) och inte på långsamma sidan. null = ingen gränsdetektor. */
   readonly bounds: BoundaryDetector | null;
   private boundsSeen = 0;   // senast sedda låtgräns-räknare
-  private readonly boundsArg = { level: 0, bpm: 0, bpmConfidence: 0, silent: true };   // fylls per hopp (skrapjakten 10-01)
+  private readonly boundsArg = { level: 0, bpm: 0, bpmConfidence: 0, silent: true };   // fylls per hopp
   private latgrans(f: Frame): void {
     const b = this.bounds!, a = this.boundsArg;
     a.silent = f.silent; a.level = f.level; a.bpm = f.bpm; a.bpmConfidence = f.bpmConfidence;
@@ -377,7 +377,7 @@ export class Analyser {
     if (b.boundaryCount !== this.boundsSeen) { this.boundsSeen = b.boundaryCount; this.hintTrackChange(5000); }   // riktig latgrans nollar sektionerna (tempotappet gor det inte langre)
   }
 
-  /** DEN HÅLLNA SEKTIONSENERGIN (ritningen steg 11a, 2026-12-01, ordagrant ur DMX-dirigentens tierEma): analysen av sektionens hållna
+  /** DEN HÅLLNA SEKTIONSENERGIN: analysen av sektionens hållna
    *  energi hör till LÅNGSAM. intensity jämnas ut 5 s uppåt (måste förtjänas) och 2 s nedåt (ljuset följer när musiken släpper). EN DROP
    *  ÄR BEVISET (dropCount ändras): minst 0,75 direkt. SEKTIONEN ÄR BEVISET (första 1,5 s av en sektion): high med analysatorns egen
    *  energitier 2 -> minst 0,75, break/low -> högst 0,35. Sist i hoppet på väggklockans dt (som dirigentens ruta). Lotus läser den inte. */
@@ -519,7 +519,7 @@ export class Analyser {
     this.bands.rates(dtHop);
     this.dKick = Math.exp(-dtHop / 0.15);
     this.character?.rates(dtHop);
-    // LÅTGRÄNSEN UR LJUDET (ritningen steg 12): gränsdetektorn på vägguret som förr i kopplingen, matad från stora FFT:n - ingen extra transform.
+    // LÅTGRÄNSEN UR LJUDET: gränsdetektorn på vägguret, matad från stora FFT:n - ingen extra transform.
     this.bounds = PROFILE.latgransUrLjudet && h.role !== 'slow' ? new BoundaryDetector(() => this.wallNow()) : null;
     if (this.bounds) { const b = this.bounds; this.f.spectrum.sink = (mag, binHz) => b.pushSpectrum(mag, binHz); }
     this.outFrame = {
@@ -568,14 +568,14 @@ export class Analyser {
     const breaking = lv.lvlSmooth < lv.levelCeil * 0.65;
 
     h.nowWall = nowWallA;   // IN: färdig före posten
-    if (big) { h.breaking = breaking; this.post(samples); this.svar(); }   // S5 POSTEN (kedjan steg 11N) och V1 SVARET (kedjan steg 13), direkt efter de snabba banden
-    this.bass?.bassEnergyStep(this.bands.fbAbs[0], this.bands.fbAbs[1]);   // V2 (kedjan steg 13): basen läser klockan och sektionen ur hoppets svar
-    this.bass?.noteStep(this.f.spectrum.fbOn[2], now);   // BASNOTERNA (11-29, förr i DMX-motorn)
+    if (big) { h.breaking = breaking; this.post(samples); this.svar(); }   // S5 POSTEN och V1 SVARET, direkt efter de snabba banden
+    this.bass?.bassEnergyStep(this.bands.fbAbs[0], this.bands.fbAbs[1]);   // V2: basen läser klockan och sektionen ur hoppets svar
+    this.bass?.noteStep(this.f.spectrum.fbOn[2], now);   // BASNOTERNA
     if (!big) this.slowPart();
     h.breaking = breaking;
     const f = this.fillFrame();
-    if (this.bounds) this.latgrans(f);   // LÅTGRÄNSEN sist i hoppet (ritningen steg 12), där kopplingen gjorde den
-    if (h.role !== 'slow') this.intensityHoldStep(f, h.dt);   // DEN HÅLLNA SEKTIONSENERGIN (ritningen steg 11a)
+    if (this.bounds) this.latgrans(f);   // LÅTGRÄNSEN sist i hoppet
+    if (h.role !== 'slow') this.intensityHoldStep(f, h.dt);   // DEN HÅLLNA SEKTIONSENERGIN
     return f;
   }
 
@@ -614,7 +614,7 @@ export class Analyser {
     f.silent = lv.lvlSmooth <= this.silenceLevel; f.level = lv.lvlSmooth; f.levelVU = this.lvlVU;
     f.energy = ff.engSmooth;
     f.centroid = ff.centSmooth; f.flux = fluxNorm; f.kick = kick; f.gain = lv.gain;
-    if (!this.hopLane) { f.bpm = ck.bpm; f.bpmConfidence = ck.conf; }   // delat: svaret har skrivit tempot i ramen (kedjan steg 13)
+    if (!this.hopLane) { f.bpm = ck.bpm; f.bpmConfidence = ck.conf; }   // delat: svaret har skrivit tempot i ramen
     f.intensity = intensity; f.kickAnchorMs = kk.beatAnchorMs;
     f.bodyDb = bodyNow; f.bassEnergy = f.silent ? 0 : bo.energy; f.bassEnergyShort = f.silent ? 0 : bo.beShort; f.bassLevel = Math.pow(10, (bo.beHi - bo.beRef) / 20);
     f.bassNoteIdx = bo.noteIdx; f.bassNoteAtMs = bo.noteAtMs;
@@ -631,7 +631,7 @@ export class Analyser {
     f.expectHighInMs = sc.section === 'high' ? 0 : sc.expectHighMs > 0 ? Math.max(0, sc.expectHighMs - nowS) : -1;
     f.prevSection = sc.prevSection; f.sectionLevelVsHighDb = sc.levelVsHighDb;
     f.sectionBars = ck.bpm > 0 && sc.sectionStartMs > 0 ? (nowS - sc.sectionStartMs) / (240000 / ck.bpm) : 0;
-    if (this.clock) this.clock.update(f, this.clockOut, this, h.nowWall);   // EN KLOCKA: odelat räknar klockan här; delat läser klockdelen i svaret (V1, kedjan steg 13)
+    if (this.clock) this.clock.update(f, this.clockOut, this, h.nowWall);   // EN KLOCKA: odelat räknar klockan här; delat läser klockdelen i svaret (V1)
     if (this.clock || this.hopLane) publishPhase(f, this.clockOut.beat, this.clock ? this.clock.barKnown() : this.hopLane!.barKnown, this.extGrid, h.nowWall, Analyser.GRID_PHASE_OFFSET_MS);
     return f;
   }

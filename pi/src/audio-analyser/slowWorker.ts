@@ -10,7 +10,7 @@ const ctrl = new Int32Array(buffers.ctrl);
 const an = part === 'lane' ? null : new Analyser(cfg, { role: 'slow', split: buffers, resumeSeq, sync });
 const wantLane = part !== 'slow';
 const lane = wantLane ? new HopLaneSlow(buffers, new BeatFeed(), sync === true) : null;   // analysatorns klocka
-lane?.connect(an);   // EN TEMPOKÄLLA (kedjan steg 4): klockan skriver tempot i workerns analysator
+lane?.connect(an);   // EN TEMPOKÄLLA: klockan skriver tempot i workerns analysator
 if (lane && an) an.bigYield = () => { lane.drain(); };   // en tråd
 const TEST_CRASH = process.env[PROFILE.envPrefix + 'SPLIT_TEST_CRASH'] === '1';
 let stop = false;
@@ -27,7 +27,7 @@ function pollMessages(): void {
 }
 
 const idleSlow = (): boolean => !an || an.bigIdle();   // Sov aldrig langre an 200 ms sa ett 'stop' hinner fram
-const idleLane = (): boolean => !lane || seqLow(lane.readSeq()) === Atomics.load(ctrl, C_WRITE);   // EN POSTRING (kedjan steg 11N): klockan och högerspalten läser samma poster
+const idleLane = (): boolean => !lane || seqLow(lane.readSeq()) === Atomics.load(ctrl, C_WRITE);   // EN POSTRING: klockan och högerspalten läser samma poster
 const WAIT_FLAG = part === 'slow' ? C_WAITING_B : C_WAITING;
 while (!stop) {
   const k = Atomics.load(ctrl, C_WAKE);
