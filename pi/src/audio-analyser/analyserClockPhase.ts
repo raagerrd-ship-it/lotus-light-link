@@ -41,7 +41,7 @@ export class PhaseLock {
   /** Ringens nya plats in i fasens minne. */
   remember(now: number, beat: Beat): void {
     const q = this.ring.last * PH_B; let v = 0;
-    for (let k = 0; k < PH_B; k++) v += this.phWc[k] * this.ring.phV[q + k];
+    for (let k = 0; k < PH_B; k++) v += this.phWc[k] * this.ring.bands[q + k];
     this.lmAdd(now, beat, v, q);
   }
 
@@ -81,7 +81,7 @@ export class PhaseLock {
     const c = this.scanC++, ref = this.scanRef;
     const bpm = this.scanC0 * (1 + c * this.scanStep), bm = 60000 / bpm;
     this.foldS.fill(0); this.foldN.fill(0); this.phF.fill(0);
-    let tot = 0, n = 0; const { onT, onV, onN, onPos, phV: PV } = this.ring, PF = this.phF, S = this.foldS, N = this.foldN;
+    let tot = 0, n = 0; const { time: onT, bass: onV, count: onN, pos: onPos, bands: PV } = this.ring, PF = this.phF, S = this.foldS, N = this.foldN;
     for (let i = 0; i < onN; i++) {
       const j = (onPos - 1 - i + ONSET_RING) % ONSET_RING, t = onT[j];
       if (t > this.scanNow) continue;
@@ -123,7 +123,7 @@ export class PhaseLock {
   /** Har hela mönstret hoppat mot minnet? Ger hoppet i delar av ett slag, annars 0. */
   private pmJump(now: number, anchor: number, bm: number): number {
     if (now < this.freshTo || now < this.pmTo) { this.pmR = NaN; return 0; }
-    const S = this.pmS, N = this.pmN, M = this.pmM, { onT, onN, onPos, phV: PV } = this.ring, C = this.pmC, B = ONSET_BINS; S.fill(0); N.fill(0); C.fill(0);
+    const S = this.pmS, N = this.pmN, M = this.pmM, { time: onT, count: onN, pos: onPos, bands: PV } = this.ring, C = this.pmC, B = ONSET_BINS; S.fill(0); N.fill(0); C.fill(0);
     for (let i = 0; i < onN; i++) {
       const j = (onPos - 1 - i + ONSET_RING) % ONSET_RING, t = onT[j];
       if (now - t > PM_WIN_MS) break;
@@ -178,6 +178,6 @@ export class PhaseLock {
     const L = this.lm; this.lmS *= dec;   // lat dämpning: tabellen = L x lmS, jämförelserna (lmAt mot lmAt) tar ut skalan
     if (this.lmS < 1e-200) { for (let i = 0; i < ONSET_BINS; i++) L[i] *= this.lmS; for (let i = 0; i < ONSET_BINS * PH_B; i++) this.pmM[i] *= this.lmS; this.lmS = 1; }
     const bi = Math.floor(p * ONSET_BINS) % ONSET_BINS; L[bi] += v / this.lmS;
-    for (let k = 0; k < PH_B; k++) this.pmM[bi * PH_B + k] += this.ring.phV[q + k] / this.lmS;
+    for (let k = 0; k < PH_B; k++) this.pmM[bi * PH_B + k] += this.ring.bands[q + k] / this.lmS;
   }
 }

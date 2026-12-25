@@ -99,7 +99,7 @@ export class BeatTrust {
     let e = this.stillB > 0 ? (now - b.anchorMs) * b.bpm / 60000 - (now - this.stillA) * this.stillB / 60000 : 0; e -= Math.round(e);
     if (!(this.stillB > 0) || e >= JUMP_FRAC || e <= -JUMP_FRAC || Math.abs(b.bpm / this.stillRef - 1) > STILL_TEMPO) { this.stillAt = now; this.stillRef = b.bpm; }
     this.stillA = b.anchorMs; this.stillB = b.bpm;
-    return now - this.stillAt >= STILL_MS && this.tempo.tgClear < STILL_CLEAR ? STILL_CLEAR : this.tempo.tgClear;
+    return now - this.stillAt >= STILL_MS && this.tempo.clarity < STILL_CLEAR ? STILL_CLEAR : this.tempo.clarity;
   }
 
   /** Konfidensen: kickarnas upprepning gånger tempots tydlighet, med golv medan rutnätet rullar vidare. */

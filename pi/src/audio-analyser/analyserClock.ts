@@ -53,7 +53,7 @@ export class BeatFeed {
   static analyserCfg<T extends object>(cfg: T): T { return { ...cfg, beat: null }; }
 
   /** Ny låt. Klockan går vidare, men det som hör till förra låten glöms. */
-  private relock(soft: boolean, now: number): void { this.phase.relock(now); this.tempo.tgReset(soft); this.bar.barReset(); this.trust.relock(); }
+  private relock(soft: boolean, now: number): void { this.phase.relock(now); this.tempo.reset(soft); this.bar.barReset(); this.trust.relock(); }
 
   /** Ett hopp: låtgränsen, klockan, och utfallet till ramen och analysatorn. */
   update(frame: Frame, cfg: ClockCfg, an: ClockHost, now = Date.now()): void {
@@ -61,7 +61,7 @@ export class BeatFeed {
     tempo.situation(!!an.boundSure, an.bodyUnderDb ?? 0, now);
     const nb = an.trackBoundaries ?? 0;
     const q = quietMs >= BND_QUIET_BEATS * 60000 / (this.innerBpm > 80 ? this.innerBpm : 80); if (q) this.quietAt = now;
-    if (nb !== this.boundSeen) { this.boundSeen = nb; this.pend = tempo.sameSong(now, this.quietAt); if (!this.pend) this.relock(!tempo.sure && !(quietMs > 0), now); }
+    if (nb !== this.boundSeen) { this.boundSeen = nb; this.pend = tempo.sameSong(now, this.quietAt); if (!this.pend) this.relock(!tempo.boundarySure && !(quietMs > 0), now); }
     else if (this.pend && (q || tempo.breakOver(now))) { this.pend = false; if (q) this.relock(false, now); }   // tystnar låten i breaket var gränsen sann
     if (cfg.beat && this.innerValid) { cfg.beat.anchorMs = this.innerAnchor; cfg.beat.bpm = this.innerBpm; }
     this.updateInner(frame, cfg, now, quietMs);
@@ -81,12 +81,12 @@ export class BeatFeed {
   private updateInner(frame: Frame, cfg: ClockCfg, now: number, quietMs: number): void {
     const { ring, tempo, phase, bar, trust } = this, pllConf = trust.leak(cfg, now);
     if (quietMs > QUIET_STOP_MS) {
-      if (cfg.beat || ring.onN > 0) { bar.barReset(); cfg.beat = null; cfg.beatErr = 0; ring.onN = 0; phase.stop(); trust.stop(); tempo.tgReset(); }
+      if (cfg.beat || ring.count > 0) { bar.barReset(); cfg.beat = null; cfg.beatErr = 0; ring.count = 0; phase.stop(); trust.stop(); tempo.reset(); }
       return;
     }
     trust.kick(frame, cfg, now);
     if (ring.push(frame, now)) { tempo.witness(now); if (cfg.beat && cfg.beat.bpm > 0) phase.remember(now, cfg.beat); }
-    tempo.tgStep(now);
+    tempo.searchStep(now);
     if (!cfg.beat && tempo.tempoBpm > 0) { cfg.beat = { anchorMs: frame.kickAnchorMs || now, bpm: tempo.tempoBpm, confidence: 0 }; phase.fresh(now); }
     phase.onsetStep(cfg, now);
     if (cfg.beat) { bar.barStep(frame, cfg.beat, now); cfg.beat.confidence = trust.confidence(cfg.beat, pllConf, now); }
