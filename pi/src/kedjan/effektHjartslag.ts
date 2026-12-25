@@ -83,11 +83,11 @@ export class Slagtider {
  *                vid 1 (fallLugn).
  *   KLOCKAN      toppMs: slagets topp mot klockslaget.
  *   KICKARNA     slagets start och längd utan takt: ett språng över kickSteg från dalen sedan förra kicken, högst en per
- *                kickAvstand × slaget; uteblir kicken räknas tiden vidare efter kickVakt × slaget.
+ *                kickAvstand × slaget, räknat från förra riktiga kicken.
  */
 export const PULS = {
   toppMs: 15, hallMs: 6000,   // hallMs: så länge går klockans slag vidare när taktens nyckel släpper (se HÅLLTID i steg)
-  kickSteg: 0.20, kickAvstand: 0.9, kickVakt: 1.15,
+  kickSteg: 0.20, kickAvstand: 0.9,
   fallHard: 3.5, fallMjuk: 1.2, fallLugn: 0.4,
 };
 
@@ -100,11 +100,11 @@ export class HjartslagEffekt {
   readonly tider = new Slagtider();
   /** Slagets start: klockans med takt, kickens utan, glidningen emellan (kedjan/slagstart.ts). */
   readonly slag = new Slagstart();
-  private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469; private _kVakt = NaN;   // kickarna: dalen sedan förra kicken, dess tid, intervallet, senaste räknade slaget
+  private _kLo = 1; private _kSen = -1e12; private _kIntervall = 469;   // kickarna: dalen sedan förra kicken, dess tid, intervallet
   private _hAnk = 0; private _hPer = 0; private _hTill = 0;   // hålltiden: klockans rutnät när nyckeln släppte, och till när det gäller
 
   /** Ny session (play/anslutning): pulsen börjar om. */
-  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this.slag.nollstall(); this._kVakt = NaN; this._hTill = 0; }
+  nollstallSession(): void { this.hjartslag.nollstall(); this.tider.nollstall(); this.slag.nollstall(); this._hTill = 0; }
 
   /** Ett tick: pulsen (0..1) och slagets stigtid. Räknas alltid, även när en annan effekt lyser, så att pulsen kan ta över utan hopp. */
   steg(info: LotusInfo, _val: DirigentVal, tyst: boolean): void {
@@ -136,15 +136,16 @@ export class HjartslagEffekt {
     else if (tyst) this._hTill = 0;
     else if (_f !== null && t < this._hTill) { klocka = true; ank = this._hAnk; per = this._hPer; }
     // SLAGETS LÄNGD UTAN TAKT: basenergins kickar (ett språng över PULS.kickSteg från dalen sedan förra kicken, högst en per
-    // kickAvstand × slaget) ger intervallet. Uteblir kicken räknas tiden vidare efter kickVakt × slaget.
+    // kickAvstand × slaget) ger intervallet. Har kickar uteblivit är avståndet flera slag: det delas med antalet slag.
     let kick = false;
     { const raw = _f ? _f.bassEnergy : 0;
       if (raw < this._kLo) this._kLo = raw;
       if (!tyst && raw - this._kLo > PULS.kickSteg && t - this._kSen > PULS.kickAvstand * per) {
-        const d = t - this._kSen; if (d > 0 && d < 2000) this._kIntervall += 0.2 * (d - this._kIntervall);
-        this._kSen = t; this._kLo = raw; this._kVakt = t;
+        const d = t - this._kSen;
+        if (d < 2000) this._kIntervall += 0.2 * (d / Math.max(1, Math.round(d / per)) - this._kIntervall);
+        this._kSen = t; this._kLo = raw;
         kick = true;
-      } else if (!(this._kVakt === this._kVakt) || t - this._kVakt > PULS.kickVakt * per) { this._kSen = t; this._kVakt = t; }
+      }
     }
     const H = stigMs(cal, per) * (cal.onsetRiseHoldK ?? 2.0);
     // SLAGETS START (kedjan/slagstart.ts): klockans rutnät med leaden, eller kicken, och glidningen emellan.
